@@ -20,6 +20,30 @@ test('flowering trees: blossom, autumn maple and summer cherry on real branches,
   assert.ok(natureMaterials('blossom').foliage.alphaTest > 0);
 });
 
+test('cherry sprays retain their own detail in colour and depth without painting across a cell seam', () => {
+  const compile = (material: THREE.Material, lib = THREE.ShaderLib.standard) => {
+    const shader = { uniforms: {}, vertexShader: lib.vertexShader, fragmentShader: lib.fragmentShader, defines: {} };
+    material.onBeforeCompile(shader as never, undefined as never);
+    return shader;
+  };
+  const cherry = natureMaterials('blossom');
+  const beauty = compile(cherry.foliage), depth = compile(cherry.depth, THREE.ShaderLib.depth);
+  for (const { vertexShader, fragmentShader } of [beauty, depth]) {
+    assert.match(vertexShader, /vSprayPhase = vec2\(\.24 \* position\.x/);
+    assert.match(fragmentShader, /varying vec2 vSprayPhase;/);
+    assert.match(fragmentShader, /vMapUv \+ vSprayPhase;[\s\S]*dFdx\(twigUV\)/);
+    const fine = fragmentShader.indexOf('natureAlpha += twigDetail');
+    const border = fragmentShader.indexOf('float petalEdge');
+    const clamp = fragmentShader.indexOf('natureAlpha = min(1., natureAlpha)');
+    const test = fragmentShader.indexOf('natureDrop = natureAlpha < natureCut;');
+    assert.ok(fine >= 0 && fine < border && border < clamp && clamp < test);
+  }
+  const oak = compile(natureMaterials('mountain').foliage);
+  assert.doesNotMatch(oak.vertexShader, /vSprayPhase/);
+  assert.doesNotMatch(oak.fragmentShader, /float petalEdge/);
+  assert.match(oak.fragmentShader, /natureAlpha = min\(1\., natureAlpha\)/);
+});
+
 test('flowering trees: the blossoming cherry is a broad umbrella of clusters, every card inside one blossom cell', () => {
   for (const level of [0, 1, 2] as const) {
     const { bark, leaves } = buildStreetTree('sakura', 11, level);

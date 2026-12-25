@@ -1,10 +1,8 @@
-import { EXECUTION_PROOF_MAX_ENVELOPE_BYTES_V1 } from '@iroha/iroha-js/game';
-
-export const PROOF_ENVELOPE_LIMIT = EXECUTION_PROOF_MAX_ENVELOPE_BYTES_V1;
-export const PROOF_REQUEST_JSON_LIMIT = 8 * 1024 * 1024;
-// Canonical JSON represents opaque proof bytes as decimal arrays (up to four bytes per item).
-// Leave one MiB for the statement, application outcome and worker status framing.
-export const PROOF_BUNDLE_JSON_LIMIT = 4 * PROOF_ENVELOPE_LIMIT + 1024 * 1024;
+// SCR1 is bounded separately from the generic archived Iroha proof codec.
+export const STOCK_PROOF_LIMIT = 96 * 1024;
+// Decimal arrays cost up to four characters per byte. The fixed-width
+// statement and the eight-slot outcome fit in the remaining 16 KiB.
+export const PROOF_BUNDLE_JSON_LIMIT = 4 * STOCK_PROOF_LIMIT + 16 * 1024;
 
 // Eight original slots across 1,350 rounds plus the replay and complete Stock
 // record fit below this byte bound. Export and import use the identical limit.

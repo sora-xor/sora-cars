@@ -1,9 +1,345 @@
-# The real picture: the cars (round 26, CARS)
+# Cars and people in the Real picture
 
-In the real picture the world is drawn as a photograph and the cars, and the people, cats and bikes on the
-pavements, are chunky pixel art on purpose. This is how the cars are drawn and handed to the real pipeline.
+Real mode draws moving cars and street figures into a separate depth-tested layer. By default
+`cars.linear` keeps the shading in HDR through the composite. This skips palette generation,
+quantization, linework and their auxiliary draws. The illustrated export remains available with
+`cars.linear` set to zero. At 720p, 810p and
+1080p a line is one output pixel wide. The nearest whole cell to a target of 810 rows gives two-pixel strokes
+at 1440p and three at 2160p. The lower-resolution pixel picture keeps its own settings.
+
+With `cars.illustration` enabled, the export reconstructs the car-local position from the visible depth.
+The rear lens covers supply bounds for each pair of filaments. Braking broadens the glow behind the ribbed
+red cover. The near plate uses the same Japanese lettering and slot serial as the vehicle material, sampled
+from one small atlas. Between 14 and 22 cells across, the compact serial fades into this lettering.
+Once the projected plate spans more than 14 cells, the physical plate mask clips the lettering so that
+its rectangular corners cannot light up the bumper in an oblique view. The curved glass reflects the street probe,
+passing cars and nearby lamps. The street figures catch light on the upper edge of their silhouettes,
+within their original coverage, so rails and other foreground objects still hide them.
+
+## Racing in the rain
+
+In Real, moving cars use the race camera's field of view and zoom to set the level of detail.
+Up close, drops on the headlamp covers distort the flutes and the reflected light behind them.
+The rear lamps blend from detailed glass to the measured filament pattern as each pixel grows
+from 3 to 9 mm across the car. Clear reverse lenses can catch a warm reflection without adding
+brake glow. The visible bulbs, spray lighting and streaks on the road share the same lamp positions.
+
+Four nearby depth samples on the same car shade small recesses in the panels and trim.
+On wet roads the dark area in the reflection follows the roof, window line and slopes of the
+bonnet and rear deck. Spray starts at the moving contact patches of all four tyres. Steering
+changes the low jets beside the front wheels. The rear fans rise behind the bumper and
+follow the grade and the direction of travel, including during a slide.
+
+The water and the lights move independently over an exposure. Both the falling drops and
+the spray sample the moving bulbs twice, so one end of a streak can be red and the other
+lit by a following car. The finest droplets slow down and disperse sooner than the larger
+beads. Close to the lens the glints soften. Each end of a streak has its own depth, so a
+wheel arch or a bumper can hide just part of it.
+
+## The detailed coupe
+
+The Real renderer uses the original panels of the [licensed coupe](../../public/assets/models/sora-ae86/PROVENANCE.md).
+The body shader filters the fine clear-coat texture with the projected pixel size. The door and bonnet
+shadows follow the measured gaps. Cars with other body shapes keep their own projected seams. Rough
+black trim, satin transfers and wet paint have separate light responses. A shared vertex buffer holds
+short-range occlusion, including the pop-up lamp recesses, grille, instrument binnacle and upholstery.
+An older offline pack can still render the same surfaces without that extra shading.
+
+The window material distinguishes the instrument covers from the four side panes and two screens.
+The wipers leave arcs with less standing water. The wheel, column and driver use a common rest pose
+so steering is repeatable on a replay seek. The digital speedometer reads the car’s speed in km/h.
+
+Wheel blur follows the steering and camber of each axle. The image samples stay within the same
+car and distinguish tyre rubber from spokes and brakes. Stationary wheels, seeks, zero shutter and
+reduced motion keep a sharp wheel. To review a change, check both a held frame and consecutive
+frames in motion. Tokyo at lap fraction 0.623 in daylight shows the door profile and rim finish.
+At 0.95 in the rain, check the rear screen conductors, illuminated spray and wheel highlights.
+
+### SORA emblems
+
+The Komachi alloy carries a 63 mm red enamel centre with a raised white inlay and a turned
+silver rim. The geometry lives in `art/komachi/build.py`. Both faces are tested against the
+master artwork. The original coupe rims and the six garage styles use the same proportions
+on a domed cap. Each cap turns with the rim and follows its steering angle. The inlay
+uses the same artwork to shape the highlight along the white strokes and the curved
+resin edge. The six garage styles share their silver trim draw with the bezel, lug seats
+and four nuts. Look through the mesh wheel to see the spokes cross at different depths.
+The Komachi radial has a raised SORA name and emblem molded into the sidewall. The loader
+revalidates both wheel files on reload so cached cars pick up updated castings.
+
+The coupe’s grille, front wings, door mirrors and hatch share the roof and bonnet decal draw.
+The other five bodies carry wing badges and a pair of enamel pins on the nose and tail.
+The two pins share the wheel artwork but use a stationary fitting material so they stay
+sharp while the rims spin. The roof reads from behind and the bonnet reads from ahead.
+All six share a SORA transfer on both lower doors and the rear bumper. On the coupe the
+rear transfer follows the fitted bumper trim, which sits proud of the painted shell.
+A detached panel takes its badge with it. In Real, the coupe’s horn button follows the
+steering wheel. All six cars carry the mark on both faces of the headrests. The five
+procedural cars use contoured seats with individual fabric colours and stitched seams.
+The stitches fade below pixel size so the badge stays legible through glass. The artwork coordinates in
+`src/game/three/sora-emblem.ts` drive the cabin, the body badges and the textured caps.
+
+The five other cars share a radial tyre with a moulded SORA sidewall and tread. Each car
+scales the casing to its axle dimensions. The 80-sided casing uses 1,920 triangles.
+The filtered mould carries the raised lettering, wear bars, shoulder cuts and grooves.
+In Real, the centre casting has four open bores, with separate washers and chamfered
+fasteners below the turned lip. The clear enamel curves across the face of the cap.
+The alloy, sidewall and disc details rotate with the wheel. The stationary red caliper carries a
+small SORA mark. The rim, brushed brake disc and caliper use separate coverage tags so
+the caliper stays sharp behind spinning spokes. The coupe retains its original caliper.
+Parked vehicles keep their simpler wheels. The dark slots between a wheel's vanes have a material of
+their own that carries the wheel's tag, so the shutter blurs them with the disc.
+
+Each racing car reads 群 55 ね (Gunma's one-character office of 1986) with its slot's serial on both plates (`plateTexture` in `fleet.ts`,
+`drawPlate` in `real/car-layer.ts`; change them together). The front plate has no lamp and takes the
+street light as a transfer does. A rubber mount caps each damper, which shows above the smaller tyres.
+
+On the five generated bodies the inner wheel tub and the rolled edge of the wing
+share a section from sill to sill. The grip, handle cup, lock and door seams are
+part of the breakaway panels. Kakeru has four curved vanes behind each door.
+The extra parts share the existing batches on the Real racing and display models.
+
+### Tyre load and road wear
+
+The tyre shader flattens the rolling tread against the car's road plane and lets the
+lower sidewalls bulge. Speed, steering angle, wheelbase and braking determine the load
+on each wheel. This is a visual estimate. It leaves handling and collision shapes unchanged.
+The links, struts, springs, exhaust and floor rails share a static mesh under the body.
+The brake pads leave narrow oxidised lips along the swept area of each disc.
+
+The colour and gloss of the lower paint vary behind each wheel. The axle positions and
+grid slot determine the spray pattern, so it survives a replay seek. On the coupe, the
+clear coat turns into the door and bonnet gaps. On the five other bodies, the glass
+shader follows each window seal and positions the heater wires along the rear screen.
+
+The race camera uses `cars.farCells` to skip hidden hardware and small parts. At the
+default 1.25, the coupe switches to a shared 960-triangle tyre at about 64 pixels
+in diameter. Distant occupied cars retain the seats, dashboard and driver silhouette
+in one draw behind the existing glazing. Damaged and fading cars keep their exposed
+parts. Set `farCells` to 0 to compare against the full set of parts. The garage and
+shadow cameras retain their own detail settings.
+
+### Drawing a mixed grid
+
+In the linear car pass, the five procedural bodies combine panels that share one
+material and the same body transform. Detaching a panel changes the private index
+range for that material. The renderer keeps the original objects available for
+the part masks, reflections, shadows and garage. Window strips, glass and lamp
+covers retain their own transparency order.
+
+From behind a car, one-sided paint and trim can reuse a second index
+over the same vertices. It omits a face only if the entire rear camera
+volume stays at least 40 mm behind that face's plane. Wiper blades stay
+in both indices. Moving the camera outside the volume or removing a panel
+immediately selects the regular index for that surface.
+
+Matching fittings and wheels use instanced draws. Each draw uses one projected
+level of detail. The tyre instances share a car's load transfer and retain each
+wheel's own camber, steer and rotation. The coupe's directional shadow samples
+48 points around each ring of the original tyre, covering both shoulders and
+the tread crown. The camera still sees the moulding on close shots.
+
+Custom coupes can share unchanged factory fittings with the rest of the grid.
+From low rear angles the renderer skips enclosed footwell and front seat
+triangles below the projected window line. A 40 mm margin protects the sill.
+The cockpit, high angles, damage and fades keep the full selected detail level.
+The original index stays available to the shadow and reflection passes.
+
+Identical brake hardware, fittings and fixed trim share materials during
+the opaque colour pass. Each fading car keeps its own dissolve uniform.
+For a one-sided lamp cover the camera tests every triangle plane in lens
+space. Any face within 20 mm of grazing keeps the whole lens, including
+the corners of wraparound indicators.
+
+With `WEBGL_multi_draw`, different castings can share an opaque draw if
+their finish and vertex layout match. This covers the fixed brightwork,
+lamp frames, undertrays and enamel pins. The near suspension and distant
+occupied cabin use separate ranges. Fades, damaged panels and changed
+models continue through the original meshes.
+
+The moving shadow map packs only positions referenced by its depth
+indices. Vertices on a UV or normal seam share storage when their xyz
+bits match. All triangles retain their winding and index order. The coupe
+registers its reduced shadow index after installing the detail callbacks
+so the batch can distinguish the normal setup from a detached panel.
+Parts that share a pivot and detach together can also share one shadow
+transform. The renderer checks the actual poses, materials, visibility
+and depth callbacks each frame. If a member changes independently, the
+original meshes cast their own shadows for that group.
+
+### Steering and instruments
+
+In Real, the five procedural racers have a three-spoke wheel with a SORA horn button,
+brushed metal spokes, perforated grips and a stitched inner seam. The wheel rotates
+about its raked column. The driver's wrists follow the same steering linkage as in
+the coupe. At high lock the rim slips through the hands. Seeking back to a previous
+steering input restores the pose without integrating any movement.
+
+All six drivers wear perforated leather gloves with stitched SORA cuffs. The
+gloves and the stripes on the sleeves follow the forearms in their rest pose,
+so the embroidery turns with the wrists. They share the existing hand and
+suit materials. Grain, creases, seams and holes perturb the surface normal
+before the cabin lighting runs. Their relief fades with projected size.
+The alloy spokes have crowned faces and the polished enamel button is convex.
+
+Each of these five cars has an analogue instrument cluster with its own backlighting.
+The speedometer reads road speed in km/h up to 240. The tachometer estimates engine
+speed from road speed and the audio engine's gear ratios. Fuel, temperature and
+odometer markings are decorative. The radio, heater sliders, hazard switch and
+adjustable vent details are also cosmetic. The coupe keeps its digital cluster.
+The wheel and the instrument panel each add one draw to a racing car. The pedal box,
+manual gear lever, vinyl gaiter and parking brake share the interior trim draw.
+These controls are static. Parked cars keep their simpler cabins.
+
+The racing cars have shaped headlight covers and fluted lenses. They move with the panel
+when a lamp breaks off. On the five procedural bodies, the rear lenses share the existing
+stop, indicator and reverse materials. Negative UV coordinates identify the lens shapes
+in the garage and in Real races. The measured apertures position the brake filaments,
+glow and reflected light.
+
+In Real, the five fitted shells have openings through the apron, with a rolled
+edge, separate blades and recessed backing. The pop-up sockets and fixed
+headlamps carry bevelled adjusters. They share the existing trim draw.
+The front plate uses the same frame as the rear with a second bolt in place
+of the registration seal. It adds one hardware draw and leaves with the plate.
+The parked models keep their original grilles and fittings.
+
+All six models use the same beam shader in Real. It samples the room reflected
+in the concave bowl and offsets the filament behind the refracting flutes.
+The outboard dipped beam illuminates independently of the inboard reflector.
+The rib pattern fades as the glass gets smaller on screen.
+Optional rally and fog lights use the same round optics, with a domed lens
+seated in a rolled cup. Both parts stay on the front bumper during damage.
+
+### Driving from the cockpit
+
+In Real, start in Chase and press **C** or tap the camera icon to sit behind
+the wheel. Further presses select Bumper, Aerial and Chase. Replays keep the
+original three angles in order and add Cockpit after Aerial. Street replays
+also have a direct Cockpit button. Pixel and Clean keep the three exterior
+views. Camera choices and interpolated steering angles are display state only.
+
+The eye follows the fitted column and suspension on the car being drawn.
+Braking moves the driver slightly forward and a slide turns the view towards
+the direction of travel. Changing cameras resets the motion history.
+
+In Cockpit, `real/cabin-light.ts` reads the same headlamp pairs and brake
+intensities as the wet road. It checks each bulb against the intervening
+cars and groups the light by direction. Two more groups capture the colour
+of the passing signs and wall lamps. The shader approximates the glass
+openings from each body's roof, window line and rear deck. The pillars
+and seat backs block direct light. A softer return from wet roads and
+spray reaches under the window line. The instrument backlight lights the
+rim and fingers independently of the window tint. These effects run in
+the existing interior materials and use no additional render targets.
+
+The arm solver supplies its wrist positions to the lighting pass. A short
+capsule from each wrist to the tilted rim approximates the palm. Fingers
+shade the rim and interrupt highlights from the direction they cover.
+When the rim slips through the hands, the shadows stay with the hands.
+The door lining and coupe trim share a tiling 72 mm vinyl relief with
+filtered slopes and cavity shading. The analogue instruments have a
+recessed lip, separate lens reflections and raised needles.
+
+In Cockpit, the output pass samples nearby car depth in opposite pairs
+to shade the creases where the controls meet the dash. The slopes cancel
+on a flat panel. The effect fades out at a metre, protects the luminous
+scales and follows the ambient occlusion quality setting. It uses only
+the current frame, so a replay seek needs no shadow history.
+
+The door and fender mirrors and the coupe's inside mirror share one wide
+HDR view of the road behind the driver. Each lens shows a different angle.
+A rival approaching on the right stays on the right as it draws alongside.
+The view includes the other cars, headlamp glow, tyre spray and wet tracks.
+Water beads on the exterior glass while the inside mirror stays dry.
+
+The rear camera looks back 80 metres from the driver's eye. Sharing that
+origin keeps lamp reflections aligned and approximates the parallax of the
+individual mirrors. The view updates up to 30 times per race second at
+512 × 224, or 20 times at 320 × 140 when the world scale falls to 70% or
+less. It skips hidden mirrors, holds on pause and refreshes on a cut or
+rewind. Exterior views still use the local street reflection probe.
+
+The probe holds the street within 24 m, so a ray leaving a door is bent towards the point it would meet there
+(`streetMirror`). Near the horizon that bent ray sweeps up to eight times as fast as the reflection itself, and one
+pixel could cross many texels: a lit rail came out as thin amber threads. The lookup is now widened by its own sweep
+(`PROBE_SWEEP`). The orange peel of the lacquer has a slope of .0015, two or three microns over a centimetre. The
+earlier .005 sawed the edges of every sign in a door into teeth.
+
+In rain, both blades follow the curvature of the windscreen. The glass shader
+uses the last crossing of either blade to determine how much water has collected
+at each point. A ridge of water moves ahead of each rubber lip, changes sides on
+the return stroke and settles when the blades park. Narrow streaks follow the
+arcs behind the blades. The crank follows the race clock through pauses and seeks.
+
+When following a car on a wet road, `real/spray-contact.ts` estimates where
+its tyre spray strikes the windscreen. It uses the same rear contact patches
+and plume drag as the exterior spray. The estimates use the current velocities
+and assume steady motion over the short flight of the droplets. The glass can
+still collect spray after the rain stops, while the wipers stay parked.
+
+Rain on each door runs down the pane when stationary and streams towards the
+rear at speed. Droplets on both the doors and windscreen refract the HDR street
+and lamp colours. Foreground depth keeps water off the interior and the inside
+mirror. Reduced motion fixes the eye relative to the body, parks the wipers,
+holds drops still and disables incoming spray.
+
+### Inspecting a build
+
+In the custom garage (`#/custom`), select **Wheel** to see the sidewall or **Hub** for
+the centre cap. **Hood** frames the bonnet emblem. **Side**, **Front** and **Rear**
+frame the door and end badges. Drag horizontally to turn the view about the selected part.
+Selecting it again resets the angle. The close-ups use display resolution and keep
+the same view when changing parts or bodies.
+
+In Real, **Lamp** and **Tail** frame the fitted lights. The garage measures
+the main covers after applying the suspension height and excludes auxiliary
+lamps. The brake symbol in the lighting controls switches the display car
+between running and brake lights. It uses the same brake input as the race.
+The reverse and indicator windows stay passive.
+
+**Seat** looks across the console at the passenger headrest. **Dash** sits
+in the driver's place. Drag horizontally to steer, or focus the canvas and use the
+arrow keys. **Home** and **End** steer to either side. Press **0** or select **Dash**
+again to centre the wheel. Leaving this view returns the driver to the seat and
+straightens the steering. These controls affect only the garage display car.
+
+**Car** returns to the turntable. Real and Clean show the car at display resolution,
+with a soft reflection on the deck. Pixel retains the art grid. The sun and moon
+buttons switch between two studio lighting setups without changing the race. Each
+setup bakes its light boxes once. A second camera draws the reflection for
+the full car and for the **Front** and **Rear** views in Real.
+
+For Real close-ups, the main light casts a cropped shadow map centred on the part.
+An orbit reuses it. Changing the model, the crop or the steering refreshes it.
+The last pass reads the display model's depth in metres to shade small recesses.
+**Hub** and **Wheel** focus on the fitted axle face. **Lamp** and **Tail**
+focus on the outer glass. Other views keep the full depth range sharp.
+
+At night the display car casts a local pool of light on the deck. A strip
+approximation shades nearby trim and droplets. The plate lights follow the
+fitted plate. The full car and both ends use two quarter-resolution passes
+to diffuse bright highlights before tone mapping. The wet setting increases
+the strength of this glow. This setup runs independently of race exposure,
+wet-road reflections and spray.
+
+The studio traces glossy reflections to the walls before sampling the filtered
+room. The same diffuser crosses vinyl, paint and glass at different widths.
+A small mipmapped texture breaks up the highlights on the transparent coat.
+Window light on the driver uses a separate exposure and the two side diffusers.
+
+In Real, the **water drop** toggles a wet finish under either light. The paint,
+vinyl and enamel use the same two sizes of beads as the race. The drops stay in
+panel coordinates as the camera moves. Small highlights fade first as the view
+pulls back. Only the horizontal turntable surface reflects the car. Switching the
+finish has no effect on race weather or saved builds.
 
 ## The car layer (`src/game/three/real/car-layer.ts`)
+
+The Real car pass draws the road separately. Its mover boxes extend 3 cm below the
+tyre contact plane so the tread keeps its wheel shading down to the asphalt. World
+depth still controls visibility. Pixel draws road and car together and keeps its
+8 cm raised mask floor to keep road textures anchored to the street.
 
 - **A private pixel-art pass in layer mode.** `createPixelArtPass(renderer, { grid })` (pixel-art/pass.ts) gained an
   optional layer mode: its own grid, no drawing-buffer resize, no upscale to the canvas, no debug handle, no query
@@ -20,8 +356,7 @@ pavements, are chunky pixel art on purpose. This is how the cars are drawn and h
   change (a new fleet or build, `setMovers`); not on a timer (critique 2 F3: the every-30-frames traverse showed as p95
   spikes). Shadow maps are not re-rendered (the cars sit in the world's shadows); the scene's background is not drawn. The
   rear glass catches the nearby street lamps (`glassLampHeads`: the world's nearest lamps from `realFrame.lamps` at
-  LIGHT's lamp intensity, review #19); the pixel rim light from lamps is faint (`carRimLamp` .6, see below; the real lamps light
-  the bodies). A restored WebGL context draws the palette lookup and the histories again (review #6).
+  LIGHT's lamp intensity, review #19); the rim light follows the same lamps (`carRimLamp` 1). A restored WebGL context draws the palette lookup and the histories again (review #6).
 - **The grid.** `carLayerGrid(w, h, rows)`: square cells of a whole number of output pixels,
   `cell = round(min(w, h) / rows)`, anchored at the output's top-left (the last column and row may run past the
   output). The scene render uses the camera's projection followed by a clip-space affine (`gridClipAffine`) that maps
@@ -37,9 +372,8 @@ pavements, are chunky pixel art on purpose. This is how the cars are drawn and h
   the world's light (`layerToneAndExposure`).
 - **Cost.** The cars are drawn from a scene of their own (`cars.ownScene`): the cars, the inhabitants and the shown
   lights borrowed each frame (never re-parented) at the world pass's matrices, so three no longer walks the hidden
-  city for the cars' camera nor updates its matrices again (`cars.reuseMatrices`). One scene sample per cell with
-  4x MSAA (`cars.supersample` 1, `cars.msaa` 4: 2 x 2 samples cost 1.7 ms of the layer's 2.1 ms GPU at tokyo:0:0.95
-  for cells a 3x crop barely tells apart). Each mesh's level of detail is chosen for the art cells (`cars.lodCells`,
+  city for the cars' camera nor updates its matrices again (`cars.reuseMatrices`). The finer grid takes one sample per cell
+  (`cars.supersample` 1, `cars.msaa` 0). Each mesh's level of detail is chosen for the art cells (`cars.lodCells`,
   `DETAIL_VIEW` in detail-levels.ts) instead of for its samples.
 - **Only the cells its objects cover** (`cars.scissor`, critique 2 F3). Each frame every mover's box (its meshes'
   bounds in its own frame), every street figure (a sphere of `INHABITANT_REACH` round its feet: people.ts sizes the
@@ -109,7 +443,7 @@ pavements, are chunky pixel art on purpose. This is how the cars are drawn and h
   the pixel for the world).
 - **Composite** (`CAR_LAYER_GLSL`, `bindCarLayer`): `carLayerAt(fragCoordPx, worldViewZ)` per OUTPUT pixel, nearest
   cell, depth-tested against the world by `carLayerInFront` (2 % + 5 cm bias): a rail in front of a car covers part of
-  a chunky cell. The bloom's car mask, the trace's stored distance and the late layer's depth use the same test and
+  a single cell. The bloom's car mask, the trace's stored distance and the late layer's depth use the same test and
   its kept distance (`carLayerFrontDepth`), so glare, reflections and rain agree with what the composite shows
   (review #8).
   `carLayerRadianceAt` and `carLayerDistanceAt` serve the reflection trace: the layer's GLSL defines
@@ -128,7 +462,10 @@ pavements, are chunky pixel art on purpose. This is how the cars are drawn and h
   the shadow. While the pipeline's reflections are off, a soaked film also darkens where its mirrored view ray meets
   the car's body box (`wetMirrorAt`, `cars.mirror`); while they run they mirror the car itself. "Off" is the frame's
   effective state the pass hands over (`hideForWorld(reflections)`: the lowest ladder rung runs no trace, review #9).
-- **Lamp reflections** (`tail-streaks.ts`, real branch): each lamp a finite source at its model's own mount
+- **Lamp reflections.** Round 28 replaced the tracks below with one physical model of a lens over wet stone:
+  see [wet-lamps.md](wet-lamps.md). The mounts, the road plane, the wetness thresholds and the smoked glass still
+  apply. The rest of this entry describes the older painted tracks, which `streakOptics` 0 with `lampReflect` 3 brings back.
+- **Older lamp tracks** (`tail-streaks.ts`, real branch): each lamp a finite source at its model's own mount
   (`measureLampMounts`: the 'LampCovers' vertices inside the 'TailightFrame' box, the head lamps at the nose; the
   AE86's mounts where a model has none), on the car's own road plane (a banked road tilts it), aimed after the final
   camera placement. Under each lamp a narrow, hard-edged track about the lens wide (the half vector to the camera and
@@ -162,14 +499,18 @@ pavements, are chunky pixel art on purpose. This is how the cars are drawn and h
   is damp; on the bare asphalt the lamp keeps a short faint red glow right behind it (`streakGlowDry`, about 15 cm,
   fading as the film spreads; at night only, and by day a faint one under braking: `realStreakGlowShare`). `streakMirror` 1 brings back the mirror's own geometry
   along the view (dark under the bumper, brightest at the mirror point). Cars facing the camera lay white head-lamp
-  reflections the same way (`lampHead`). One owner of the lamp's light per receiver: the streak, added on the late
-  layer (depth-tested, before bloom); the reflection trace mirrors the lens at its finished colour x `lampMirror`
-  (`lampReflect` 0). PIPELINE's first rule (`streakAlpha` 1: the streak x DST_ALPHA, the frame's alpha 1 - the
-  receiver's car share, the trace mirroring the lamp at `lampReflect`) erased the streak across the car's whole mirror
-  image, since the share counts any hit on the car: the band from the bumper down stayed dark and the tracks
-  reappeared as pools at the foot of the frame (m3a).
-- **Lamp glow**: a tight soft red halo hugging each lit tail lens on the late layer (`cars.lampGlow`), wider than tall,
-  dim over the lens cells themselves so they stay readable and off the body.
+  reflections the same way (`lampHead`).
+- **Rear lamps in rain** (`cars.lampGlow`, `cars.sprayTail`). Each rear lamp keeps a small halo with a dim
+  centre so you can still see the bulbs. At speed, water suspended below the lamps spreads the light
+  toward the tyres. The rain, mist and droplets read the same measured lens positions, pitch, smoked
+  glass and current brake state as the road reflections. Pressing or releasing the brake changes the
+  light on water already in flight. A drop between a lamp and the camera sends more light to the eye.
+  The renderer fades this effect out between 30 and 48 metres from the camera.
+- **Moving reflections** (`tail-streaks.ts`, Real). On wet asphalt at night the camera and the mirrored
+  lens determine each track’s direction, including in a slide. The lamp and camera velocities determine
+  which part of the surface passes through the reflection during the exposure. The same ripples that
+  bend the reflected windows break up the lamp tracks. Braking strengthens the narrow highlight
+  on smooth water and extends the softer red reflection across the surrounding asphalt.
 - **Effects**: tyre marks stay in the world; tyre smoke, the new soft wet-road spray (lit by the hour and, near the
   car, by its tail lamps), crash sparks, smoke and fire are drawn on the pipeline's late layer (`REAL_LATE_LAYER`),
   after the pixel cars.
@@ -177,7 +518,9 @@ pavements, are chunky pixel art on purpose. This is how the cars are drawn and h
   existing contact shadows stay in the world pass.
 - **Garage**: the turntable and part viewers show the pixel car in the real picture too.
 
-## Round 27 (CARS; sheets in output/r27/cars)
+## Historical round 27 measurements
+
+The tail-lamp and head-lamp tracks in the round 27 sections are the older painted ones (`streakOptics` 0).
 
 - **Cells.** `gridRows` 360: 3 px cells at 1080p and 4 px at 1440p, the same 360 rows at both (470 drew 540 and 480 rows).
   No row count between gives another whole cell at 1080p. Beside the target the 3 px car reads as its chunky pixel car
@@ -229,16 +572,19 @@ pavements, are chunky pixel art on purpose. This is how the cars are drawn and h
   hatchbacks, kei cars, a coupe now and then, taxis in two tones with a roof sign. Lamps off, no driver, no flag. They
   are pixel art in the car layer. (Second pass: they borrowed far race cars' slots; the third pass gives them a pass of
   their own, below.) The old pictures draw none.
+  Their plates (real/parked-plates.ts) follow the course's 1986 registration office and the vehicle's use. One 1536 x 768
+  atlas holds six registrations for each use and is lettered again when the course changes. Each kind has six copies of
+  its plate geometry, dealt out along the course, so neighbours of a kind differ.
 - **Spray and exhaust** (driving-effects.ts, the real programs only). The wet-road mist now catches the four nearest
   street lamps gold (`sprayLamp` 6; at 1 the night mist was invisible) and the tail lamps red near the car (`sprayTail`
   .04), its puffs taller so they join behind the car, and it shows only once clear of the car's tail (never over the
   pixel car). More puffs the faster the car; none under 14 m/s, none from a parked car. On a dawn (world.ts passes its
   `dawn`) an idling car (under 3 m/s) breathes a faint exhaust wisp behind it (`EXHAUST`). (Third pass: one plume.)
-- **Street people in whole texels** (period-city/people.ts, real picture only). A crisp figure in the car layer is drawn
-  at its ladder level's own size, one texel to one art cell (it was resampled up to 19% either way, so texels were
-  dropped or doubled), its foot on the grid. A figure therefore grows in the ladder's steps (about 1.4x) as the car
-  nears it, as period sprite games did. `world.periodCity.people.wholeTexels`: 3 (default, third pass: blended near a
-  change of level), 2 the level's size only, 1 the foot snap only, 0 as round 26. Umbrella rims keep their light.
+- **Street people** (period-city/people.ts). The sprite origin sits at the soles. Fans and traffic officers use the
+  midpoint of their stance so raising an arm leaves both feet in place. Each fan keeps the flag in the same hand
+  and waves it from the wrist. In Real, `world.periodCity.people.wholeTexels` defaults to 3, which keeps distant
+  figures crisp and scales nearby figures with perspective. Mode 2 locks every figure to its artwork's size,
+  mode 1 only snaps the feet to the grid and mode 0 disables both adjustments.
 - **Dark paints at night** (`darkLine` .22, export). A black or midnight-blue car (livery luminance under .1) catches
   the street lamps in one warm line of cells where its body turns from its sides up to its top (the cell whose normal
   passes 45 degrees up over the one below: the boot lid's and bumper's edges, the shoulder) and on the roof's edge over
@@ -269,17 +615,19 @@ pavements, are chunky pixel art on purpose. This is how the cars are drawn and h
   and had none), and side-lane mouths (`mouthSpots`: a car nosed into the gap between two neighbouring street-front
   lots, `MOUTHS`). Lay-bys are not done. At the hero four to six are within 70 m; Kyoto 0.5:0.453 has no street-front
   lot ahead (the open torii approach), so none there.
-- **Spray as one plume** (`plume` 1, driving-effects.ts `PLUME`, real programs only). In rain each rear tyre lays
-  overlapping sprites stretched along their drift on screen, densest at the tyre, lifting (0.7 m/s) and widening as they
-  thin out over 0.8 s (about 10 m behind at 30 m/s), lit gold by the street lamps and red by the tail near the car.
-  Its own ring of 288 slots. On a strip it reads as one low wedge of mist where the puffs were separate blobs.
+- **Wet tyre spray** (`plume` 1, `driving-effects.ts` and `real/tyre-droplets.ts`, Real only). Contacts
+  interpolate between frames and emit as often as every 45 ms. The 288 rear slots retain up to 0.8 s
+  of wake. The short front jets last 235 ms and use the 96 slots otherwise reserved for painted spray.
+  Each emission carries 19 larger beads and 31 fine droplets. Both sets follow the grade, drag and
+  gravity. Three scales of the fog texture move with the mist. The finest filaments fade as their
+  projected size shrinks. Looking along the wake increases its optical depth, with a limit on the
+  contribution from overlapping sheets. The nearest mist fades as the camera overtakes it.
 - **Exhaust has its own ring** (72 slots after the spray's): eight idling cars at a dawn grid no longer evict a
   drift's smoke from the smoke ring (review 8).
-- **Street people blend between two sizes** (period-city/people.ts `wholeTexels` 3, `WHOLE_BLEND` .15). At 2 an
-  approaching figure grew by a whole ladder level (1.4x) in one frame; at 1 its texels go uneven all the way. At 3 it
-  stands at its level's size, a texel to a cell, most of the way and blends over the last 15% of a level's span
-  before the change (at most 6% a step on the test's fine approach). Chosen over 1 because it keeps whole texels most
-  of the time and over 2 because it does not pop.
+- **Street people at a distance** (period-city/people.ts `wholeTexels` 3, `WHOLE_BLEND` .15). At 12 art cells
+  or less, figures use one texel per cell with a short blend between sizes. From 12 to 24 cells the renderer
+  eases into the projected height. Above 24 cells the ladder only selects the artwork, so a nearby spectator's
+  head stays level as the car passes.
 - **Draw count** (`coverSingle` 1): two-sided transparent lamp covers draw in one pass in the real picture (three draws
   them twice, back then front); set per draw in the cover's onBeforeRender, so the old pictures keep two. The lamps'
   cells match on a crop. A tyre's sun shadow draws its coarsest detail level in the real picture (`coarseTyreShadow`
@@ -426,7 +774,8 @@ streakWidth, streakCore, streakTintG, streakTintB, streakCoreG, streakCoreB, str
 rainBeads, rainBeadsGlass, rainBeadSize, rainBeadLevel, spray, sprayNight, sprayDay, sprayTail; round 27's
 streakFragments, streakSpeckSize, streakDensity, streakLump, streakLumpFloor, streakStretch, streakScatter, streakTaper,
 streakColumn, streakBase, streakDeepG/B, streakMidG/B, streakHotG/B, streakHot, streakHotAt, streakNear,
-streakNearLength, streakDay, plateWarm, paneWarm, glassSky, deepLift, bodyFloor, bodyFloorMax, despeckle, lensHold,
+streakNearLength, streakDay; round 28's streakOptics, streakRough, streakSource and streakHead (see
+[wet-lamps.md](wet-lamps.md); with streakOptics above 0 the older streak options shape nothing); plateWarm, paneWarm, glassSky, deepLift, bodyFloor, bodyFloorMax, despeckle, lensHold,
 sprayLamp, darkLine, headReach, headCore, headGrow, coverSingle, plume, parked, parkedPass, parkedGlow (the people's `wholeTexels` is on
 `world.periodCity.people`);
 measurement switches

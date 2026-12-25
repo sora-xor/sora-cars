@@ -86,6 +86,37 @@ export function casterKind(object: THREE.Object3D, cars: ReadonlySet<THREE.Objec
 const axisX = new THREE.Vector3(), axisY = new THREE.Vector3(), axisZ = new THREE.Vector3(), toward = new THREE.Vector3();
 const UP = new THREE.Vector3(0, 1, 0);
 
+/** Move the three axes of an orthographic shadow volume together. On a
+ * diagonal road three independent snap thresholds can redraw the same
+ * static town on three successive frames. Recenter within the existing
+ * guard band, aligned to the original texel grid in the light plane. */
+export class ShadowAnchor {
+  private readonly last = new THREE.Vector3();
+  private readonly centre = new THREE.Vector3();
+  private step = 0;
+  private tx = 0;
+  private ty = 0;
+
+  place(x: number, y: number, z: number, step: number, tx: number, ty: number, turned: boolean) {
+    const c = this.centre, p = this.last, half = step * .5;
+    const dx = x-p.x, dy = y-p.y, dz = z-p.z;
+    const travel = Math.max(Math.abs(dx),Math.abs(dy),Math.abs(dz));
+    // On entry, a cut, a change of sun direction or a new projection
+    // there is no useful direction of movement yet.
+    if (turned || this.step!==step || this.tx!==tx || this.ty!==ty || travel>step) {
+      this.step = step; this.tx = tx; this.ty = ty;
+      c.set(Math.round(x/tx)*tx, Math.round(y/ty)*ty, Math.round(z/step)*step);
+    } else if (Math.max(Math.abs(x-c.x),Math.abs(y-c.y),Math.abs(z-c.z))>half) {
+      const lead = Math.max(0,half-Math.max(tx,ty)) / Math.max(travel,1e-6);
+      c.set(Math.round((x+dx*lead)/tx)*tx, Math.round((y+dy*lead)/ty)*ty,
+        Math.round((z+dz*lead)*1024)/1024);
+    }
+    p.set(x,y,z);
+    return c;
+  }
+}
+
+
 /**
  * Snaps the key light's frame coarsely in place (after world.ts placed it this frame): `held` is the direction (toward
  * the light) kept until world.ts's turns by more than `turn` radians from it (then it is taken and true is returned);
@@ -93,7 +124,7 @@ const UP = new THREE.Vector3(0, 1, 0);
  * the map), the light the same distance from it (to a sixteenth of a metre) along `held`. Returns whether the direction
  * was taken anew.
  */
-export function snapKeyFrame(light: THREE.DirectionalLight, held: THREE.Vector3, step: number, turn: number): boolean {
+export function snapKeyFrame(light: THREE.DirectionalLight, held: THREE.Vector3, step: number, turn: number, anchor?: ShadowAnchor): boolean {
   const target = light.target.position;
   toward.subVectors(light.position, target);
   const length = toward.length();
@@ -115,8 +146,11 @@ export function snapKeyFrame(light: THREE.DirectionalLight, held: THREE.Vector3,
   const along = (texel: number) => texel > 0 ? Math.max(1, Math.round(step / texel)) * texel : step;
   const stepX = along(texelX), stepY = along(texelY);
   const x = target.dot(axisX), y = target.dot(axisY), z = target.dot(axisZ);
-  target.copy(axisX).multiplyScalar(Math.round(x / stepX) * stepX)
-    .addScaledVector(axisY, Math.round(y / stepY) * stepY).addScaledVector(axisZ, Math.round(z / step) * step);
+  const centre = texelX > 0 && texelY > 0 && step >= Math.max(texelX,texelY)
+    ? anchor?.place(x,y,z,step,texelX,texelY,turned) : undefined;
+  target.copy(axisX).multiplyScalar(centre?.x ?? Math.round(x / stepX) * stepX)
+    .addScaledVector(axisY, centre?.y ?? Math.round(y / stepY) * stepY)
+    .addScaledVector(axisZ, centre?.z ?? Math.round(z / step) * step);
   light.position.copy(target).addScaledVector(held, distance);
   light.updateMatrixWorld(); light.target.updateMatrixWorld();
   return turned;
@@ -126,6 +160,7 @@ export function snapKeyFrame(light: THREE.DirectionalLight, held: THREE.Vector3,
 export class StaticShadowCasters {
   /** The held direction toward the key (see snapKeyFrame). */
   readonly heldDirection = new THREE.Vector3();
+  private readonly anchor = new ShadowAnchor();
   private marked: THREE.Object3D[] = [];
   private light: THREE.Light | null = null;
   /** world.ts's shadow box (left, right, top, bottom) before it was widened. */
@@ -210,7 +245,7 @@ export class StaticShadowCasters {
     // themselves (their copies are on the static layer alone).
     const whole = !((pipeline.shadowCasters ?? 1) > 0);
     for (const batch of this.held.keys()) batch.castShadow = whole;
-    snapKeyFrame(light, this.heldDirection, step, turn);
+    snapKeyFrame(light, this.heldDirection, step, turn, this.anchor);
     // A new frame: the held copies take the batches' trees (culled for it) once they are filled.
     shadowFrameKey(light, this.frameKey);
     if (this.frameKey.length !== this.heldKey.length || this.frameKey.some((value, i) => value !== this.heldKey[i])) {

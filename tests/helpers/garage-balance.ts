@@ -26,7 +26,7 @@ export const GAINS_PATH = new URL('../../src/game/garage-race-gains.json', impor
 
 export type Job =
   | { readonly kind: 'road'; readonly trackId: number; readonly profile: DriverProfile; readonly parts: readonly string[]; readonly seed: number }
-  | { readonly kind: 'pack'; readonly trackId: number; readonly slot: number; readonly profile: DriverProfile; readonly parts: readonly string[]; readonly seed: number; readonly field?: FieldId }
+  | { readonly kind: 'pack'; readonly trackId: number; readonly slot: number; readonly profile: DriverProfile; readonly parts: readonly string[]; readonly seed: number; readonly field?: FieldId; readonly playerSteering?: boolean; readonly measureSectors?: boolean }
   | { readonly kind: 'story'; readonly chapter: number; readonly profile: DriverProfile; readonly parts: readonly string[]; readonly seed: number; readonly equal: boolean }
   | { readonly kind: 'campaign'; readonly profile: DriverProfile; readonly seed: number; readonly policy: SpendPolicy };
 export type JobResult = GarageRun | { readonly cleared: boolean; readonly run: GarageRun } | Campaign;
@@ -37,7 +37,7 @@ export function runJob(job: Job): JobResult {
   switch (job.kind) {
     case 'road': return soloRace(job.trackId, job.profile, tuneFor(job.parts), job.seed);
     // A ladder race runs the whole field to the flag, so a wrecked test car takes the place it would finish in.
-    case 'pack': return packRace(job.trackId, job.profile, job.seed, packGrid(job), job.field !== undefined);
+    case 'pack': return packRace(job.trackId, job.profile, job.seed, packGrid(job), job.field !== undefined, job.playerSteering, job.measureSectors);
     case 'story': return storyRace(job.chapter, job.profile, tuneFor(job.parts), job.seed, job.equal);
     case 'campaign': return storyCampaign(job.profile, job.seed, job.policy);
   }

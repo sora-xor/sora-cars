@@ -124,14 +124,17 @@ test('rain rings stay on the soaked road at the target\'s 63 km/h and fade only 
   // Rows across the road at several places and moments (the rings are sparse in space and time), their slope as the
   // asphalt has it: the pixel's footprint .006 m across and down (soraRealRipples' vector form).
   const tick = (kmh: number): [number, number] => [0, -kmh / 3.6 / 30];
-  const rows = (kmh: number) => Array.from({ length: 48 }, (_, i) => ({ gloss: .93, travel: tick(kmh), along: i * .37, time: i * .113 }));
+  const count = 48;
+  const rows = (kmh: number) => Array.from({ length: count }, (_, i) => ({ gloss: .93, travel: tick(kmh), along: i * .37, time: i * .113, footprint: .006 }));
   const rings = 'soraRealRipples(xz, caseFootprint, vec2(caseFootprint, 0.), vec2(0., caseFootprint)).xy';
-  const energy = async (kmh: number) => {
-    // The near and far rings (the dense small ones are heavy rain's close-up points, faded sooner).
-    const out = await slopes(rows(kmh).map(c => ({ ...c, footprint: .006 })), rings, 1, 0);
+  // Compare all three speeds on the same WebGL context. Only the travel uniform changes between runs.
+  const speeds = [0, 63, 250], samples = await slopes(speeds.flatMap(rows), rings, 1, 0);
+  const energy = (index: number) => {
+    const out = samples.slice(index * count, (index + 1) * count);
+    assert.equal(out.length, count);
     return Math.sqrt(out.reduce((sum, row) => sum + rms(row.x) ** 2 + rms(row.z) ** 2, 0) / out.length);
   };
-  const standing = await energy(0), target = await energy(63), race = await energy(250);
+  const standing = energy(0), target = energy(1), race = energy(2);
   assert.ok(standing > 3e-4, `rings standing ${standing}`);
   // Round 26 had none left above about 50 km/h: the stills (taken at speed) showed a soaked road without one ring.
   assert.ok(target > .6 * standing, `rings at 63 km/h ${target} against ${standing} standing`);
@@ -194,8 +197,9 @@ test('the Second Irohazaka is painted one way uphill in the real picture: two la
   // One way: the yellow centre line goes, the dashed divider moves to the middle, the wheel tracks follow the two lanes.
   const f = shader.fragmentShader;
   assert.ok(f.includes('float sCentre = soraRealBand(sAcross, .07, .19, sFx) * (1. - soraRealOneWay);'));
-  assert.ok(f.includes('float sDividerAt = mix(.48 * sHalf, 0., soraRealOneWay);'));
-  assert.ok(f.includes('.4725 * sHalf, soraRealOneWay)'));
+  assert.ok(f.includes('float sDividerAt = mix(sMedian + sBoundary * sPitch, 0., soraRealOneWay);'));
+  assert.ok(f.includes('sCount > 1.5 || soraRealOneWay > .5'));
+  assert.ok(f.includes('float sFromLane = abs(sAcross - sLane);'));
   // The world passes each street course's route id (an arcade course has none).
   const world = readFileSync(new URL('../src/game/three/world.ts', import.meta.url), 'utf8');
   assert.ok(world.includes("setRealRoadCrossings(this.periodCity.active ? this.periodCity.zebraCrossings() : [], typeof course.key === 'number' ? undefined : (course.key as CompiledStreetTrack).id);"));
@@ -230,9 +234,29 @@ test('shopping streets take a pale pipe rail in the real picture, posts every 2.
   // The world puts a run there only in the real picture, on a pipe-rail district, in place of that run's W-beam; the
   // rails exist only once the picture has been real, and leave the scene when it is not (the switch proof's twins).
   const world = readFileSync(new URL('../src/game/three/world.ts', import.meta.url), 'utf8');
-  assert.ok(world.includes('if (pipes && pedestrianRail(this.periodDistrictAt?.(p, side as -1 | 1))) {'));
+  assert.ok(world.includes('const district = this.periodDistrictAt?.(p, side as -1 | 1);'));
+  assert.ok(world.includes('if (pipes && pedestrianRail(district)) {'));
   assert.ok(world.includes('if (rails?.rails.parent) this.scene.remove(rails.rails, rails.posts);'));
   assert.ok(world.includes('private pedestrianRails: PedestrianRails | null = null;'));
+});
+
+test('pedestrian rail sleeves enclose the pipe ends on both sides of each post in a single indexed draw', async t => {
+  const { pedestrianPostGeometry } = await import('../src/game/three/infrastructure');
+  const geometry = pedestrianPostGeometry();
+  const material = new THREE.MeshBasicMaterial();
+  t.after(() => { geometry.dispose(); material.dispose(); });
+  assert.equal(geometry.groups.length, 0);
+  assert.ok(geometry.index && geometry.index.count / 3 <= 310);
+  const post = new THREE.Mesh(geometry, material);
+  const ray = new THREE.Raycaster();
+  for (const sign of [-1, 1]) for (const [y, tube] of [[.37, .035], [.02, .026]]) {
+    // Look straight down each pipe towards the end cap, then across the
+    // sleeve at the point where the split casting clamps around the pipe.
+    ray.set(new THREE.Vector3(.01, y, sign), new THREE.Vector3(0, 0, -sign));
+    assert.ok(Math.abs(ray.intersectObject(post)[0]!.point.z - sign * .118) < 1e-6);
+    ray.set(new THREE.Vector3(.5, y, sign * .093), new THREE.Vector3(-1, 0, 0));
+    assert.ok(ray.intersectObject(post)[0]!.point.x > tube + .01);
+  }
 });
 
 test('by day the kerb strip is dusty and its edge line dusted over, the wheel tracks polished; rain washes the dust off', async () => {
@@ -241,11 +265,11 @@ test('by day the kerb strip is dusty and its edge line dusted over, the wheel tr
   assert.ok(f.includes('float sDry0 = 1. - smoothstep(.05, .4, sWet);'));
   assert.ok(/float sDust = smoothstep\(sHalf - 1\.3, sHalf - \.5, sAcross\)/.test(f));
   assert.ok(f.includes('sDust * sDry0) * (1. - .4 * sStain);'));
-  assert.ok(f.includes('float sEdgeLine = soraRealBand(sAcross, .945 * sHalf - .075, .945 * sHalf + .075, sFx) * (1. - .5 * sDust * sDry0);'));
+  assert.ok(f.includes('float sEdgeLine = sUnmarked ? 0. : soraRealBand(sAcross, sLaneEdge - .075, sLaneEdge + .075, sFx) * (1. - .5 * sDust * sDry0);'));
   // The dust is computed before the paint reads it.
   assert.ok(f.indexOf('float sDust =') < f.indexOf('float sEdgeLine ='));
   // Polished tracks: smoother and paler than round 26's (-.1 roughness; fifth pass +15% albedo, so they show by day).
-  assert.ok(f.includes('float sDry = .6 + .32 * sScanRough - .18 * sRut;') && f.includes('(1. + .3 * sRut * (1. - sCover))'));
+  assert.ok(f.includes('float sDry = clamp(.56 + .38 * sScanRough - .13 * sRut + .08 * sTraffic.y, .48, .98);') && f.includes('(1. + .3 * sRut * (1. - sCover))'));
 });
 
 test('on a soaked road a lamp goes through the lamp-wide lobe alone: GGX is not computed and then thrown away', async () => {

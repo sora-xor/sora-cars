@@ -24,6 +24,26 @@ function course(runs: readonly Run[], width = 4.2, circuit = false): PeriodCityC
 }
 const town = (): PeriodDistrict => 'town';
 
+test('gold pairs stay continuous on the three illustrated approaches and leave the rest of the plan alone', async () => {
+  const { planRoadMarks, CENTRE, MARK_BUCKET } = await import('../src/game/three/real/road-marks');
+  const input = { course: course([[6800, 0]]), districtAt: town, crossings: [1230, 3836, 6062], bridges: [], oneWay: false };
+  const plain = planRoadMarks(input);
+  for (const [route, from, to] of [
+    ['nara-1986', 1045, 1445], ['kyoto-1986', 5488, 6528], ['aizu-wakamatsu-1986', 3325, 4485],
+  ] as const) {
+    const plan = planRoadMarks({ ...input, route });
+    const expected = plain.zones.slice();
+    for (let k = 0; k < plan.buckets; k++) {
+      const p = (k + .5) * MARK_BUCKET;
+      if (p >= from && p < to) expected[k * 4] = CENTRE.double;
+    }
+    assert.deepEqual(plan.zones, expected, route);
+    assert.deepEqual(plan.marks, plain.marks);
+    assert.deepEqual(plan.furniture, plain.furniture);
+    assert.deepEqual(planRoadMarks({ ...input, route, oneWay: true }).zones, plain.zones);
+  }
+});
+
 test('fourth pass: 止まれ and its stop bar before a town corner, in each approach, never at the corner itself', async () => {
   const { planRoadMarks, WORD } = await import('../src/game/three/real/road-marks');
   const c = course([[600, 0], [24, Math.PI / 2], [600, 0]]);
@@ -102,6 +122,51 @@ test('fourth pass: the furniture is one static shadow-casting mesh per course, i
   atlas?.addEventListener('dispose', () => { released = true; });
   buildRealRoadFurniture(plan, c);
   assert.ok(released, 'the previous course\'s atlas is disposed');
+});
+
+test('Iroha keeps the approach arrows clear of kana boards and the mirror', async () => {
+  const { planRoadMarks } = await import('../src/game/three/real/road-marks');
+  const route = { route: 'irohazaka-1986', course: course([[200, 0], [34, Math.PI], [200, 0]]),
+    districtAt: () => 'forest' as const, crossings: [], bridges: [], oneWay: true };
+  const plan = planRoadMarks(route), apex = plan.corners[0]!.p;
+  const arrows = plan.furniture.filter(item => item.kind === 'chevron');
+  assert.deepEqual(arrows.map(f => f.p - apex), [-15, -5, 10]);
+  assert.ok(arrows.every(f => f.side === -1 && f.compact));
+  const marked = planRoadMarks({ ...route, markers: [{ p: apex - 14, side: -1 }] });
+  assert.equal(marked.furniture.filter(f => f.kind === 'chevron').length, 2);
+});
+
+test('chevrons keep their full atlas colour and only mirror the print for the other direction', async () => {
+  const { planRoadMarks } = await import('../src/game/three/real/road-marks');
+  const { buildRealRoadFurniture } = await import('../src/game/three/real/road-furniture');
+  const c = course([[120, 0]]);
+  const plan = planRoadMarks({ course: c, districtAt: null, crossings: [], bridges: [], oneWay: false });
+  for (const travel of [-1, 1] as const) {
+    const mesh = buildRealRoadFurniture({ ...plan, furniture: [{ kind: 'chevron', p: 60, side: 1, travel }] }, c)!;
+    const uv = mesh.geometry.getAttribute('uv'), color = mesh.geometry.getAttribute('color');
+    const front = Array.from({ length: uv.count }, (_, i) => i).filter(i => uv.getX(i) >= .75);
+    assert.equal(front.length, 6, 'one printed face');
+    for (const i of front) assert.deepEqual([color.getX(i), color.getY(i), color.getZ(i)], [1, 1, 1]);
+    assert.equal(Math.sign(uv.getX(front[1]!) - uv.getX(front[0]!)), travel);
+    assert.ok(color.getX(front[5]! + 1) < .1, 'the back stays charcoal');
+    mesh.geometry.dispose();
+  }
+});
+
+test('delineators sit on the post grid, including a circuit with a fractional rail spacing', async () => {
+  const { planRoadMarks } = await import('../src/game/three/real/road-marks');
+  const { buildRealRoadFurniture } = await import('../src/game/three/real/road-furniture');
+  for (const loop of [false, true]) {
+    const c = course([[103, 0]], 4.2, loop);
+    const plan = planRoadMarks({ course: c, districtAt: null, crossings: [], bridges: [], oneWay: false });
+    const mesh = buildRealRoadFurniture({ ...plan, furniture: [{ kind: 'delineator', p: 80, side: 1, travel: 1 }] }, c)!;
+    mesh.geometry.computeBoundingBox();
+    const bounds = mesh.geometry.boundingBox!;
+    assert.ok(Math.abs((bounds.min.x + bounds.max.x) / 2 - 4.8) < 1e-4);
+    assert.ok(Math.abs((bounds.min.z + bounds.max.z) / 2 - (loop ? 16 * 103 / 21 : 80)) < 1e-4);
+    assert.ok(bounds.min.y <= .855 && bounds.max.y > 1, 'foot touches the post and lens clears the beam');
+    mesh.geometry.dispose();
+  }
 });
 
 test('fourth pass: the pipe rails are static shadow casters, refilled only when the world\'s window steps', async () => {

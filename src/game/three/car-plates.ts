@@ -13,6 +13,22 @@ export function plateSerialText(slot: number): string {
   return `${String(Math.trunc(serial / 100)).padStart(2, '0')}-${String(serial % 100).padStart(2, '0')}`;
 }
 
+/** Ground and lettering. White is a private car, green a taxi or bus for hire, yellow a private kei car (from 1975). */
+export const PLATE_INKS = {
+  private: ['#f4f1e6', '#2e5a47'], hire: ['#1f5a41', '#f4f1e6'], kei: ['#e9bf3a', '#23231f'], moped: ['#f1efe6', '#2b3f73'],
+} as const;
+
+/** Draw in a 512 by 256 frame, shared by the material and the race atlas. */
+export function drawPlate(ctx: CanvasRenderingContext2D, office: string, kana: string, serial: string,
+  [ground, ink]: readonly [string, string] = PLATE_INKS.private) {
+  ctx.fillStyle = ground; ctx.fillRect(0, 0, 512, 256);
+  ctx.strokeStyle = ink; ctx.lineWidth = 8; ctx.strokeRect(10, 10, 492, 236);
+  ctx.fillStyle = ink; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+  ctx.font = '700 46px sans-serif'; ctx.fillText(office, 256, 60);
+  ctx.font = '700 128px monospace'; ctx.fillText(serial, 280, 170);
+  ctx.font = '700 54px sans-serif'; ctx.fillText(kana, 70, 172);
+}
+
 const textures = new Map<string, THREE.CanvasTexture>();
 /**
  * A Japanese private-car plate of the period (white, green lettering): the office and its two-digit class above, a
@@ -27,12 +43,7 @@ export function plateTexture(slot?: number, office = '品川 58', kana = 'そ'):
   const canvas = document.createElement('canvas'); canvas.width = 512; canvas.height = 256;
   const ctx = canvas.getContext('2d');
   if (!ctx) return undefined;
-  ctx.fillStyle = '#f4f1e6'; ctx.fillRect(0, 0, 512, 256);
-  ctx.strokeStyle = '#2e5a47'; ctx.lineWidth = 8; ctx.strokeRect(10, 10, 492, 236);
-  ctx.fillStyle = '#2e5a47'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
-  ctx.font = '700 46px sans-serif'; ctx.fillText(office, 256, 60);
-  ctx.font = '700 128px monospace'; ctx.fillText(serial, 280, 170);
-  ctx.font = '700 54px sans-serif'; ctx.fillText(kana, 70, 172);
+  drawPlate(ctx, office, kana, serial);
   const texture = new THREE.CanvasTexture(canvas); texture.colorSpace = THREE.SRGBColorSpace; texture.anisotropy = 4;
   texture.name = `Plate ${office} ${kana} ${serial}`;
   textures.set(key, texture);

@@ -14,6 +14,7 @@ import * as THREE from 'three';
 import { poseAt, type PeriodCityCourse } from '../period-city/layout';
 import type { RoadFurniture, RoadPlan } from './road-marks';
 import { markStaticCaster } from './shadows';
+import { hasRoadBlossom, RoadPetals } from './road-petals';
 
 /** The walkway's top above the road (infrastructure.ts's kerb section), where the furniture stands. */
 const WALKWAY = .18;
@@ -23,6 +24,11 @@ const FONT = '"Hiragino Kaku Gothic ProN", SoraJP, "Noto Sans JP", sans-serif';
 let shown = true;
 let current: THREE.Object3D | null = null;
 let atlas: THREE.Texture | null = null;
+let petals: RoadPetals | null = null;
+
+export function updateRoadPetals(eye: THREE.Vector3): void {
+  petals?.update(eye);
+}
 /** Option periodPaint (road.ts): the furniture shown or hidden with the period paint. */
 export function setRealFurnitureShown(on: boolean): void {
   shown = on;
@@ -33,6 +39,7 @@ type Rect = readonly [number, number, number, number];
 /** Atlas regions in texture space (u0, v0, u1, v1), the canvas drawn with y down and uploaded flipped. */
 const region = (x: number, y: number, w: number, h: number): Rect => [x / ATLAS, 1 - (y + h) / ATLAS, (x + w) / ATLAS, 1 - y / ATLAS];
 const WHITE = region(96, 96, 64, 64), BUS_SIGN = region(256, 0, 256, 256), TIMETABLE = region(512, 0, 256, 256), CHEVRON = region(768, 0, 256, 256);
+const CLEAR_LENS = region(8, 8, 80, 80), AMBER_LENS = region(168, 8, 80, 80);
 const kmCell = (i: number) => region((i % KM_COLUMNS) * KM_CELL[0], 256 + Math.floor(i / KM_COLUMNS) * KM_CELL[1], KM_CELL[0], KM_CELL[1]);
 
 /** The course's atlas: the bus-stop sign, its timetable, the chevron and the kilometre figures. */
@@ -41,6 +48,14 @@ function drawAtlas(labels: readonly string[]): THREE.Texture {
   if (!context) { const blank = new THREE.DataTexture(new Uint8Array([255, 255, 255, 255]), 1, 1); blank.needsUpdate = true; return blank; }
   const c = context, canvas = c.canvas; canvas.width = canvas.height = ATLAS;
   c.fillStyle = '#ffffff'; c.fillRect(0, 0, ATLAS, ATLAS);
+  // The reflector's steel bezel, rubber seal and inset lens share the white tile's unused corners.
+  for (const x of [48, 208]) {
+    for (const [radius, colour] of [[42, '#a6aaac'], [36, '#393735'], [32, x === 48 ? '#fffef4' : '#ff7916']] as const) {
+      c.fillStyle = colour; c.beginPath(); c.arc(x, 48, radius, 0, Math.PI * 2); c.fill();
+    }
+    c.strokeStyle = '#ffffffb0'; c.lineWidth = 4;
+    c.beginPath(); c.arc(x, 48, 26, Math.PI * 1.12, Math.PI * 1.6); c.stroke();
+  }
   // The bus-stop sign: a white disc in a red ring, バス above, のりば below.
   c.fillStyle = '#c23b2a'; c.beginPath(); c.arc(384, 128, 126, 0, Math.PI * 2); c.fill();
   c.fillStyle = '#f4f1e8'; c.beginPath(); c.arc(384, 128, 100, 0, Math.PI * 2); c.fill();
@@ -58,6 +73,7 @@ function drawAtlas(labels: readonly string[]): THREE.Texture {
   }
   // The chevron: white on charcoal, pointing toward +u.
   c.fillStyle = '#3a3d42'; c.fillRect(768, 0, 256, 256);
+  c.strokeStyle = '#a8a59d'; c.lineWidth = 4; c.strokeRect(776, 6, 240, 244);
   c.fillStyle = '#f2f2ee'; c.beginPath();
   c.moveTo(800, 36); c.lineTo(870, 36); c.lineTo(990, 128); c.lineTo(870, 220); c.lineTo(800, 220); c.lineTo(920, 128); c.closePath(); c.fill();
   // The kilometre figures, black on the plate's white.
@@ -98,14 +114,15 @@ class Builder {
   }
   /** A box; `front` (the face toward -z, or +z with `back`) printed with `rect`. */
   box(x0: number, x1: number, y0: number, y1: number, z0: number, z1: number, colour: THREE.Color, front?: Rect, back?: Rect): void {
-    this.quad([x1, y0, z0], [x0, y0, z0], [x0, y1, z0], [x1, y1, z0], [0, 0, -1], colour, front);
-    this.quad([x0, y0, z1], [x1, y0, z1], [x1, y1, z1], [x0, y1, z1], [0, 0, 1], colour, back);
+    // The atlas carries the full print colour. Tinting it with the housing would turn the white arrows charcoal.
+    this.quad([x1, y0, z0], [x0, y0, z0], [x0, y1, z0], [x1, y1, z0], [0, 0, -1], front ? PRINT : colour, front);
+    this.quad([x0, y0, z1], [x1, y0, z1], [x1, y1, z1], [x0, y1, z1], [0, 0, 1], back ? PRINT : colour, back);
     this.quad([x0, y0, z0], [x0, y0, z1], [x0, y1, z1], [x0, y1, z0], [-1, 0, 0], colour);
     this.quad([x1, y0, z1], [x1, y0, z0], [x1, y1, z0], [x1, y1, z1], [1, 0, 0], colour);
     this.quad([x0, y1, z1], [x1, y1, z1], [x1, y1, z0], [x0, y1, z0], [0, 1, 0], colour);
   }
-  /** A disc of radius r facing -z (and its back, +z), centred (x, y, z); `rect` printed on both faces. */
-  disc(x: number, y: number, z: number, r: number, colour: THREE.Color, rect: Rect = WHITE, segments = 12): void {
+  /** A disc with a solid rim, facing -z (and its back, +z), centred (x, y, z); `rect` printed on both faces. */
+  disc(x: number, y: number, z: number, r: number, colour: THREE.Color, rect: Rect, segments: number, depth: number, rim = colour): void {
     const u = (a: number) => rect[0] + (rect[2] - rect[0]) * (.5 + .5 * Math.cos(a)), v = (a: number) => rect[1] + (rect[3] - rect[1]) * (.5 + .5 * Math.sin(a));
     const um = (rect[0] + rect[2]) / 2, vm = (rect[1] + rect[3]) / 2;
     for (const side of [-1, 1]) for (let i = 0; i < segments; i++) {
@@ -115,8 +132,13 @@ class Builder {
       const verts = [[x, y], p0, p1], uvs = [[um, vm], [u(a0), v(a0)], [u(a1), v(a1)]];
       const nx = this.fx * side, nz = this.fz * side;
       for (let k = 0; k < 3; k++) {
-        this.position.push(...this.world(verts[k]![0]!, verts[k]![1]!, z + side * .006)); this.normal.push(nx, 0, nz);
+        this.position.push(...this.world(verts[k]![0]!, verts[k]![1]!, z + side * depth / 2)); this.normal.push(nx, 0, nz);
         this.uv.push(uvs[k]![0]!, uvs[k]![1]!); this.colour.push(colour.r, colour.g, colour.b);
+      }
+      if (side > 0) {
+        const mid = (a0 + a1) / 2;
+        this.quad([...p0, z - depth / 2], [...p1, z - depth / 2], [...p1, z + depth / 2], [...p0, z + depth / 2],
+          [Math.cos(mid), Math.sin(mid), 0], rim);
       }
     }
   }
@@ -124,10 +146,17 @@ class Builder {
 
 const GREY_POST = new THREE.Color('#8e9396'), CHARCOAL = new THREE.Color('#3a3d42'), WHITE_PAINT = new THREE.Color('#e9e7e0');
 const CONCRETE = new THREE.Color('#9b988f'), ORANGE = new THREE.Color('#e0601c'), MIRROR = new THREE.Color('#c4ccd4');
-const REFLECT_WHITE = new THREE.Color('#f4f2ea'), REFLECT_ORANGE = new THREE.Color('#ff7a1a'), PRINT = new THREE.Color('#ffffff');
+const PRINT = new THREE.Color('#ffffff');
+
+/** Fit whole five-metre runs around a closed circuit so every delineator can sit on a rail post. */
+export function railStationCount(length: number): number {
+  return Math.max(1, Math.ceil(length / 5));
+}
 
 function place(b: Builder, course: PeriodCityCourse, item: RoadFurniture, km: Map<number, number>): void {
-  const width = poseAt(course, item.p).width, s = item.side;
+  const step = course.circuit ? course.length / railStationCount(course.length) : 5;
+  const p = item.kind === 'delineator' ? Math.round(item.p / step) * step : item.p;
+  const width = poseAt(course, p).width, s = item.side;
   switch (item.kind) {
     case 'bus-stop': {
       b.frame(course, item.p, s * (width + 1.05), WALKWAY);
@@ -138,31 +167,33 @@ function place(b: Builder, course: PeriodCityCourse, item: RoadFurniture, km: Ma
         b.quad([0, .12, 0], [r * Math.cos(a1), .12, r * Math.sin(a1)], [r * Math.cos(a0), .12, r * Math.sin(a0)], [0, .12, 0], [0, 1, 0], CONCRETE);
       }
       b.box(-.025, .025, .12, 2.42, -.025, .025, WHITE_PAINT);
-      b.disc(0, 2.2, 0, .25, PRINT, BUS_SIGN, 16);
+      b.disc(0, 2.2, 0, .25, PRINT, BUS_SIGN, 16, .06, GREY_POST);
       b.box(-.17, .17, 1.18, 1.62, -.042, -.026, PRINT, TIMETABLE);
       b.box(-.17, .17, 1.18, 1.62, .026, .042, PRINT, undefined, TIMETABLE);
       break;
     }
     case 'delineator': {
       // On the guard rail's post (world.ts: 0.85 m tall, 0.6 m beyond the road edge).
-      b.frame(course, item.p, s * (width + .6), 0);
-      b.box(-.013, .013, .85, 1.0, -.013, .013, GREY_POST);
-      b.disc(0, .97, 0, .05, item.orange ? REFLECT_ORANGE : REFLECT_WHITE, WHITE, 10);
+      b.frame(course, p, s * (width + .6), 0, -s * .18);
+      b.box(-.035, .035, .85, .882, -.035, .035, CHARCOAL);
+      b.box(-.014, .014, .88, .94, -.014, .014, GREY_POST);
+      b.disc(0, .98, 0, .063, PRINT, item.orange ? AMBER_LENS : CLEAR_LENS, 10, .04, GREY_POST);
       break;
     }
     case 'chevron': {
       // Behind the rail, the board facing the road and turned 30 degrees toward its traffic; unmirrored, the chevron
       // points along +progress on the left side and -progress on the right, so it is mirrored where that is not its way.
-      b.frame(course, item.p, s * (width + .72), 0, -s * Math.PI / 2 + s * item.travel * .52);
-      b.box(-.04, .04, .3, 1.7, -.04, .04, GREY_POST);
-      b.box(-.28, .28, .95, 1.7, -.07, -.045, CHARCOAL, s === item.travel ? CHEVRON : [CHEVRON[2], CHEVRON[1], CHEVRON[0], CHEVRON[3]]);
+      const half = item.compact ? .19 : .28, top = item.compact ? 1.46 : 1.7;
+      b.frame(course, item.p, s * (width + (item.compact ? 1.06 : .72)), 0, -s * Math.PI / 2 + s * item.travel * .52);
+      b.box(-.04, .04, item.compact ? .17 : .3, top, -.04, .04, GREY_POST);
+      b.box(-half, half, .95, top, -.07, -.045, CHARCOAL, s === item.travel ? CHEVRON : [CHEVRON[2], CHEVRON[1], CHEVRON[0], CHEVRON[3]]);
       break;
     }
     case 'mirror': {
       b.frame(course, item.p, s * (width + 1.3), 0, -s * .5);
       b.box(-.04, .04, 0, 2.95, -.04, .04, ORANGE);
-      b.disc(0, 2.72, -.06, .42, ORANGE, WHITE, 16);
-      b.disc(0, 2.72, -.075, .38, MIRROR, WHITE, 16);
+      b.disc(0, 2.72, -.06, .42, ORANGE, WHITE, 16, .044);
+      b.disc(0, 2.72, -.085, .38, MIRROR, WHITE, 16, .012);
       break;
     }
     case 'km-post': {
@@ -181,6 +212,7 @@ function place(b: Builder, course: PeriodCityCourse, item: RoadFurniture, km: Ma
  */
 export function buildRealRoadFurniture(plan: RoadPlan, course: PeriodCityCourse): THREE.Mesh | null {
   atlas?.dispose(); atlas = null; current = null;
+  petals = null;
   if (!plan.furniture.length) return null;
   const km = new Map<number, number>(), labels: string[] = [];
   for (const item of plan.furniture) if (item.kind === 'km-post' && item.label && labels.length < KM_COLUMNS * KM_ROWS) { km.set(item.p, labels.length); labels.push(item.label); }
@@ -199,6 +231,10 @@ export function buildRealRoadFurniture(plan: RoadPlan, course: PeriodCityCourse)
   mesh.name = 'Real road furniture';
   mesh.castShadow = mesh.receiveShadow = true; mesh.matrixAutoUpdate = false;
   markStaticCaster(mesh);
+  if (hasRoadBlossom(course)) {
+    petals = new RoadPetals(course);
+    mesh.add(petals.mesh);
+  }
   mesh.visible = shown;
   current = mesh;
   return mesh;

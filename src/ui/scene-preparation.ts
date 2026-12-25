@@ -1,5 +1,5 @@
 import { assetUrl } from '../asset-url';
-import { assetDownloadProgress } from '../asset-downloads';
+import { assetDownloadProgress, type AssetDownloadProgress } from '../asset-downloads';
 import { DEFAULT_COVER_ART } from './screen-art';
 
 export interface SceneReadiness {
@@ -7,20 +7,10 @@ export interface SceneReadiness {
   message: string;
 }
 
-interface DownloadProgress {
-  loadedBytes: number;
-  totalBytes: number;
-  completed: number;
-  total: number;
-  active: number;
-  failed: number;
-  retrying: boolean;
-}
-
 const megabytes = (bytes: number) => `${(bytes / 1_000_000).toFixed(1)} MB`;
 
 /** Byte totals describe requests discovered so far, not a predicted scene size. */
-export function sceneDownloadPresentation(download: DownloadProgress, state: SceneReadiness) {
+export function sceneDownloadPresentation(download: AssetDownloadProgress, state: SceneReadiness) {
   const { loadedBytes, totalBytes, completed, total, active, failed, retrying } = download;
   const received = `${megabytes(loadedBytes)}${totalBytes > loadedBytes ? ` / ${megabytes(totalBytes)}` : ''}`;
   const detail = total > 0 ? `${received} · ${completed} / ${total} ファイル / files` : '接続を待っています / Waiting for a connection';
@@ -49,22 +39,26 @@ export function sceneDownloadMarkup(): string {
 }
 
 /** Update only changed values: keep buttons, keyboard focus and live announcements stable. */
-export function updateSceneDownloadProgress(parent: ParentNode, state: SceneReadiness, download = assetDownloadProgress()): void {
-  const presentation = sceneDownloadPresentation(download, state);
-  for (const panel of parent.querySelectorAll<HTMLElement>('[data-scene-download]')) {
+export function updateSceneDownloadProgress(parent: ParentNode, state: SceneReadiness, download?: AssetDownloadProgress): void {
+  // Both race loops call this after each draw. Only total the asset requests while a panel is mounted.
+  const panels = parent.querySelectorAll<HTMLElement>('[data-scene-download]');
+  if (!panels.length) return;
+  const presentation = sceneDownloadPresentation(download ?? assetDownloadProgress(), state);
+  const percent = presentation.fraction === null ? '' : `${Math.floor(presentation.fraction * 100)}%`;
+  const description = `${presentation.label}. ${presentation.detail}. ${presentation.hint}`;
+  for (const panel of panels) {
     if (panel.dataset.phase !== presentation.phase) panel.dataset.phase = presentation.phase;
     const write = (selector: string, value: string) => {
       const element = panel.querySelector<HTMLElement>(selector)!;
       if (element.textContent !== value) element.textContent = value;
     };
     write('[data-download-phase]', presentation.label);
-    write('[data-download-percent]', presentation.fraction === null ? '' : `${Math.floor(presentation.fraction * 100)}%`);
+    write('[data-download-percent]', percent);
     write('[data-download-detail]', presentation.detail);
     write('[data-download-hint]', presentation.hint);
     const progress = panel.querySelector('progress')!;
     if (presentation.fraction === null) { if (progress.hasAttribute('value')) progress.removeAttribute('value'); }
     else if (progress.value !== presentation.fraction || !progress.hasAttribute('value')) progress.value = presentation.fraction;
-    const description = `${presentation.label}. ${presentation.detail}. ${presentation.hint}`;
     if (progress.getAttribute('aria-valuetext') !== description) progress.setAttribute('aria-valuetext', description);
   }
 }

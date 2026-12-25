@@ -1,3 +1,4 @@
+import { fixturePqKey } from './helpers/peer-pq';
 import { RACE_RULES_HASH } from '../src/game/environment';
 import test from 'node:test';
 import assert from 'node:assert/strict';
@@ -5,7 +6,7 @@ import { ed25519 } from '@noble/curves/ed25519';
 import { signAppearance, verifyAppearance } from '../src/network/appearance';
 import { validateReplay, replayState } from '../src/game/engine';
 const key = new Uint8Array(32).fill(41), wrongKey = new Uint8Array(32).fill(43);
-const roster = [key, wrongKey].map((key, slot) => ({ slot, account: `presentation-${slot}`, inputKeyHex: Buffer.from(ed25519.getPublicKey(key)).toString('hex') }));
+const roster = [key, wrongKey].map((key, slot) => ({ slot, account: `presentation-${slot}`, pqKeyHex: fixturePqKey(slot), inputKeyHex: Buffer.from(ed25519.getPublicKey(key)).toString('hex') }));
 const appearance = { skin: 'aki-first-light', upgrade: 'club-aero-86' };
 test('cosmetic announcements bind exact designs, session scope and input key without authorizing any NFT transfer', () => {
   const packet = signAppearance('scope', 0, appearance, key);

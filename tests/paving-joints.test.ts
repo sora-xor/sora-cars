@@ -42,12 +42,50 @@ test('the roadside kerb carries its distance beyond the road edge; the urban fro
   const [infrastructure, paving, world] = await Promise.all([read('infrastructure.ts'), read('urban-paving.ts'), read('world.ts')]);
   assert.ok(infrastructure.includes('decorateKerb(concrete);'));
   assert.ok(infrastructure.includes("geometry.setAttribute('roadEdge', new THREE.Float32BufferAttribute(edges, 1));"));
-  // The kerb's profile starts a quarter of a metre beyond the road edge and ends within the pattern's 1.7 m.
-  assert.ok(infrastructure.includes("[[0.25, -0.04], [0.25, 0.12], [0.31, 0.18], [1.6, 0.18], [1.67, 0.1], [1.67, -0.04]], side, 'Beveled curb and sidewalk'"));
   assert.ok(paving.includes('sharePavingUniforms(shader);') && paving.includes("'sora-urban-frontage-paving-v2'"));
   assert.ok(paving.includes('soraUrbanWorld = (modelMatrix * vec4(position, 1.0)).xz;'));
   // The world feeds the travel per tick each frame.
   assert.ok(world.includes('pavingUniforms.soraPavingTravel.value.set(Math.sin(at.heading), Math.cos(at.heading)).multiplyScalar(player.speed / 30);'));
+});
+
+test('the full kerb profile narrows on the bridge and drops only across the carriage entrance', async t => {
+  const { module: { createRoadsideInfrastructure } } = await runnerImport<typeof import('../src/game/three/infrastructure')>(
+    fileURLToPath(new URL('../src/game/three/infrastructure.ts', import.meta.url)));
+  t.mock.method(globalThis, 'fetch', async () => new Response(null, { status: 404 }));
+  const { streetScene } = await import('../src/game/three/period-city/street-scenes');
+  const site = streetScene('tokyo-1986')!.landmarks.find(l => l.kind === 'tokyo-kaikan')!;
+  const decks = streetScene('irohazaka-1986')!.crossings;
+  const profile = [[.25, -.04], [.25, .12], [.31, .18], [1.6, .18], [1.67, .1], [1.67, -.04]];
+  for (const width of [6.5, 11]) {
+    const poses = [0, 100, 140, 165, 195, 220, 610, 655, 690, 720, 4600, 4605, 4610, 4615, 4620, 4625]
+      .map(p => ({ p, x: 0, y: 0, z: p, heading: 0, width: p < 1000 ? 4 : width }));
+    const group = createRoadsideInfrastructure(poses, true, false, undefined, () => true, decks, [site]);
+    const kerbs = group.children.filter(m => m.name === 'Beveled curb and sidewalk');
+    assert.equal(kerbs.length, 2);
+    for (const mesh of kerbs) {
+      assert.ok(mesh instanceof THREE.Mesh);
+      const vertices = mesh.geometry.getAttribute('position');
+      const rows = new Map<number, Set<string>>();
+      for (let i = 0; i < vertices.count; i++) {
+        const z = Math.round(vertices.getZ(i) * 10) / 10;
+        const x = Math.abs(vertices.getX(i)) - (z < 1000 ? 4 : width);
+        if (!rows.has(z)) rows.set(z, new Set());
+        rows.get(z)!.add(x.toFixed(3) + ',' + vertices.getY(i).toFixed(3));
+      }
+      const shape = (inset = 0, low = false) => new Set(profile.map(([x, y]) =>
+        (x! - (x! >= 1.6 ? inset : 0)).toFixed(3) + ',' + (low && y! > 0 ? -.015 : y!).toFixed(3)));
+      for (const p of [0, 100, 220, 720, 4600, 4620]) assert.deepEqual(rows.get(p), shape());
+      for (const p of [140, 165, 195, 655, 690]) assert.deepEqual(rows.get(p), shape(1));
+      const right = vertices.getX(0) < 0;
+      for (const p of [4610, 4615]) assert.deepEqual(rows.get(p), shape(0, right));
+      if (right) {
+        for (const p of [4608.1, 4616.7]) assert.deepEqual(rows.get(p), shape(0, true));
+        for (const p of [4607.1, 4617.7]) assert.deepEqual(rows.get(p), shape());
+      }
+      mesh.geometry.dispose();
+      mesh.material.dispose();
+    }
+  }
 });
 
 test('roadside poles and sagging conductors retain their transformed vertex data on a graded bend', async t => {

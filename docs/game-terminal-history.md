@@ -1,27 +1,29 @@
-# Terminal computation and retained input history
+# Stock terminal boundary and retained history
 
-Status: implemented in a private native integration candidate; funding remains unqualified. The browser boundary fix uses the existing Stock rule. The native candidate must pass its complete build, proof and consensus gates before activation.
+Stock computes the result at **the earliest six-tick boundary T** where all eligible cars have finished, at most one eligible car remains, or the race reaches 8,100 ticks. A driver crossing the finish line can still forfeit before or at T. Eligibility freezes immediately after applying the removals recorded at T.
 
-The proof establishes the **earliest terminal batch boundary T**. The arithmetic relation rejects extending a replay past that boundary. Consensus can nevertheless record additional forced rounds while a proof is being generated because the generic game lifecycle does not execute the game's simulation.
-
-The first-release rule is:
-
-| Accepted history | Effect on the proved result |
+| Accepted history | Effect on settlement |
 | --- | --- |
-| Driving controls before T | Must match the replay exactly. |
-| Consensus removals before T | Apply before the corresponding driving tick. |
-| Consensus removals at T | Apply before ranking, without another driving tick. |
-| Driving controls at T or later | Retain and validate their canonical encoding, without executing them. |
-| Consensus removals strictly after T | Retain as input-key inactivity history; do not change the proved awards. |
+| Controls before T | Replay exactly once in tick order. |
+| Removals before T | Apply before the corresponding driving tick. |
+| Removals at T | Apply before ranking, without driving another tick. |
+| Controls at T or later | Validate and retain the complete inputs. Never execute them. |
+| Removals strictly after T | Retain as input-key inactivity history. Preserve the standings and awards fixed at T. |
 
-A visible finish alone does not fix eligibility: an accepted removal at the same boundary T still counts. The result becomes final through proved consensus settlement. A worker must rebuild the statement when the retained dispute commitment changes; a proof for older history cannot silently settle newer history.
+For example, if the last car finishes at tick 120, a forced batch starting at 120 can remove the leading driver. The next eligible finisher wins. If that removal is first recorded at 126, the lead driver keeps the win. Even if every key later becomes inactive, the awards stay fixed.
 
-The shared native `game_history` module checks the complete retained history through `next_tick`: batch bounds and order, exact epochs, checkpoint placement, input shapes, and a bijection between participant removal markers and forced-round removals. It verifies original-roster checkpoint signatures and immutable transcript anchors. A started session must retain its genesis or a later checkpoint. It keeps the generic lifecycle's cumulative input bound before history hashing.
+## Two views of the same history
 
-The replay must cover all accepted inputs between the checkpoint and T. A pending commitment certificate cannot substitute for missing reveals or permit an earlier favorable replay. Checkpoint state represents the boundary **before** removals at that same tick. Each compiled application adapter separately checks the checkpoint state commitment and terminal flag; its arithmetic relation proves the state and earliest terminality.
+The physical replay has exactly T frames and includes all removals through T. At each checkpoint tick the state and transcript represent the instant **before** that tick's removals. A checkpoint at T can therefore have a different terminal flag from the post-removal state that determines awards.
 
-The complete later tail remains inside the existing dispute-history commitment. Both unpublished Stock and Touring verifier inventories include the shared module, and both rules commitments include the explicit cutoff descriptor. These changes produce new immutable profile identities. Historical proofs do not qualify the new profiles.
+The accepted transcript extends through the ledger's `next_tick`. It keeps one input position per original slot, every accepted six-tick batch and every forced removal. An active slot supplies twelve bytes encoding six little-endian six-bit controls. A removed slot has an empty payload from its removal boundary onward. For the physical simulation alone, its input projects to zero. An accepted batch cannot begin at the maximum tick.
 
-XOR payouts and wagered NFT transfers use the proof's `winner_slots`. They must not re-filter those slots using later raw `dnf_at_tick` markers. Browser reconstruction likewise applies removals at T before stopping and omits driving beyond T. A round cannot begin at the maximum simulation tick: the native maximum is a bound on accepted rounds as well as the replay.
+The browser checks that the replay matches this transcript and that the full transcript matches retained source rows, removal markers and checkpoint roots. It rejects missing accepted intervals, repeated removals, malformed controls and statements for a different source. Pending commitments alone cannot supply a missing driving batch.
 
-This rule authenticates accepted inputs, execution and awards. It does not prove human participation, continuous network connectivity, or ledger finality. Independent verification must authenticate the retained session against the pinned network's finalized ledger.
+## Public settlement
+
+The selected checkpoint carries the original roster's Ed25519 signatures. Peers and observers retain the corresponding ML-DSA-65 signatures from gameplay. Together these certify the prefix. The ledger supplies the accepted suffix, including later forced rounds. A submitter with the public data can build the Stock replay proof without a new signature from a racer or winner.
+
+Every verifier must bind the entire current session record, independently reproduce the terminal state and apply the [race outcome rule](race-outcomes.md). The outcome's `winner_slots` determine awards. Rechecking those winners against later raw `dnf_at_tick` values would incorrectly change the result. A change to retained history requires a new proof even when the awards remain the same.
+
+A matching replay alone cannot establish ledger inclusion, finality, network availability or human participation. A verifier needs an authenticated session record on the intended network. Live deployment also requires a qualified native verifier for the exact Stock profile.

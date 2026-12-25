@@ -229,3 +229,29 @@ test('round 26 review3 #14: a failed painted shop atlas builds the pixel and cle
     setPicture('pixel');
   }
 });
+
+test('the opening streets are built once before GO, stay hidden until needed and fit the existing cache', () => {
+  setPicture('real');
+  try {
+    const real = city(), before = periodCityChunksNear(layout, start);
+    Object.assign(real, { progress: start });
+    real.update(start, true);
+    let built = 0;
+    while (!real.prepareOpening()) {
+      assert.ok(++built <= 14);
+      assert.equal(real.group.children.length, before.length + built);
+      assert.equal(real.group.children.filter(o=>o.visible).length, before.length);
+      real.update(start);
+    }
+    assert.ok(built >= 10);
+    const key = fresh(start, start + stride)[0]!, block = chunkGroup(real, key)!;
+    assert.equal(block.visible, false);
+    real.update(start + stride);
+    assert.equal(chunkGroup(real, key), block);
+    assert.equal(block.visible, true);
+    assert.equal(real.group.userData.periodCityFrame.builtThisFrame, 0);
+    const whole = city();
+    whole.update(start + stride, true);
+    assert.deepEqual(geometryOf(block), geometryOf(chunkGroup(whole, key)!));
+  } finally { setPicture('pixel'); }
+});

@@ -1,3 +1,5 @@
+import { verifyPqSignature } from '../src/network/stock-pq.ts';
+import { fixturePqKey, fixturePqSeed } from '../tests/helpers/peer-pq.ts';
 import { checkpointSigningFrame, frontierSigningFrame, inputDigest, inputSigningFrame } from '../src/chain/certificates.ts';
 const commitmentLiteral = value => 'game384:' + value.toString(16).padStart(2, '0').toUpperCase().repeat(48);
 const certificateFrame = (network, kind, body) => { if (kind === 'checkpoint') return checkpointSigningFrame(network, body); if (kind === 'commitment-set') return frontierSigningFrame(network, body); throw new Error('Unknown signed certificate purpose'); };
@@ -12,7 +14,7 @@ import { AccountAddress } from '@iroha/iroha-js';
 import { raceHashLiteralV1 } from '@iroha/iroha-js/race';
 import { noritoEncodeInstructionBoxArchive, noritoDecodeInstructionBoxArchive } from '@iroha/iroha-js/norito';
 
-const nativeProfile = JSON.parse(readFileSync(new URL('../src/game/generated/race-v1-kernels.json', import.meta.url), 'utf8')).profile_id;
+const nativeProfile = JSON.parse(readFileSync(new URL('../src/game/generated/stock-profile.json', import.meta.url), 'utf8')).profileId;
 const profileId = gameHashLiteralV1(Buffer.from(nativeProfile, 'hex'));
 const origin = process.env.SORA_CARS_TEST_ORIGIN ?? 'http://127.0.0.1:5173';
 const output = process.env.SORA_CARS_TEST_OUTPUT ?? 'output/browser/withheld-collision';
@@ -25,7 +27,7 @@ const scope = {
   track: { kind: 'neon_tokyo', value: null }, epoch: 0,
   participants: keys.map((key, slot) => {
     const publicKey = ed25519.getPublicKey(key);
-    return { slot, account: AccountAddress.fromAccount({ algorithm: 'ed25519', publicKey }).toI105(), inputKeyHex: Buffer.from(publicKey).toString('hex') };
+    return { slot, account: AccountAddress.fromAccount({ algorithm: 'ed25519', publicKey }).toI105(), pqKeyHex: fixturePqKey(slot), inputKeyHex: Buffer.from(publicKey).toString('hex') };
   }),
 };
 const verify = (domain, body, signatures) => {
@@ -42,8 +44,8 @@ try {
     page.on('pageerror', error => errors.push(`${slot}: ${error.message}`));
     await page.goto(`${origin}/tests/mesh-harness.html`);
     await page.waitForFunction(() => typeof globalThis.makeRaceController === 'function');
-    await page.evaluate(({ scope, slot, key }) => {
-      const controller = globalThis.makeRaceController({ scope, slot, privateKey: Uint8Array.from(key), input: () => slot % 2 ? 5 : 9, peerTimeoutMs: 5000 });
+    await page.evaluate(({ scope, slot, key, pqSeed }) => {
+      const controller = globalThis.makeRaceController({ scope, slot, privateKey: Uint8Array.from(key), pqSeed: Uint8Array.from(pqSeed), input: () => slot % 2 ? 5 : 9, peerTimeoutMs: 5000 });
       globalThis.controller = controller; globalThis.dispute = null; globalThis.withheld = [];
       controller.onDispute = evidence => { globalThis.dispute = evidence; };
       const broadcast = controller.transport.broadcast.bind(controller.transport);
@@ -54,7 +56,7 @@ try {
         broadcast(packet);
       };
       controller.start();
-    }, { scope, slot, key: Array.from(keys[slot]) });
+    }, { scope, slot, pqSeed: [...fixturePqSeed(slot)], key: Array.from(keys[slot]) });
   }
   for (let lower = 0; lower < 4; lower++) for (let higher = lower + 1; higher < 4; higher++) {
     const offer = await pages[lower].evaluate(slot => globalThis.controller.createOffer(slot), higher);
@@ -82,21 +84,25 @@ try {
     assert.ok(snapshot.state.cars.every(car => !car.dnf), 'a browser never imposes a forfeit');
     assert.equal(evidence.checkpoint.checkpoint.tick, 12);
     verify('checkpoint', evidence.checkpoint.checkpoint, evidence.checkpoint.signatures);
+    const frame = checkpointSigningFrame(scope.networkId, evidence.checkpoint.checkpoint);
+    assert.equal(evidence.pqSignatures.length, keys.length);
+    evidence.pqSignatures.forEach((signature, slot) => assert.ok(verifyPqSignature(signature, frame, scope.participants[slot].pqKeyHex)));
     assert.equal(evidence.frontier.start_tick, 12);
     assert.equal(evidence.frontier.parent_transcript_root, evidence.checkpoint.checkpoint.transcript_root);
     const { signatures, ...body } = evidence.frontier;
     verify('commitment-set', body, signatures);
     assert.deepEqual(evidence.frontier, honest[0].evidence.frontier);
     assert.deepEqual(evidence.revealedInputs, honest[0].evidence.revealedInputs);
-    assert.equal(evidence.commitments.length, 4); assert.equal(evidence.revealedInputs.length, 4);
-    for (const reveal of evidence.revealedInputs) {
+    const revealed = evidence.revealedInputs.filter(reveal => reveal.start_tick === evidence.frontier.start_tick);
+    assert.equal(evidence.commitments.length, 4); assert.equal(revealed.length, 4);
+    for (const reveal of revealed) {
       const commitment = evidence.commitments[reveal.slot];
       const { signature, ...commitmentBody } = commitment;
       assert.equal(commitment.commitment, evidence.frontier.commitments[reveal.slot]);
       assert.equal(inputDigest(scope.networkId, reveal), commitment.commitment);
       assert.ok(ed25519.verify(Buffer.from(signature, 'hex'), inputSigningFrame(scope.networkId, commitmentBody), ed25519.getPublicKey(keys[reveal.slot]), { zip215: false }));
     }
-    assert.deepEqual(evidence.instructions.map(instruction => Object.keys(instruction)[0]), ['ChallengeGameSessionV1', 'CommitGameCheckpointV1']);
+    assert.deepEqual(evidence.instructions.map(instruction => Object.keys(instruction)[0]), ['ChallengeGameSessionV1'], 'checkpoint publication requires a fresh ledger record');
     for (const instruction of evidence.instructions) assert.deepEqual(noritoDecodeInstructionBoxArchive(noritoEncodeInstructionBoxArchive(instruction)), instruction);
   }
   const reconstructed = await pages[1].evaluate(async ({ replay, reveals }) => {
@@ -110,7 +116,7 @@ try {
       if (state.cars.some((car, slot) => car.speed < speeds[slot])) losses.push(state.tick);
     }
     return { before, state, collisionSlowdownTicks: losses };
-  }, { replay: honest[0].replay, reveals: honest[0].evidence.revealedInputs });
+  }, { replay: honest[0].replay, reveals: honest[0].evidence.revealedInputs.filter(reveal => reveal.start_tick === honest[0].evidence.frontier.start_tick) });
   assert.deepEqual(reconstructed.state, snapshots[0].state, 'public accepted controls reconstruct the hidden collision result');
   assert.ok(reconstructed.collisionSlowdownTicks.length > 0, 'inward throttle inputs actually caused collision speed loss');
   assert.ok(reconstructed.state.cars[0].speed < reconstructed.before.cars[0].speed, 'withholder cannot erase its unfavorable collision');

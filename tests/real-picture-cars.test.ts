@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import * as THREE from 'three';
-import { CARS_DEFAULTS, carLayerGrid, cellAt, gridClipAffine, lampRadiance, snapShift } from '../src/game/three/real/car-layer';
+import { CARS_DEFAULTS, carLayerGrid, cellAt, gridClipAffine, lampRadiance, snapShift, vehicleLampLevel } from '../src/game/three/real/car-layer';
 
 // The real picture's car layer (round 26, CARS): square cells of whole output pixels, a grid anchored at the output's
 // top-left, the player's car held on a fixed sub-cell phase, and lamp radiance that is real light.
@@ -20,14 +20,17 @@ test('the layer grid has square whole-pixel cells near the requested rows', () =
     assert.equal(grid.sceneWidth, grid.artWidth * grid.supersample);
     assert.equal(grid.sceneHeight, grid.artHeight * grid.supersample);
   }
-  // Round 27 (owner's decision after the 470 / 360 sheets): 360 rows, 3 px cells at 1080p and 4 px at 1440p, the same
-  // 360 rows at both (470 drew 540 rows at 1080p and 480 at 1440p).
-  assert.equal(carLayerGrid(1672, 941).cell, 3, 'the default reads as the target\'s chunky car, ~1/360 of the frame height');
-  assert.equal(carLayerGrid(1920, 1080).cell, 3); assert.equal(carLayerGrid(2560, 1440).cell, 4);
-  assert.equal(carLayerGrid(1920, 1080).artHeight, carLayerGrid(2560, 1440).artHeight, 'one look at 1080p and 1440p');
+  // Concept linework and lettering use single output pixels through 1080p. Keep the layer bounded above it.
+  assert.equal(carLayerGrid(1440, 810).cell, 1);
+  assert.equal(carLayerGrid(1672, 941).cell, 1);
+  assert.equal(carLayerGrid(1920, 1080).cell, 1);
+  assert.equal(carLayerGrid(2560, 1440).cell, 2);
+  assert.equal(carLayerGrid(3840, 2160).cell, 3);
   assert.equal(carLayerGrid(NaN, Infinity).cell, 1, 'non-finite sizes fall back to one pixel');
   assert.equal(carLayerGrid(1920, 1080, 345, 9).supersample, 4, 'the supersample is capped');
-  assert.equal(CARS_DEFAULTS.gridRows, 360);
+  assert.equal(CARS_DEFAULTS.gridRows, 810);
+  assert.equal(CARS_DEFAULTS.msaa, 0);
+  assert.equal(CARS_DEFAULTS.illustration, 1);
 });
 
 test('a snapped point lands on its cell centre, never more than half a cell away', () => {
@@ -106,7 +109,14 @@ test('the streak and the trace mirror the lamp at one level; the cars\' own ligh
   const { CARS_DEFAULTS, carLift } = await import('../src/game/three/real/car-layer');
   // One owner of the lamp's light: the streak (added; the trace mirrors the lens's finished colour only), or with
   // PIPELINE's alpha rule the trace at lampReflect x about .08 of Fresnel where it sees the car.
-  if (CARS_DEFAULTS.streakAlpha > 0) assert.ok(Math.abs(CARS_DEFAULTS.lampReflect * .08 - CARS_DEFAULTS.streakReflect) < .02, 'one level');
+  // Round 28: the image of the lens in the water (streakOptics) owns every lit lens. The trace hands none over, or its
+  // mask cuts holes in the red.
+  if (CARS_DEFAULTS.streakOptics > 0) {
+    const { readFileSync } = await import('node:fs');
+    const mask = Number(/lampRadiance: ([\d.e]+)/.exec(readFileSync(new URL('../src/game/three/real/pass.ts', import.meta.url), 'utf8'))?.[1]);
+    assert.equal(CARS_DEFAULTS.lampReflect, 0);
+    assert.ok(mask > 100 * CARS_DEFAULTS.lampBrake, 'no traced car light counts as a lens');
+  } else if (CARS_DEFAULTS.streakAlpha > 0) assert.ok(Math.abs(CARS_DEFAULTS.lampReflect * .08 - CARS_DEFAULTS.streakReflect) < .02, 'one level');
   else assert.equal(CARS_DEFAULTS.lampReflect, 0, 'the streak owns the lamp\'s light');
   assert.equal(carLift(1, { lift: 3, liftDay: 1 }), 3);
   assert.equal(carLift(0, { lift: 3, liftDay: 1 }), 1);
@@ -161,6 +171,9 @@ test('contact shadow: four tight tyre contacts in a softer undertray, nothing be
   const tyre = contactShadowAt(shape.rearX, shape.rearZ, .7), middle = contactShadowAt(0, 0, .7);
   assert.ok(tyre <= .7 && tyre > .7 * .99, `the strength is the darkest point, at a tyre (${tyre})`);
   assert.ok(middle < tyre && middle > .3, `the undertray is softer (${middle})`);
+  const lip = contactShadowAt(0, shape.rear, .7);
+  assert.ok(lip > middle * .5 && lip < middle, 'the contact still reads directly below the bumper');
+  assert.ok(contactShadowAt(0, shape.rear - .15, .7) < lip * .4, 'soft falloff behind the bumper');
   for (const [x, z] of [[shape.frontX, shape.frontZ], [-shape.frontX, shape.frontZ], [-shape.rearX, shape.rearZ]]) {
     assert.ok(Math.abs(contactShadowAt(x!, z!, .7) - tyre) < 1e-9, 'all four tyres alike');
   }
@@ -230,6 +243,21 @@ test('real spray: dim at night, brighter by day', async () => {
   assert.ok(Math.abs(night.g - defaults.sprayNight) < 1e-9 && Math.abs(day.g - defaults.sprayDay) < 1e-9);
   assert.ok(day.g > 5 * night.g);
   assert.ok(night.b > night.r, 'the mist is a little cool');
+});
+
+test('spray and smoke are as bright as the sky over them, not as the lamps\' hour', async () => {
+  const { skyLightShare } = await import('../src/game/three/real/car-layer');
+  const { realLightFrame } = await import('../src/game/three/real/light-moods');
+  const sky = (daylight: number) => {
+    const c = realLightFrame({ daylight, weather: 1, wet: 1, dawn: 0 } as never).overcast;
+    return .2126 * c[0] + .7152 * c[1] + .0722 * c[2];
+  };
+  const night = sky(0), day = sky(.94);
+  for (const hour of [0, .22, .38, .45, .5, .55, .6, .7, .8, .9, .94]) {
+    const share = (sky(hour) - night) / (day - night);
+    assert.ok(Math.abs(skyLightShare(hour) - share) < .09, `daylight ${hour}: ${skyLightShare(hour)} against the sky's ${share}`);
+  }
+  assert.equal(skyLightShare(NaN), 0);
 });
 
 test('the layer finishes under the pipeline\'s tone map and exposure, or the renderer\'s without a pipeline', async () => {
@@ -674,4 +702,19 @@ test('the old pictures allocate and upload none of the real cars\' extra room (C
       streaks.dispose();
     }
   } finally { setPicture(before); }
+});
+
+test('the tail lamps light up gradually in twilight, leaving room for brighter brake lights', () => {
+  assert.equal(vehicleLampLevel(1), 0);
+  assert.equal(vehicleLampLevel(0), 1);
+  assert.equal(vehicleLampLevel(NaN), 0);
+  const dawn = vehicleLampLevel(1,1);
+  assert.ok(dawn > vehicleLampLevel(1,.5) && dawn < 1);
+  assert.equal(vehicleLampLevel(0,1),1, 'the dawn blend never dims the lamps at night');
+  assert.equal(vehicleLampLevel(1,NaN),0);
+  assert.ok(lampRadiance(dawn,1) > lampRadiance(dawn,0));
+  const atDusk = vehicleLampLevel(.55);
+  assert.ok(atDusk > 0 && atDusk < vehicleLampLevel(.4));
+  assert.ok(lampRadiance(atDusk, 0) > lampRadiance(0, 0));
+  assert.ok(lampRadiance(atDusk, 1) > lampRadiance(atDusk, 0));
 });

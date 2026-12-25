@@ -1,7 +1,11 @@
 import { CONTROL } from '../rules';
-import { courseCurvature, courseGap, courseHeading, mayReachRail, railClearance, sampleCourse, type DriveCourse } from './course';
-import { DAMAGE_LIMIT, RAIL_DAMAGE_FROM, addDamage, breakParts, damageEffects, emptyDamage, impactPoints, type CarDamage } from './damage';
+import { isAnalogSteering, isDriveControl, steeringStrength, type AnalogSteering } from './controls';
+import { courseCurvature, courseGap, courseHeading, courseLast, mayReachRail, railClearance, sampleCourse, type DriveCourse } from './course';
+import { DAMAGE_LIMIT, RAIL_DAMAGE_FROM, addDamage, breakParts, emptyDamage, impactPoints, type CarDamage } from './damage';
 import { atan, atan2, clamp, cos, sin, wrapAngle } from './dmath';
+import { CABIN_STRENGTH, CAR_SURFACE, CONTACT_VERSION, PROP_CRUSH_SHARE, PROP_SURFACE, RAIL_CRUSH_SHARE, RAIL_SEVERITY, RAIL_SURFACE, boxOutline, carOutline, compliance, crushBody, findContact, isContactVersion,
+  resolveContact, type Contact, type ContactVersion, type Impulse, type Outline, type Rigid } from './impact';
+import { carEffects, copyBody, loadParts, newBody, settleParts, wearParts, type CarBody } from './parts';
 import type { VehicleSpec } from './vehicle';
 
 /** Local practice and story races: a rigid-body car model in road coordinates.
@@ -11,7 +15,9 @@ import type { VehicleSpec } from './vehicle';
  * Walls, other cars and breakaway props exchange impulses with restitution and
  * friction at the actual contact point, so contact deflects, spins and slows a
  * car instead of stopping it. Damage builds from each impact's delta-v; panels
- * break away and a car past DAMAGE_LIMIT is wrecked.
+ * break away and a car past DAMAGE_LIMIT is wrecked. Current races resolve
+ * contact with impact.ts and wear each part with parts.ts (contactVersion 2);
+ * the box contacts below replay earlier recordings.
  *
  * Everything is deterministic: fixed steps, fixed order and only exact IEEE
  * operations (see dmath.ts), so a replay of the controls reproduces the race.
@@ -20,6 +26,8 @@ import type { VehicleSpec } from './vehicle';
  */
 export const DRIVE_RULES = 'SoraDriveV1';
 export const DRIVE_HZ = 30;
+/** Time on camera after the flag, before the remaining drivers are fast-forwarded. */
+export const FINISH_ROLL_TICKS = 2 * DRIVE_HZ;
 const SUBSTEPS = 4;
 const DT = 1 / (DRIVE_HZ * SUBSTEPS);
 const G = 9.81;
@@ -87,7 +95,8 @@ export function steeringCurvature(spec: VehicleSpec, forward: number, speed: num
  * rail to rail. Turning into a bend, the wheel winds on quickly to half again as
  * far as the road itself turns, and a tenth further (`bend`, its position that
  * follows the road; see `roadWheel`): a driver who turns in late can still catch
- * the bend. Beyond that, and everywhere else, it stays slow.
+ * the bend. The local driver's initialReach also gives taps on straights
+ * a prompt response. Past that the wheel winds on slowly.
  *
  * Released, the wheel is straight again in a twentieth of a second (UNWIND), so
  * the car stops turning when the key comes up. Keyboard drivers who steer by
@@ -98,11 +107,11 @@ export function steeringCurvature(spec: VehicleSpec, forward: number, speed: num
  * the other rail 5.4 times; now 8.8 and 2.1, with a third of the damage
  * (docs/driving-model.md). Unwinding more slowly made them weave. */
 const UNWIND = 20;
-export function steerSubstep(steer: number, target: number, forward: number, bend = 0): number {
+export function steerSubstep(steer: number, target: number, forward: number, bend = 0, initialReach = 0): number {
   const delta = target - steer;
   const unwinding = delta !== 0 && Math.sign(delta) !== Math.sign(steer) && steer !== 0;
-  const reach = bend === 0 ? 0 : Math.min(1, 1.5 * Math.abs(bend) + 0.1);
-  if (!unwinding && target * bend > 0 && Math.abs(steer) < reach) {
+  const reach = target * bend > 0 ? Math.max(initialReach, Math.min(1, 1.5 * Math.abs(bend) + 0.1)) : initialReach;
+  if (!unwinding && Math.abs(steer) < reach) {
     const next = steer + target * 8 / (1 + Math.max(0, forward - 15) / 40) * DT;
     return Math.abs(next) < reach ? next : target * reach;
   }
@@ -125,6 +134,162 @@ export function steerTick(steer: number, target: number, forward: number, bend =
   return steer;
 }
 
+const LEGACY_CROSS_SPEED = 4; // m/s
+const CROSS_SPEED = 3.5; // m/s, roughly one lane per second
+const STEER_PREVIEW = 0.25; // seconds
+const SPEED_PREVIEW = STEER_PREVIEW + 0.5 / UNWIND; // allow half a stroke to unwind
+const RECENTER_TIME = 1.25; // seconds at full steering authority
+/** Original digital assist, retained for Arcade recordings with just a
+ * steeringSlot and for Street v5. */
+function legacyPlayerSteering(course: DriveCourse, car: DriveCar, target: number, lock: number, bend: number, sideslip: number, tick: number): number {
+  if (target) car.lastSteer = tick;
+  const released = car.lastSteer === undefined ? 1 : (tick - car.lastSteer) / DRIVE_HZ;
+  // Fast return stops at centre. Carrying that rate past zero made a small
+  // reversal several times stronger than the same press from straight.
+  if (released >= 1 || target * car.steer < 0) return steerSubstep(car.steer, 0, car.u);
+  const next = steerSubstep(car.steer, target, car.u, bend, 0.16);
+  const heading = car.psi + sideslip;
+  const weight = clamp((car.u - 5) / 6, 0, 1) * clamp((0.8 - Math.abs(heading)) / 0.4, 0, 1);
+  if (weight === 0 || lock <= 0) return next;
+  const yaw = car.u * lock;
+  const turn = (courseHeading(course, car.s + car.u * STEER_PREVIEW) - courseHeading(course, car.s)) / STEER_PREVIEW;
+  if (target) {
+    // Ease off near the original cross-road speed. Reserve the
+    // bend's own turn so a held key can still reach full lock.
+    const limit = (Math.max(0, target * turn) + (LEGACY_CROSS_SPEED / car.u - target * heading) / STEER_PREVIEW) / yaw;
+    const trimmed = target * clamp(limit, 0, Math.abs(next));
+    return next + (trimmed - next) * weight;
+  }
+  // Countersteer gently on release. Fade out in bends and over the last
+  // quarter of a second so letting go cannot steer through the course.
+  const recent = Math.min(1, 4 * (1 - released));
+  const straight = clamp(1 - Math.abs(turn) / (yaw * 0.35), 0, 1);
+  const settle = weight * recent * straight * clamp(-7 * heading / yaw, -0.4, 0.4);
+  return car.steer + clamp(settle - car.steer, -UNWIND * DT, UNWIND * DT);
+}
+
+/** Scale the whole steering stroke, including its initial response. A
+ * small stick movement cannot wind up to full lock if held long enough. */
+function steerStroke(car: DriveCar, direction: number, strength: number, bend: number, initialReach = 0): number {
+  if (Math.abs(car.steer) > strength) {
+    return car.steer + clamp(direction * strength - car.steer, -UNWIND * DT, UNWIND * DT);
+  }
+  return strength * steerSubstep(car.steer / strength, direction, car.u, bend, initialReach);
+}
+
+const recoveryFade = (time: number) => Math.min(1, 4 * time);
+
+/** A lighter input starts its own recovery without cutting short the
+ * stronger one. Keep the latter on its original clock so a held nudge
+ * cannot prolong full countersteering through the next bend. */
+function retainRecovery(car: DriveCar, input: number, dt: number): void {
+  const time = car.recenterTime ?? 0, strength = car.recenterStrength ?? 0;
+  const retained = (car.priorRecoveryStrength ?? 0) * recoveryFade(car.priorRecoveryTime ?? 0);
+  if (input && input < strength && strength * recoveryFade(time) > retained) {
+    car.priorRecoveryTime = time;
+    car.priorRecoveryStrength = strength;
+  }
+  if (car.priorRecoveryTime) {
+    car.priorRecoveryTime = Math.max(0, car.priorRecoveryTime - dt);
+    if (!car.priorRecoveryTime || input >= (car.priorRecoveryStrength ?? 0)) car.priorRecoveryTime = car.priorRecoveryStrength = 0;
+  }
+}
+
+/** Only count time when the wheel can actually correct the car. Braking
+ * can briefly carry the body velocity past zero without selecting reverse. */
+function updateRecovery(car: DriveCar, input: number, dt: number, version: 3 | 4): void {
+  if (car.reverse || car.u < -0.5) {
+    car.recenterTime = car.recenterStrength = 0;
+    if (car.priorRecoveryTime) car.priorRecoveryTime = car.priorRecoveryStrength = 0;
+    return;
+  }
+  if (car.drifting || car.slide > 0 || car.oil) input = 1;
+  if (version === 4) retainRecovery(car, input, dt);
+  if (input) {
+    // Version 3 recordings decay the previous turn on every stick input.
+    const prior = version === 3 ? (car.recenterStrength ?? 0) * recoveryFade(car.recenterTime ?? 0) : 0;
+    car.recenterStrength = Math.max(input, prior * (1 - 2 * dt));
+    car.recenterTime = RECENTER_TIME;
+  } else if (car.recenterTime) {
+    car.recenterTime = Math.max(0, car.recenterTime - dt);
+    if (!car.recenterTime) car.recenterStrength = 0;
+  }
+}
+
+/** Limit motion across the road, never target a lane. The angle of travel
+ * includes sideslip because a sliding car can point straight ahead. */
+function playerSteering(course: DriveCourse, car: DriveCar, direction: number, strength: number, lock: number, bend: number, sideslip: number, tick: number, version: AnalogSteering): number {
+  const revised = version !== 2;
+  const speedWeight = revised ? clamp((car.u - 2) / 8, 0, 1) : clamp((car.u - 5) / 6, 0, 1);
+  const active = speedWeight > 0 && !car.drifting && !car.oil;
+  const heading = car.psi + sideslip;
+  const turn = active ? (courseHeading(course, car.s + car.u * STEER_PREVIEW) - courseHeading(course, car.s)) / STEER_PREVIEW : 0;
+  let timeLeft: number, easing = false;
+  if (revised) {
+    // As the road turns away, a nudge towards the outside should not
+    // renew the correction that was pulling the car into the bend.
+    easing = version === 4 && direction * turn < 0 && direction * heading * car.u > CROSS_SPEED * strength;
+    updateRecovery(car, direction && !easing ? strength : 0, DT * speedWeight, version);
+    timeLeft = car.recenterTime ?? 0;
+  } else {
+    // First analog recordings aged the correction even while stopped.
+    if (!active && (car.reverse || car.u < 0)) car.lastSteer = undefined;
+    else if (direction || (active ? car.slide > 0 : car.drifting || car.oil)) car.lastSteer = tick;
+    timeLeft = car.lastSteer === undefined ? 0 : RECENTER_TIME - (tick - car.lastSteer) / DRIVE_HZ;
+  }
+  if (!active) {
+    return revised && direction * car.steer < 0 ? steerSubstep(car.steer, 0, car.u) : steerStroke(car, direction, strength, bend);
+  }
+  let next = direction * car.steer < 0 ? steerSubstep(car.steer, 0, car.u) : steerStroke(car, direction, strength, bend, 0.16);
+  if (revised && direction * bend > 0 && direction * car.steer >= 0 && Math.abs(car.steer) < strength) {
+    // The end of the fast turn-in moves as the bend changes. Following it
+    // by tiny increments could stall the wheel even on a held input.
+    const gradual = steerStroke(car, direction, strength, 0);
+    if (direction * gradual > direction * next) next = gradual;
+  }
+  // Help a drift unwind while the car is still travelling forward. Fade
+  // out at walking pace and as the car spins broadside to the road.
+  const weight = speedWeight * clamp((Math.PI / 2 - Math.abs(heading)) / 0.5, 0, 1);
+  if (weight === 0 || lock <= 0 || (timeLeft <= 0 && !easing)) return next;
+  const yaw = car.u * lock;
+  let excess = heading;
+  if (direction && direction * heading >= 0) {
+    // At launch the same heading carries the car across the road faster
+    // every tick. Allow for the speed it will reach as the tyres take hold.
+    const speed = car.u + Math.max(0, car.surge) * (revised ? SPEED_PREVIEW : STEER_PREVIEW);
+    const allowance = Math.max(0, direction * turn) * (version === 4 ? strength : 1);
+    const limit = (allowance + (CROSS_SPEED * strength / speed - direction * heading) / STEER_PREVIEW) / yaw;
+    if (!revised || limit >= 0) {
+      if (direction * next < 0) return next;
+      const trimmed = next + (direction * clamp(limit, 0, Math.abs(next)) - next) * weight;
+      // Easing off cannot straighten the wheel faster than releasing it.
+      if (version === 4 && direction * car.steer > strength) {
+        return car.steer + clamp(trimmed - car.steer, -UNWIND * DT, UNWIND * DT);
+      }
+      return trimmed;
+    }
+    // Straightening the wheels alone leaves the car moving diagonally.
+    // Unwind only the angle beyond the driver's new request.
+    excess = -direction * limit * yaw * STEER_PREVIEW;
+  }
+  // A deliberate correction gets at least the return force of letting go.
+  // The stick can then take over smoothly as the car straightens out.
+  const straight = clamp(1 - Math.abs(turn) / (yaw * 0.35), 0, 1);
+  // Small line corrections need less lock than a sideways slide.
+  const lockLimit = Math.min(0.9, 0.4 + 1.6 * Math.abs(heading));
+  const correction = (time: number, amount: number) => {
+    const bound = lockLimit * amount;
+    return weight * straight * recoveryFade(time) * clamp(-7 * excess / yaw, -bound, bound);
+  };
+  let settle = correction(timeLeft, revised ? car.recenterStrength ?? 0 : 1);
+  if (car.priorRecoveryTime && car.priorRecoveryStrength) {
+    const prior = correction(car.priorRecoveryTime, car.priorRecoveryStrength);
+    if (Math.abs(prior) > Math.abs(settle)) settle = prior;
+  }
+  const wanted = direction * heading < 0 ? direction * Math.max(direction * next, direction * settle * (1 + 0.1 * strength)) : settle;
+  return car.steer + clamp(wanted - car.steer, -UNWIND * DT, UNWIND * DT);
+}
+
 export const enum DriveStatus { Racing = 0, Finished = 1, Wrecked = 2, TimedOut = 3 }
 
 export interface DriveCar {
@@ -135,14 +300,24 @@ export interface DriveCar {
   u: number; v: number; r: number;
   /** Steering position −1 (full left) to 1 (full right), and the front wheel angle it produced (rad). */
   steer: number; wheel: number;
+  /** Legacy replay timer (steering versions 1 and 2). */
+  lastSteer?: number;
+  /** Remaining correction time and recent input strength, including across a stop. */
+  recenterTime?: number; recenterStrength?: number;
+  /** Stronger recovery still unwinding while the player steers lightly. */
+  priorRecoveryTime?: number; priorRecoveryStrength?: number;
   energy: number;
   status: DriveStatus;
   /** Finishing time in ticks, including the fraction of the tick when the line was crossed. */
   finishTime: number;
+  /** The last pose constrained by the rails. Kept with the car so a replay seek can resume the run-off. */
+  finishPose?: Readonly<{ s: number; d: number; psi: number; speed: number; wheel: number }>;
   wreckTick: number;
   damage: CarDamage;
   /** Bitmask over CAR_PARTS. */
   detached: number;
+  /** Crush, part mounts, suspension and coolant. Absent with contact version 1. */
+  body?: CarBody;
   reverse: boolean; stillTicks: number;
   /** Furthest progress reached (m) and ticks since it last grew: the marshals'
    * watch. It starts a wait early, so a slow getaway is left alone. */
@@ -170,23 +345,30 @@ const PROP_BODY: Readonly<Record<Exclude<DrivePropKind, 'oil'>, { mass: number; 
   sign: { mass: 45, anchor: 300 }, planter: { mass: 180, anchor: 2200 },
 };
 
-export type DriveEventKind = 'wall' | 'scrape' | 'car' | 'prop' | 'part' | 'wreck' | 'finish' | 'recover';
+export type DriveEventKind = 'wall' | 'scrape' | 'car' | 'prop' | 'loose' | 'part' | 'wreck' | 'finish' | 'recover';
 /** Presentation record of something that happened this tick; never fed back into the simulation. */
 export interface DriveEvent {
   readonly tick: number; readonly kind: DriveEventKind; readonly slot: number;
-  /** Other car (car contacts), prop index (prop hits) or CAR_PARTS bit (parts). */
+  /** Other car (car contacts), prop index (prop hits) or CAR_PARTS bit (parts, gone or hanging loose). */
   readonly other: number;
   /** Contact point in road coordinates. */
   readonly s: number; readonly d: number;
   /** Delta-v of this car (m/s); for parts, the car's speed. */
   readonly strength: number;
-  /** Velocity of a struck prop or a broken part, in road coordinates (m/s). */
+  /** Velocity of a struck prop or a broken part, in road coordinates (m/s). With contact version 2, also this car's
+   * change of velocity in a wall or car contact. */
   readonly vs: number; readonly vd: number;
 }
 
 export interface DriveWeather { readonly rain: boolean; readonly wind: number }
 export interface DriveRaceSetup {
   readonly course: DriveCourse;
+  /** Local driver's slot. Omitted for AI simulations and earlier replays. */
+  readonly steeringSlot?: number;
+  /** Earlier versions preserve the handling of recorded races. */
+  readonly steeringVersion?: 1 | AnalogSteering;
+  /** How contacts resolve and what they do to the cars. Earlier recordings use 1. */
+  readonly contactVersion?: ContactVersion;
   readonly specs: readonly VehicleSpec[];
   readonly grid: readonly { readonly s: number; readonly d: number }[];
   readonly props: readonly DriveProp[];
@@ -200,7 +382,7 @@ export interface DriveSnapshot {
   readonly cars: readonly DriveCar[];
 }
 
-const copyCar = (car: DriveCar): DriveCar => ({ ...car, damage: { ...car.damage } });
+const copyCar = (car: DriveCar): DriveCar => ({ ...car, damage: { ...car.damage }, ...(car.body ? { body: copyBody(car.body) } : {}) });
 
 function newCar(slot: number, s: number, d: number): DriveCar {
   return { slot, s, d, psi: 0, u: 0, v: 0, r: 0, steer: 0, wheel: 0, energy: 1000, status: DriveStatus.Racing,
@@ -213,8 +395,13 @@ interface Body { x: number; y: number; heading: number; vx: number; vy: number; 
 
 export class DriveRace {
   readonly course: DriveCourse;
+  readonly steeringSlot?: number;
+  readonly steeringVersion?: DriveRaceSetup['steeringVersion'];
+  readonly contactVersion: ContactVersion;
   readonly specs: readonly VehicleSpec[];
   readonly props: readonly DriveProp[];
+  /** Each car's outline, less its crushed metal; rebuilt after a hit. */
+  readonly #outlines: (Outline | undefined)[] = [];
   readonly #oilPatches: readonly DriveProp[];
   /** Deterministic weather by tick. */
   readonly weather: (tick: number) => DriveWeather;
@@ -230,10 +417,16 @@ export class DriveRace {
   constructor(setup: DriveRaceSetup) {
     const count = setup.specs.length;
     if (count < 1 || count > 8 || setup.grid.length !== count) throw new RangeError('A local drive needs 1–8 cars with grid places.');
+    if (setup.steeringSlot !== undefined && (!Number.isInteger(setup.steeringSlot) || setup.steeringSlot < 0 || setup.steeringSlot >= count)) throw new RangeError('Invalid steering slot.');
+    this.steeringSlot = setup.steeringSlot;
+    this.steeringVersion = this.steeringSlot === undefined ? undefined : setup.steeringVersion ?? 4;
+    this.contactVersion = setup.contactVersion ?? CONTACT_VERSION;
+    if (!isContactVersion(this.contactVersion)) throw new RangeError('Invalid contact version.');
     if (setup.props.length > 30) throw new RangeError('Too many props for the broken-prop mask.');
     this.course = setup.course; this.specs = setup.specs; this.props = setup.props; this.weather = setup.weather;
     this.#oilPatches = setup.props.filter(prop => prop.kind === 'oil');
     this.cars = setup.grid.map((place, slot) => newCar(slot, place.s, place.d));
+    if (this.contactVersion === 2) for (const car of this.cars) car.body = newBody();
     this.propVelocity = setup.props.map(() => [0, 0]);
   }
 
@@ -245,6 +438,7 @@ export class DriveRace {
     this.tick = snapshot.tick; this.done = snapshot.done; this.broken = snapshot.broken;
     this.propVelocity = snapshot.propVelocity.map(v => [v[0], v[1]]);
     this.cars = snapshot.cars.map(copyCar); this.events = [];
+    this.#outlines.length = 0;
   }
 
   /** True while a car still collides: racing, or a fresh wreck not yet towed. */
@@ -252,8 +446,33 @@ export class DriveRace {
     return car.status === DriveStatus.Racing || car.status === DriveStatus.Wrecked && this.tick - car.wreckTick < WRECK_SOLID_TICKS;
   }
 
+  /** Finishers no longer collide. Follow the road from the last solid pose and
+   * brake to rest before fast-forward. Keep the unsteered simulation separate:
+   * Street replays verify its exact final progress, even beyond the line. */
+  displayCar(car: DriveCar): DriveCar {
+    const pose = car.finishPose;
+    if (!pose) return car;
+    const t = clamp((this.tick - Math.ceil(car.finishTime)) / FINISH_ROLL_TICKS, 0, 1);
+    const distance = pose.speed * (FINISH_ROLL_TICKS / DRIVE_HZ) * t * (1 - t / 2);
+    // Street sprints end at the line. Arcade has a run-off and circuits wrap.
+    const end = this.course.wraps ? Infinity : courseLast(this.course);
+    const s = Math.min(end, pose.s + distance);
+    const speed = this.done || s >= end ? 0 : pose.speed * (1 - t);
+    // Straighten over the first 30 m. A car with no road left stays exactly where it stopped.
+    const roll = clamp((s - pose.s) / 30, 0, 1);
+    const align = 1 - roll;
+    const psi = pose.psi * align * align;
+    const spec = this.specs[car.slot]!;
+    const extent = spec.halfWidth * Math.abs(cos(psi)) + spec.halfLength * Math.abs(sin(psi));
+    const room = Math.max(0, sampleCourse(this.course, s).halfWidth + this.course.railOffset * align - extent);
+    const d = clamp(pose.d * (1 - roll / 2), -room, room);
+    return { ...car, s, d, psi, u: speed, v: 0, r: 0, wheel: pose.wheel * align, steer: 0,
+      braking: true, boosting: false, drifting: false, reverse: false, slipFront: 0, slipRear: 0, oil: false, offroad: false };
+  }
+
   step(controls: readonly number[]): void {
-    if (controls.length !== this.cars.length || controls.some(c => !Number.isInteger(c) || c < 0 || c > 63)) throw new RangeError('Invalid drive controls.');
+    if (controls.length !== this.cars.length || controls.some((c, slot) =>
+      !isDriveControl(c, slot === this.steeringSlot && isAnalogSteering(this.steeringVersion)))) throw new RangeError('Invalid drive controls.');
     this.events = [];
     if (this.done) return;
     const weather = this.weather(this.tick);
@@ -291,7 +510,7 @@ export class DriveRace {
         const origin = before[car.slot]!;
         if (car.s >= origin - RAIL_WINDOW_RADIUS && car.s <= origin + RAIL_WINDOW_RADIUS
           && Math.abs(car.psi) <= Math.PI && Math.abs(car.d) < railRoom[car.slot]!) continue;
-        this.#walls(car);
+        if (this.contactVersion === 1) this.#walls(car); else this.#hitWalls(car);
       }
       for (let i = 0; i < this.cars.length; i++) {
         const a = this.cars[i]!;
@@ -299,12 +518,18 @@ export class DriveRace {
         for (let j = i + 1; j < this.cars.length; j++) {
           const b = this.cars[j]!, gap = courseGap(this.course, a.s, b.s);
           if (Math.abs(gap) > 6 || Math.abs(b.d - a.d) > 5 || !this.solid(b)) continue;
-          this.#cars(a, b, gap);
+          if (this.contactVersion === 1) this.#cars(a, b, gap); else this.#hitCars(a, b, gap);
         }
       }
       for (const car of this.cars) {
-        if (this.solid(car) && Math.abs(car.s - before[car.slot]!) >= propClearance[car.slot]!) this.#props(car);
+        if (this.solid(car) && Math.abs(car.s - before[car.slot]!) >= propClearance[car.slot]!) {
+          if (this.contactVersion === 1) this.#props(car); else this.#hitProps(car);
+        }
       }
+    }
+    for (const car of this.cars) if (car.body && this.solid(car)) {
+      wearParts(car.body, Math.sqrt(car.u * car.u + car.v * car.v), Number(car.offroad) + 1.5 * Number(car.wall), 1 / DRIVE_HZ);
+      if (car.body.loose) this.#settle(car, car.s, car.d);
     }
     for (const car of this.cars) {
       const spec = this.specs[car.slot]!;
@@ -325,6 +550,7 @@ export class DriveRace {
       if (car.s >= this.course.finish && start < this.course.finish) {
         car.status = DriveStatus.Finished;
         car.finishTime = this.tick - 1 + clamp((this.course.finish - start) / Math.max(1e-9, car.s - start), 0, 1);
+        car.finishPose = { s: car.s, d: car.d, psi: car.psi, speed: Math.max(0, car.u * cos(car.psi) - car.v * sin(car.psi)), wheel: car.wheel };
         this.#event('finish', car, -1, car.s, car.d, car.u, 0, 0);
       }
     }
@@ -370,6 +596,9 @@ export class DriveRace {
         && Math.abs(courseGap(this.course, car.best, other.s)) < 7 && Math.abs(other.d - d) < 2.3)) continue;
       car.s = car.best; car.d = d; car.psi = 0; car.u = car.v = car.r = 0;
       car.steer = car.wheel = car.surge = car.slide = 0; car.reverse = false; car.stillTicks = 0; car.idle = 0;
+      if (car.lastSteer !== undefined) car.lastSteer = undefined;
+      if (car.recenterTime !== undefined) car.recenterTime = car.recenterStrength = 0;
+      if (car.priorRecoveryTime) car.priorRecoveryTime = car.priorRecoveryStrength = 0;
       this.#event('recover', car, -1, car.s, car.d, 0, 0, 0);
       return;
     }
@@ -385,14 +614,13 @@ export class DriveRace {
   #drive(car: DriveCar, control: number, weather: DriveWeather, wake: boolean, nearProps: boolean): void {
     const spec = this.specs[car.slot]!, road = sampleCourse(this.course, car.s);
     const racing = car.status === DriveStatus.Racing, wrecked = car.status === DriveStatus.Wrecked;
-    const effects = damageEffects(car.damage, car.detached);
+    const effects = carEffects(car);
     const throttle = racing && (control & CONTROL.throttle) !== 0;
     const brake = racing ? car.braking && !car.reverse : true;
     const drift = car.drifting;
     const target = racing ? Number((control & CONTROL.right) !== 0) - Number((control & CONTROL.left) !== 0) : 0;
     const speed = Math.sqrt(car.u * car.u + car.v * car.v);
     const fullLockCurvature = steeringCurvature(spec, car.u, speed);
-    car.steer = steerSubstep(car.steer, target, car.u, roadWheel(this.course, spec, car, target, speed, road.kappa, fullLockCurvature));
     const a = spec.cgToFront, b = spec.cgToRear, length = a + b;
     // Normal loads: weight with downforce, moved front-to-back by acceleration.
     const aero = 1 + spec.downforce * speed * speed / 5184;
@@ -416,9 +644,22 @@ export class DriveRace {
     // therefore countersteered automatically, and the yaw-rate part of the front
     // tyre's slip (its natural damping) is left alone. At walking pace the
     // wheels simply turn to the kinematic angle.
-    const curvature = car.steer * fullLockCurvature;
     const moving = car.u > 0 ? clamp((car.u - 3) / 5, 0, 1) : 0;
     const sideslip = atan2(car.v, Math.max(Math.abs(car.u), 0.5));
+    const player = racing && car.slot === this.steeringSlot;
+    // The slide can finish later in this substep, before the stability
+    // torque is applied. All analog versions catch that first instant.
+    const manual = player && !drift && (car.slide === 0 || isAnalogSteering(this.steeringVersion)) && !car.oil && car.u > 5;
+    const bend = roadWheel(this.course, spec, car, target, speed, road.kappa, fullLockCurvature);
+    if (player && isAnalogSteering(this.steeringVersion)) {
+      car.steer = playerSteering(this.course, car, target, steeringStrength(control), fullLockCurvature, bend, sideslip, this.tick, this.steeringVersion);
+    } else if (manual) {
+      car.steer = legacyPlayerSteering(this.course, car, target, fullLockCurvature, bend, sideslip, this.tick);
+    } else {
+      if (car.lastSteer !== undefined) car.lastSteer = undefined;
+      car.steer = steerSubstep(car.steer, target, car.u, bend);
+    }
+    const curvature = car.steer * fullLockCurvature;
     const demand = car.u * car.u * Math.abs(curvature) / Math.max(1e-6, muFront * G * aero);
     const slip = demand >= MAX_TYRE_DEMAND ? MAX_CORNERING_SLIP : demand === 0 ? 0 : corneringSlip(demand);
     const tyreSlip = curvature < 0 ? -slip : slip;
@@ -516,9 +757,15 @@ export class DriveRace {
         const yawCap = muFront * G * aero / Math.abs(car.u);
         const request = clamp(car.u * car.steer * fullLockCurvature, -yawCap, yawCap);
         const error = car.r - request;
-        const gain = Math.sign(error) === Math.sign(car.r) && Math.abs(car.r) > Math.abs(request) ? 7 : 2;
-        let correction = -error * gain * spec.inertia;
-        if (Math.abs(sideslip) > 0.1) correction += (sideslip - Math.sign(sideslip) * 0.1) * 10 * spec.inertia;
+        // Catch the tail as soon as it starts to slide, within the same
+        // torque limit as before. Oil and deliberate drifts bypass this aid.
+        let correction: number;
+        if (manual) correction = (48 * sideslip - 12 * error) * spec.inertia;
+        else {
+          const gain = Math.sign(error) === Math.sign(car.r) && Math.abs(car.r) > Math.abs(request) ? 7 : 2;
+          correction = -error * gain * spec.inertia;
+          if (Math.abs(sideslip) > 0.1) correction += (sideslip - Math.sign(sideslip) * 0.1) * 10 * spec.inertia;
+        }
         moment += clamp(correction, -cap, cap);
       } else {
         const want = drift ? -car.steer * DRIFT_ANGLE : 0;
@@ -733,6 +980,165 @@ export class DriveRace {
     if (impulse / A.m > 1.2) { this.#event('car', a, b.slot, sA, dA, impulse / A.m, 0, 0); this.#event('car', b, a.slot, sA, dA, impulse / B.m, 0, 0); }
     this.#impact(a, impulse / A.m, axb, ayb, sA, dA);
     this.#impact(b, impulse / B.m, bxb, byb, sA, dA);
+  }
+
+  /** The car as contact version 2 sees it, in a road frame turned by `rotate` from its own. */
+  #rigid(car: DriveCar, x: number, y: number, rotate: number): Rigid {
+    const spec = this.specs[car.slot]!, c = cos(car.psi + rotate), s = sin(car.psi + rotate);
+    const outline = this.#outlines[car.slot] ??= carOutline(spec.halfLength, spec.halfWidth, car.body!.crush);
+    return { x, y, c, s, vx: car.u * c - car.v * s, vy: car.u * s + car.v * c, w: car.r, im: 1 / spec.mass, ii: 1 / spec.inertia, outline };
+  }
+
+  /** What a contact does to one car: folded metal, damage, worn mounts, and its events. (jx, jy) is the impulse it took
+   * and (nx, ny) the unit push into its body, in `body`'s frame; `energy` its share of the folding. Returns how far the
+   * contact face gave way (m). */
+  #hit(car: DriveCar, body: Rigid, impulse: Impulse, width: number, jx: number, jy: number, nx: number, ny: number, energy: number,
+    kind: 'wall' | 'car' | 'prop', other: number, s: number, d: number, vs: number, vd: number, from?: number): number {
+    const spec = this.specs[car.slot]!, deltaV = Math.sqrt(jx * jx + jy * jy) * body.im * (kind === 'wall' ? RAIL_SEVERITY : 1);
+    if (kind === 'prop' || deltaV > 1.2) this.#event(kind, car, other, s, d, deltaV, vs, vd);
+    if (car.status === DriveStatus.Finished) return 0;
+    const rx = impulse.px - body.x, ry = impulse.py - body.y;
+    const x = rx * body.c + ry * body.s, y = -rx * body.s + ry * body.c;
+    const ix = nx * body.c + ny * body.s, iy = -nx * body.s + ny * body.c;
+    let gave = 0;
+    if (kind === 'wall' && impulse.sliding > 6) {
+      this.#event('scrape', car, other, s, d, impulse.sliding, 0, 0);
+      // Grinding along the rail wears the side panels, in proportion to how hard the car leans on it.
+      const wear = spec.toughness * 0.0003 * impulse.sliding * clamp(impulse.normal * body.im / 0.05, 0, 1);
+      addDamage(car.damage, wear, clamp(x / spec.halfLength, -1, 1), clamp(y / spec.halfWidth, -1, 1));
+      loadParts(car.body!, wear, x, y, ix, iy, { front: spec.cgToFront, rear: spec.cgToRear });
+    }
+    let points = impactPoints(deltaV, spec.toughness, from);
+    if (points > 0) {
+      // Bumpers and panels spring back from anything below the damage threshold, and take that much out of a harder hit.
+      const spring = (from ?? 6) / deltaV;
+      const { gained, excess } = crushBody(car.body!.crush, spec.halfLength, spec.halfWidth, { ix, iy, x, y, width, energy: energy * spec.toughness * (1 - spring * spring) });
+      gave = gained; points += excess / CABIN_STRENGTH;
+      if (gave > 0) this.#outlines[car.slot] = undefined;
+      addDamage(car.damage, points, clamp(x / spec.halfLength, -1, 1), clamp(y / spec.halfWidth, -1, 1));
+      loadParts(car.body!, points, x, y, ix, iy, { front: spec.cgToFront, rear: spec.cgToRear });
+    }
+    this.#settle(car, s, d);
+    return gave;
+  }
+
+  /** Report the panels whose mounts have just let go, and a car damaged past its limit. */
+  #settle(car: DriveCar, s: number, d: number): void {
+    const { loosened, broken } = settleParts(car.body!, car.detached);
+    if (loosened || broken) {
+      car.detached += broken;
+      const c = cos(car.psi), n = sin(car.psi), vs = car.u * c - car.v * n, vd = car.u * n + car.v * c, speed = Math.sqrt(car.u * car.u + car.v * car.v);
+      for (const [mask, kind] of [[loosened, 'loose'], [broken, 'part']] as const) {
+        for (let bit = 0; bit < 31; bit++) if (Math.floor(mask / 2 ** bit) % 2 === 1) this.#event(kind, car, bit, s, d, speed, vs, vd);
+      }
+    }
+    if (car.status === DriveStatus.Racing && car.damage.total >= DAMAGE_LIMIT) {
+      car.status = DriveStatus.Wrecked; car.wreckTick = this.tick; car.boosting = false;
+      this.#event('wreck', car, -1, car.s, car.d, car.damage.total, 0, 0);
+    }
+  }
+
+  /** Guard rails against the car's outline: the points that reach furthest past the rail share the contact. */
+  #hitWalls(car: DriveCar): void {
+    const spec = this.specs[car.slot]!, c = cos(car.psi), s = sin(car.psi);
+    for (let pass = 0; pass < 2; pass++) {
+      const kappa = courseCurvature(this.course, car.s), stretch = Math.max(0.2, 1 - kappa * car.d);
+      const extentX = spec.halfLength * Math.abs(c) + spec.halfWidth * Math.abs(s), extentY = spec.halfLength * Math.abs(s) + spec.halfWidth * Math.abs(c);
+      const span = extentX / stretch;
+      if (!mayReachRail(this.course, car.s - span, car.s + span, Math.abs(car.d) + extentY + Math.abs(kappa) * extentX * extentX / 2)) return;
+      const body = this.#rigid(car, 0, 0, 0);
+      const past: { x: number; y: number; side: number; depth: number }[] = [];
+      let deepest = 0, side = 0, hitX = 0;
+      for (const [px, py] of body.outline.points) {
+        const x = px * c - py * s, y = px * s + py * c, lateral = car.d + y - kappa * x * x / 2;
+        const rail = sampleCourse(this.course, car.s + x / stretch).halfWidth + this.course.railOffset;
+        const at = lateral > 0 ? 1 : -1, depth = at * lateral - rail;
+        past.push({ x, y, side: at, depth });
+        if (depth > deepest) { deepest = depth; side = at; hitX = x; }
+      }
+      if (deepest === 0) return;
+      car.wall = true;
+      const turn = kappa * hitX, nx = side * sin(turn), ny = -side * cos(turn);
+      // Everything about flush with the deepest point meets the rail with it.
+      const slack = 0.05 + 0.006 * clamp(-(body.vx * nx + body.vy * ny), 0, 25);
+      let first = Infinity, last = -Infinity, firstY = 0, lastY = 0;
+      for (const point of past) if (point.side === side && point.depth >= deepest - slack) {
+        if (point.x < first) { first = point.x; firstY = point.y; }
+        if (point.x > last) { last = point.x; lastY = point.y; }
+      }
+      const width = last - first;
+      const contact: Contact = { nx: -nx, ny: -ny, depth: deepest, width, points: width < 0.05 ? [[(first + last) / 2, (firstY + lastY) / 2]] : [[first, firstY], [last, lastY]] };
+      const rail: Rigid = { x: 0, y: 0, c: 1, s: 0, vx: 0, vy: 0, w: 0, im: 0, ii: 0, outline: body.outline };
+      const impulse = resolveContact(body, rail, contact, { ...RAIL_SURFACE, friction: RAIL_SURFACE.friction * spec.railFriction });
+      let gave = 0;
+      if (impulse) {
+        car.u = body.vx * c + body.vy * s; car.v = -body.vx * s + body.vy * c; car.r = body.w;
+        gave = this.#hit(car, body, impulse, width, -impulse.x, -impulse.y, nx, ny, impulse.folded * RAIL_CRUSH_SHARE, 'wall', -1,
+          car.s + impulse.px, car.d + impulse.py, -impulse.x * body.im, -impulse.y * body.im, RAIL_DAMAGE_FROM);
+      }
+      // Push out along the wall normal, less the metal that has just folded away.
+      const out = Math.max(0, deepest - gave);
+      car.d += ny * out; car.s += nx * out / stretch;
+    }
+  }
+
+  #hitCars(a: DriveCar, b: DriveCar, gap: number): void {
+    const sa = this.specs[a.slot]!, sb = this.specs[b.slot]!;
+    const turn = courseHeading(this.course, a.s + gap) - courseHeading(this.course, a.s);
+    const kappa = Math.abs(gap) > 1e-6 ? turn / gap : courseCurvature(this.course, a.s);
+    // The centre line between them is an arc: chord, then B's offset along its own normal.
+    const half = turn / 2, chord = Math.abs(kappa) > 1e-6 ? 2 * sin(half) / kappa : gap;
+    const x = chord * cos(half) - b.d * sin(turn), y = chord * sin(half) + b.d * cos(turn);
+    const range = Math.sqrt(sa.halfLength * sa.halfLength + sa.halfWidth * sa.halfWidth) + Math.sqrt(sb.halfLength * sb.halfLength + sb.halfWidth * sb.halfWidth);
+    if (x * x + (y - a.d) * (y - a.d) > range * range) return;
+    const A = this.#rigid(a, 0, a.d, 0), B = this.#rigid(b, x, y, turn), contact = findContact(A, B, DT);
+    if (!contact) return;
+    a.contact = b.contact = true;
+    const { nx, ny } = contact, impulse = resolveContact(A, B, contact, CAR_SURFACE);
+    let gave = 0;
+    if (impulse) {
+      // The softer face folds further: both feel the same force.
+      const softA = compliance(-nx * A.c - ny * A.s, nx * A.s - ny * A.c), softB = compliance(nx * B.c + ny * B.s, -nx * B.s + ny * B.c);
+      const share = softA / (softA + softB), s = a.s + impulse.px, d = impulse.py;
+      for (const [car, body] of [[a, A], [b, B]] as const) { car.u = body.vx * body.c + body.vy * body.s; car.v = -body.vx * body.s + body.vy * body.c; car.r = body.w; }
+      gave = this.#hit(a, A, impulse, contact.width, -impulse.x, -impulse.y, -nx, -ny, impulse.folded * share, 'car', b.slot, s, d, -impulse.x * A.im, -impulse.y * A.im)
+        + this.#hit(b, B, impulse, contact.width, impulse.x, impulse.y, nx, ny, impulse.folded * (1 - share), 'car', a.slot, s, d, impulse.x * B.im, impulse.y * B.im);
+    }
+    // Part what overlap the folded metal leaves, in proportion to the cars' inverse masses.
+    const push = Math.max(0, contact.depth - gave - 0.005) * 0.85, part = A.im / (A.im + B.im);
+    const move = (car: DriveCar, dx: number, dy: number, rotate: number) => {
+      const rc = cos(rotate), rs = sin(rotate), bend = courseCurvature(this.course, car.s);
+      car.s += (dx * rc + dy * rs) / Math.max(0.2, 1 - bend * car.d); car.d += -dx * rs + dy * rc;
+    };
+    move(a, -nx * push * part, -ny * push * part, 0);
+    move(b, nx * push * (1 - part), ny * push * (1 - part), turn);
+  }
+
+  /** Breakaway props: the car hits the post's mass, then drags on its mounting at the contact point until it snaps. */
+  #hitProps(car: DriveCar): void {
+    for (let index = 0; index < this.props.length; index++) {
+      const prop = this.props[index]!;
+      if (prop.kind === 'oil' || (this.broken & (1 << index)) !== 0) continue;
+      const gap = courseGap(this.course, car.s, prop.s);
+      if (Math.abs(gap) > BREAKAWAY_REACH || Math.abs(prop.d - car.d) > 4) continue;
+      const mounting = PROP_BODY[prop.kind], A = this.#rigid(car, 0, car.d, 0);
+      const P: Rigid = { x: gap, y: prop.d, c: 1, s: 0, vx: 0, vy: 0, w: 0, im: 1 / mounting.mass, ii: 0, outline: boxOutline(prop.halfLength, prop.halfWidth) };
+      const contact = findContact(A, P, DT), impulse = contact && resolveContact(A, P, contact, PROP_SURFACE);
+      if (!contact || !impulse) continue;
+      const rx = impulse.px - A.x, ry = impulse.py - A.y, vx = A.vx - A.w * ry, vy = A.vy + A.w * rx, speed = Math.sqrt(vx * vx + vy * vy);
+      let jx = -impulse.x, jy = -impulse.y;
+      if (speed > 0.1) {
+        // Never more than stops half the motion of the metal pulling on it.
+        const ux = vx / speed, uy = vy / speed, arm = rx * uy - ry * ux;
+        const snap = Math.min(mounting.anchor, 0.5 * speed / (A.im + arm * arm * A.ii));
+        A.vx -= snap * ux * A.im; A.vy -= snap * uy * A.im; A.w -= snap * arm * A.ii;
+        jx -= snap * ux; jy -= snap * uy;
+      }
+      car.u = A.vx * A.c + A.vy * A.s; car.v = -A.vx * A.s + A.vy * A.c; car.r = A.w;
+      this.broken += 2 ** index;
+      this.propVelocity[index] = [P.vx, P.vy];
+      this.#hit(car, A, impulse, contact.width, jx, jy, -contact.nx, -contact.ny, impulse.folded * PROP_CRUSH_SHARE, 'prop', index, car.s + impulse.px, impulse.py, P.vx, P.vy);
+    }
   }
 
   /** Breakaway props snap off on first contact and fly with the momentum they took. */

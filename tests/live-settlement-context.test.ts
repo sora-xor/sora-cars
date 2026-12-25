@@ -1,36 +1,24 @@
 import { admissionCommitment, manifestCommitment } from '../src/chain/certificates.ts';
-import { currentGameProofFixtures } from '../scripts/lib/current-game-fixtures.mjs';
+import { stockFixture } from './helpers/stock-proof';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { registerHooks } from 'node:module';
 import { gameHashLiteralV1 } from '@iroha/iroha-js/game';
-import type { ExecutionProofEnvelopeV1, GameOutcomeV1, GameSessionRecordV1 } from '@iroha/iroha-js/game';
-import type { RaceProverRequestV1 } from '@iroha/iroha-js/race';
+import type { GameSessionRecordV1 } from '@iroha/iroha-js/game';
 import { RACE_PROFILE_ID } from '../src/game/environment';
 import { createRace } from '../src/game/engine';
 import { simulateNativeReplay } from '../src/network/controller';
 import { parseRaceRecord, raceAdmission, raceContext, stateRoot } from '../src/chain/races';
 import type { RaceChainClient } from '../src/chain/client';
 
-const fixture = currentGameProofFixtures();
-const byName = (name: string) => {
-  const row = fixture.vectors.find(value => value.name === name);
-  assert.ok(row, `required genuine native row ${name}`);
-  return row.value;
-};
-const a = structuredClone(byName('GameSessionRecordV1')) as GameSessionRecordV1;
-const aView = parseRaceRecord(a);
-const proof = byName('ExecutionProofEnvelopeV1') as ExecutionProofEnvelopeV1;
-const outcome = byName('GameOutcomeV1') as GameOutcomeV1;
-const request = byName('RaceProverRequestV1') as RaceProverRequestV1;
+const { source: a, record: aView, proof, outcome, replay } = stockFixture({ lateRemoval: false });
 assert.equal(proof.profile_id, RACE_PROFILE_ID);
-assert.deepEqual(request.source_record, a);
-assert.equal(request.replay.frames.length, 6);
+assert.equal(replay.frames.length, 6);
 assert.equal(a.next_tick, 12);
 const networkId = a.network_id, asset = a.asset_definition, applicationId = a.manifest.application_id;
 const hash = (byte: number) => gameHashLiteralV1(new Uint8Array(32).fill(byte | 1));
 const entryHash = hash(55);
-// A is the actual fresh native proof source. B is solely an unverified alternate
+// A is the signed Stock fixture. B is solely an unverified alternate
 // endpoint view for continuation ownership; no proof or finality is asserted for B.
 function room(id: string): GameSessionRecordV1 {
   const record = structuredClone(a);
@@ -45,7 +33,7 @@ function room(id: string): GameSessionRecordV1 {
 const b = room(hash(3));
 assert.notEqual(a.session_id, b.session_id);
 const context = raceContext(aView);
-assert.notEqual(stateRoot(context, createRace(0, 2)), stateRoot(context, simulateNativeReplay(request.replay)));
+assert.notEqual(stateRoot(context, createRace(0, 2)), stateRoot(context, simulateNativeReplay(replay)));
 // Apply only the Vite compile-time environment substitution to the actual UI
 // module. SDK codecs, proof import, session parsing and settlement ISIs remain real.
 const liveUrl = new URL('../src/ui/live.ts', import.meta.url).href;
@@ -94,7 +82,7 @@ test('settlement receipt stays with the room and source that requested wallet ap
         }) as unknown as RaceChainClient;
         let client = makeClient();
         const panel = new LiveRacingPanel({ client: () => client, screen: screen as unknown as HTMLElement,
-          showRoom() {}, showDialog() {}, notify(message) { notices.push(message); if (loadingProof) { if (message.includes('Replay and public fields checked.')) loadComplete.resolve(); else loadComplete.reject(new Error(message)); } },
+          showRoom() {}, showDialog() {}, notify(message) { notices.push(message); if (loadingProof) { if (message.includes('Replay and signatures verified')) loadComplete.resolve(); else loadComplete.reject(new Error(message)); } },
           carId: () => 0, input: () => 0, begin() {}, state() {}, status() {}, finished() {}, spectate() {} });
         const render = panel.render.bind(panel); panel.render = () => { renders++; render(); };
         const input = (id: string, value: string) => listeners.get('input')!({ target: { id, value, dataset: { settlementPin: id.slice('live-settlement-'.length) } } });

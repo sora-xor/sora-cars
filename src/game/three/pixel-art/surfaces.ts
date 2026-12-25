@@ -3447,6 +3447,8 @@ export interface Surfaces {
 export type MoverSlots = ReturnType<typeof createMovers>;
 
 export interface SurfaceDependencies {
+  /** In the Real car layer the road has its own render and depth buffer. */
+  separateRoad?: boolean;
   /** Grade exposure (shared by reference), for luminance thresholds. */
   exposure: THREE.IUniform<number>;
   /** Palette LUT weights (lightness, chroma), for the hysteresis match distance. */
@@ -3489,7 +3491,7 @@ export function createSurfaces(shared: PixelArtSharedUniforms, palette: PixelPal
   const lateralStep = new THREE.Vector2();
   let scrollIndex = 0, scrollFrame = -2, scrollReset = true, scrollTurn = 0;
 
-  const movers = createMovers();
+  const movers = createMovers(deps.separateRoad);
   const reflectReady = { value: 0 };
   const surfaceUniforms = {
     moverMin: { value: movers.min }, moverMax: { value: movers.max }, moverToLocal: { value: movers.toLocal },
@@ -4287,7 +4289,7 @@ export function createCameraTravel() {
  * boxes come from opaque, visible meshes when an object is first seen; an
  * object is assumed to rest on its local y = 0 plane.
  */
-export function createMovers() {
+export function createMovers(separateRoad = false) {
   const min = Array.from({ length: MAX_MOVERS }, () => new THREE.Vector4());
   const max = Array.from({ length: MAX_MOVERS }, () => new THREE.Vector4());
   const toLocal = Array.from({ length: MAX_MOVERS }, () => new THREE.Matrix4());
@@ -4311,11 +4313,11 @@ export function createMovers() {
       box.union(childBox.copy(mesh.geometry.boundingBox!).applyMatrix4(relative.multiplyMatrices(inverse, mesh.matrixWorld)));
     });
     if (box.isEmpty()) return null;
-    // A little margin around the body. Movers rest on their local y = 0 plane
-    // (the cars' tyre contacts; wheels sink below it), so the box starts just
-    // above it and the road under and around a car stays world anchored.
+    // When the road shares the buffer, keep its surface world anchored.
+    // With a separate road, keep the tread in the car mask all the way to
+    // the contact plane. World depth clips any submerged part of the tyre.
     box.min.x -= 0.03; box.min.z -= 0.03; box.max.x += 0.03; box.max.z += 0.03; box.max.y += 0.03;
-    box.min.y = Math.max(box.min.y, 0) + 0.08;
+    box.min.y = separateRoad ? -0.03 : Math.max(box.min.y, 0) + 0.08;
     bounds.set(object, box);
     return box;
   };

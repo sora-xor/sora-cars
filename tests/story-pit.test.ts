@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { TECH_BRANCHES, TECH_NODES, buildValue, buyPart, fitPart, fittedParts, newGarage, partState, rivalBuild, storyRivals, STORY_REI, STORY_TORU, techNode, type GarageSave } from '../src/game/garage-tech';
 import { CHAPTERS, CREW, chapterPosition, storyObjective } from '../src/game/story';
-import { COURSE_TIPS, courseConditions, nextPick, pitBriefing } from '../src/game/story-pit';
+import { COURSE_TIPS, courseConditions, nextPick, pitBriefing, practicePick } from '../src/game/story-pit';
 import { purchasable } from './helpers/garage-drivers';
 
 /** A garage that bought `owned` in order: as `buyPart` leaves it, the first option bought of each fork is fitted. */
@@ -69,6 +69,22 @@ test('the crew pick walks the course plan, re-fitting only where tonight’s roa
   assert.equal(nextPick(bought, 1)!.id, harbor[1]);
 });
 
+test('a useful stored setup comes before spending money or waiting to afford a part', () => {
+  for (const money of [0, 12000]) {
+    const save = owning(['engine-intake', 'engine-cams', 'engine-highrev', 'engine-torque'], money);
+    assert.equal(partState(save, 'chassis-tyres'), money ? 'available' : 'short');
+    assert.equal(nextPick(save, 0)?.id, 'engine-torque');
+    assert.equal(pitBriefing(0, save).pick?.id, 'engine-torque');
+    const swapped = fitPart(save, 'engine-torque');
+    assert.equal(nextPick(swapped, 0)?.id, 'chassis-tyres');
+    assert.equal(nextPick(swapped, 2)?.id, 'engine-highrev');
+    assert.equal(nextPick(save, 2)?.id, 'turbo-controller', 'the slower stored option stays in storage');
+    assert.equal(swapped.money, money);
+  }
+  const body = owning(['body-cage', 'body-bumpers', 'body-light', 'body-armor']);
+  assert.equal(nextPick(body, 0)?.id, 'chassis-tyres', 'the two bodies are measured for different drivers');
+});
+
 test('the pre-race briefing states the goal and how far the rivals have tuned', () => {
   const first = pitBriefing(0, newGarage());
   assert.equal(first.chapter, CHAPTERS[0]);
@@ -95,6 +111,36 @@ test('the pre-race briefing states the goal and how far the rivals have tuned', 
   // Equal cars: everyone stock, as the race will be.
   const equal = pitBriefing(chapterPosition(10), { ...built, stock: true });
   assert.equal(equal.build, 0);
+  assert.equal(equal.pick, null, 'tuning advice is paused in Equal Cars');
   assert.ok(equal.rivals.every(rival => rival.value === 0 && rival.style === null));
   assert.throws(() => pitBriefing(CHAPTERS.length, newGarage()), RangeError);
+});
+
+test('Nikko Club Night can spend the opening wallet in either order without changing the story plan', () => {
+  assert.equal(practicePick(newGarage(), 2, 'club')?.id, 'turbo-controller');
+  for (const first of ['turbo-controller', 'engine-intake']) {
+    const save = buyPart(newGarage(), first);
+    const pick = practicePick(save, 2, 'club')!;
+    assert.equal(pick.id, 'body-cage');
+    assert.equal(buyPart(save, pick.id).money, 0);
+    assert.notEqual(nextPick(save, 2)?.id, pick.id);
+    for (const money of [pick.cost - 1, 6900]) {
+      const other = { ...save, money };
+      assert.deepEqual(practicePick(other, 2, 'club'), nextPick(other, 2));
+    }
+    assert.equal(practicePick({ ...save, stock: true }, 2, 'club'), null);
+  }
+});
+
+test('only suggest the alternative body for finished Legends cars on the two faster roads', () => {
+  for (const [track, tip] of COURSE_TIPS.entries()) {
+    const car = owning(tip.plan);
+    assert.equal(practicePick(car, track, 'championship'), null);
+    assert.equal(practicePick(car, track, 'legends')?.id, track === 0 ? undefined : 'body-light');
+    const both = owning([...tip.plan, 'body-light']);
+    const saved = { ...both, courseSetups: { [track]: ['body-armor'] } };
+    assert.equal(practicePick(saved, track, 'legends'), null);
+    assert.equal(practicePick(fitPart(both, 'body-light'), track, 'legends'), null);
+    assert.equal(nextPick(car, track), null);
+  }
 });

@@ -4,6 +4,9 @@
 //                                     seconds, src/game/garage-race-gains.json (about 25-40 min on 15 workers at load 200;
 //                                     twice as long when the new seconds change a re-fit pick, which needs a second pass)
 //   npm run balance:garage -- --quick  a rough pass for iterating on effects; writes tmp/ only
+//   npm run balance:garage -- --practice  compare starters and all finished setups, without writing to either file
+//   npm run balance:garage -- --progression  follow new garages through successive promotions
+//   npm run balance:garage -- --progression --revisit  move back one field after finishing last
 // Races run on every core (WORKERS=n to change). tests/garage-balance.test.ts and
 // tests/story-pit-balance.test.ts re-run the report's fingerprint races and enforce its limits.
 import { spawnSync } from 'node:child_process';
@@ -15,6 +18,7 @@ import { PRACTICE_FIELDS, STORY_REI, STORY_TORU, TECH_NODES, buildValue, forkSib
 import { COURSE_TIPS, worthRefit } from '../src/game/story-pit';
 import { TRACKS } from '../src/game/rules';
 import { CHAPTERS } from '../src/game/story';
+import { measurePractice, measureProgression } from '../tests/helpers/garage-practice';
 import { AUDIENCE_PROFILES, PROFILES, STORY_TRIES, mean } from '../tests/helpers/garage-drivers';
 import {
   FIELD_BUILDS, FULL_PLAN, GAINS_PATH, POLICIES, QUICK_PLAN, REPORT_PATH, RESCUE_BUILDS, audienceGains, measureBalance, raceGains, runJob,
@@ -51,6 +55,24 @@ async function main(): Promise<void> {
   const quick = process.argv.includes('--quick'), plan = quick ? QUICK_PLAN : FULL_PLAN;
   const workers = Number(process.env.WORKERS ?? Math.max(1, availableParallelism() - 1)), started = performance.now();
   const { run, close } = pool(workers);
+  if (process.argv.includes('--progression')) {
+    try {
+      const revisit = process.argv.includes('--revisit');
+      const rows = await measureProgression(plan, run, revisit);
+      console.log('\nCrew picks on one road.', revisit ? 'Step down after finishing last.' : 'Always race the highest field unlocked.');
+      console.log('Last places, longest streak and start that unlocked Legends.');
+      console.table(rows.map(({ trackId, ...row }) => ({ road: TRACKS[trackId]!.location.split(' · ')[0], ...row })));
+    } finally { await close(); }
+    return;
+  }
+  if (process.argv.includes('--practice')) {
+    try {
+      const rows = await measurePractice(plan, run);
+      console.log('\nPractice from seventh. Regular uses player steering. Pro uses reference controls. Income includes clean bonuses.');
+      console.table(rows.map(({ trackId, ...row }) => ({ road: TRACKS[trackId]!.location.split(' · ')[0], ...row })));
+    } finally { await close(); }
+    return;
+  }
   const report = await measureBalance(plan, run, line => process.stderr.write(`\r${line}\n`));
   await close();
   print(report);

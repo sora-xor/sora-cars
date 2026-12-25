@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { MIST_HEIGHT } from './light-fog';
+import { MIST_HEIGHT, MIST_LATTICE_GLSL, type RealFog, worldToMist } from './light-fog';
 import { ADD_LIGHT_KEEP_ALPHA, MAX_HALOS } from './light-halos';
 
 /**
@@ -43,6 +43,9 @@ export class RealLampCones {
     coneSkirt: { value: 0.3 },
     coneFog: { value: 0 },
     coneMist: { value: 0 },
+    mistLattice: { value: null as THREE.Data3DTexture | null },
+    mistSpace: { value: new THREE.Matrix4() },
+    mistLevel: { value: 0 },
   };
   readonly mesh: THREE.Mesh;
 
@@ -60,7 +63,9 @@ export class RealLampCones {
       vertexShader: /* glsl */ `
         attribute vec4 coneAt;
         uniform float coneFog, coneMist;
+        uniform mat4 mistSpace;
         varying vec2 vLocal;
+        varying vec3 vMist;
         varying float vThrough;
         void main() {
           vec3 head = coneAt.xyz;
@@ -71,6 +76,7 @@ export class RealLampCones {
           // y = 1 a little over the lens (nothing is lit there), y = -1 the cone's foot.
           float h = mix(-.2, ${CONE_LENGTH.toFixed(1)}, .5 - .5 * position.y);
           vec3 world = head + vec3(side.x * x, -h, side.y * x);
+          vMist = (mistSpace * vec4(world, 1.)).xyz;
           // Drawn a little in front of the lamp's axis, so its own post never cuts the cone.
           if (across > 1e-3) world.xz += toCamera / across * .4;
           vLocal = vec2(x, h);
@@ -83,9 +89,12 @@ export class RealLampCones {
           gl_Position = projectionMatrix * viewMatrix * vec4(world, 1.);
         }`,
       fragmentShader: /* glsl */ `
+        ${MIST_LATTICE_GLSL}
         uniform vec3 coneColour;
+        uniform float mistLevel;
         uniform float coneGain, coneTan, coneSkirtTan, coneSkirt;
         varying vec2 vLocal;
+        varying vec3 vMist;
         varying float vThrough;
         // The integral of 1 / (D^2 + s^2) over the chord a cone of half-angle tangent t cuts at depth h, x^2 off the axis.
         float chord(float h, float x2, float t, float d) {
@@ -98,6 +107,15 @@ export class RealLampCones {
           float x2 = vLocal.x * vLocal.x;
           float d = sqrt(x2 + h * h + .04);
           float core = .5 * (chord(h, x2, coneTan * .8, d) + chord(h, x2, coneTan * 1.2, d));
+          // Let the wind open gaps in the cone. A soft edge hides the
+          // two analytic chord boundaries without blurring the lamp head.
+          if (mistLevel > 0. && core > 0.) {
+            float density = mistDensity(vMist);
+            float r = abs(vLocal.x) / max(.001, h * coneTan);
+            float veil = (.76 + .91 * smoothstep(.57, 1.43, density))
+              * (1. - smoothstep(.45, 1.2, r));
+            core *= mix(1., veil, mistLevel);
+          }
           float field = mix(core, chord(h, x2, coneSkirtTan, d), coneSkirt);
           field *= (1. - smoothstep(${(CONE_WIDTH * 0.6).toFixed(2)}, ${CONE_WIDTH.toFixed(1)}, abs(vLocal.x)))
             * (1. - smoothstep(${(CONE_LENGTH * 0.7).toFixed(1)}, ${CONE_LENGTH.toFixed(1)}, h));
@@ -134,6 +152,13 @@ export class RealLampCones {
     u.coneSkirtTan.value = Math.tan(Math.acos(THREE.MathUtils.clamp(skirtCos, 0.05, 0.99)));
     u.coneFog.value = fogDensity;
     u.coneMist.value = mistAtCamera;
+  }
+
+  placeMist(fog: RealFog, time: number, night: number): void {
+    const u = this.uniforms;
+    u.mistLattice.value = fog.lattice;
+    u.mistLevel.value = fog.lattice ? THREE.MathUtils.smoothstep(fog.mist, 0, .003) * night : 0;
+    worldToMist(u.mistSpace.value, time, fog.wind);
   }
 
   dispose(): void { this.geometry.dispose(); (this.mesh.material as THREE.Material).dispose(); }

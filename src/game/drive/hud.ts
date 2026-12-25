@@ -5,6 +5,9 @@ import type { CornerCue, RaceFeed } from './standings';
 export interface DamageReadout { readonly front: number; readonly rear: number; readonly left: number; readonly right: number; readonly total: number }
 
 const ZONE_SCALE = 35;
+export function damageFlash(total: number, time: number): boolean {
+  return total / DAMAGE_LIMIT >= .75 && Math.floor(time * 4) % 2 === 0;
+}
 function zoneColour(points: number): string {
   const share = points / ZONE_SCALE;
   return share < 0.15 ? '#e9e2d1' : share < 0.45 ? '#f2c45a' : share < 0.8 ? '#ef7a3c' : '#e0373c';
@@ -29,7 +32,7 @@ export function drawDamageGauge(ctx: CanvasRenderingContext2D, x: number, y: num
   // Bar and reading.
   const barX = x + width + (compact ? 6 : 8), barWidth = compact ? 64 : 104, barY = y - 6;
   ctx.fillStyle = '#2b2136'; ctx.fillRect(barX, barY, barWidth, 6);
-  const flash = critical && Math.floor(time * 4) % 2 === 0;
+  const flash = damageFlash(damage.total, time);
   ctx.fillStyle = share < 0.4 ? '#e9e2d1' : share < 0.75 ? '#f2c45a' : flash ? '#ffd0c0' : '#e0373c';
   ctx.fillRect(barX, barY, barWidth * share, 6);
   ctx.textAlign = 'left'; ctx.font = `${compact ? 7 : 10}px SoraJP, LabJP, monospace`; ctx.fillStyle = critical ? '#ffb4a4' : '#d9d1df';
@@ -69,27 +72,37 @@ export function drawWreckBanner(ctx: CanvasRenderingContext2D, width: number, he
   ctx.restore();
 }
 
-/** Small HUD text with a dark keyline under it, so it reads over a street lamp or a neon sign as well as the night sky. */
+/** The gap and goal blocks already own a saved state. Only the fill
+ * needs their text shadow. Keep the stroke settings for the next line. */
 function ink(ctx: CanvasRenderingContext2D, text: string, x: number, y: number, compact: boolean, maxWidth?: number): void {
-  ctx.save(); ctx.shadowColor = 'transparent'; ctx.lineJoin = 'round'; ctx.lineWidth = compact ? 2.5 : 3; ctx.strokeStyle = 'rgba(12,16,28,.82)';
-  ctx.strokeText(text, x, y, maxWidth); ctx.restore();
+  ctx.shadowColor = 'transparent'; ctx.lineJoin = 'round'; ctx.lineWidth = compact ? 2.5 : 3; ctx.strokeStyle = 'rgba(12,16,28,.82)';
+  ctx.strokeText(text, x, y, maxWidth);
+  ctx.shadowColor = 'rgba(12,16,28,.85)';
   ctx.fillText(text, x, y, maxWidth);
+}
+
+const gapTime = (seconds: number) => seconds.toFixed(seconds < 10 ? 2 : 1) + 's';
+function gapRowKey(row: RaceFeed['ahead']) {
+  // The colour can change even if both gaps round to 1.00 s.
+  return row ? row.name.length + ':' + row.name + (row.seconds < 1 ? '<' : '=') + gapTime(row.seconds) : '';
+}
+export function gapStampKey(feed: RaceFeed) {
+  return gapRowKey(feed.ahead) + '/' + gapRowKey(feed.behind);
 }
 
 /** The time to the car just ahead and just behind, with their names, from (x, y) down. */
 export function drawGaps(ctx: CanvasRenderingContext2D, x: number, y: number, feed: RaceFeed, compact: boolean): void {
-  const rows = ([['ahead', '↑', '前'], ['behind', '↓', '後']] as const).flatMap(([key, arrow, ja]) => {
-    const car = feed[key];
-    return car ? [{ arrow, ja, name: car.name, seconds: car.seconds, close: car.seconds < 1 }] : [];
-  });
-  if (!rows.length) return;
-  ctx.save(); ctx.textAlign = 'left'; ctx.shadowColor = 'rgba(12,16,28,.85)'; ctx.shadowBlur = 4;
-  const line = compact ? 11 : 15;
-  rows.forEach((row, i) => {
-    ctx.font = `bold ${compact ? 8 : 11}px SoraJP, LabJP, monospace`; ctx.fillStyle = row.close ? '#ffe29b' : '#e9e2d1';
-    ink(ctx, `${row.arrow} ${row.ja} ${row.name}`, x, y + i * line, compact, compact ? 68 : 150);
-    ctx.textAlign = 'right'; ink(ctx, `${row.seconds.toFixed(row.seconds < 10 ? 2 : 1)}s`, x + (compact ? 104 : 205), y + i * line, compact); ctx.textAlign = 'left';
-  });
+  if (!feed.ahead && !feed.behind) return;
+  ctx.save(); ctx.textAlign = 'left'; ctx.shadowBlur = 4;
+  ctx.font = `bold ${compact ? 8 : 11}px SoraJP, LabJP, monospace`;
+  for (let i = 0; i < 2; i++) {
+    const row = i === 0 ? feed.ahead : feed.behind;
+    if (!row) continue;
+    ctx.fillStyle = row.seconds < 1 ? '#ffe29b' : '#e9e2d1';
+    ink(ctx, `${i === 0 ? '↑ 前' : '↓ 後'} ${row.name}`, x, y, compact, compact ? 68 : 150);
+    ctx.textAlign = 'right'; ink(ctx, gapTime(row.seconds), x + (compact ? 104 : 205), y, compact); ctx.textAlign = 'left';
+    y += compact ? 11 : 15;
+  }
   ctx.restore();
 }
 
@@ -108,7 +121,7 @@ export function drawMoved(ctx: CanvasRenderingContext2D, x: number, y: number, f
 export function drawGoal(ctx: CanvasRenderingContext2D, x: number, y: number, align: CanvasTextAlign, feed: RaceFeed, compact: boolean, maxWidth?: number, oneLine = false): void {
   const goal = feed.goal;
   if (!goal) return;
-  ctx.save(); ctx.textAlign = align; ctx.shadowColor = 'rgba(12,16,28,.85)'; ctx.shadowBlur = 4;
+  ctx.save(); ctx.textAlign = align; ctx.shadowBlur = 4;
   ctx.font = `bold ${compact ? 8 : 11}px SoraJP, LabJP, sans-serif`; ctx.fillStyle = goal.met ? '#9fe3a4' : '#ffcf8a';
   ink(ctx, `${goal.met ? '✓' : '目標'} ${goal.ja} · ${goal.note.ja}`, x, y, compact, maxWidth);
   if (!oneLine) {

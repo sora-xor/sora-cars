@@ -3,7 +3,7 @@ import test from 'node:test';
 import { pixelArtGrid } from '../src/game/three/pixel-art/grid';
 import { PIXEL_PALETTE, oklabFromHex, oklch } from '../src/game/three/pixel-art/palette';
 import {
-  PIXEL_OVERLAY_COLOURS, dashedCellLine, fillArtCells, paletteColour, pixelOverlayGrid, rainColumn,
+  PIXEL_OVERLAY_COLOURS, dashedCellLine, drawAtmosphere, fillArtCells, paletteColour, pixelOverlayGrid, rainColumn,
 } from '../src/game/three/pixel-art/overlay';
 
 type Rect = [number, number, number, number];
@@ -80,4 +80,42 @@ test('speed-line dashes step one cell at a time and draw every second cell', () 
   const cells = rects.map(rect => [Math.round(rect[0] / grid.cellWidth), Math.round(rect[1] / grid.cellHeight)]);
   assert.deepEqual(cells[0], [10, 20]);
   assert.deepEqual(cells.at(-1), [20, 25]);
+});
+
+test('in Real the wind turns the petals and snow stays fine, clean mode keeps rectangles', () => {
+  for (const kind of ['snow', 'leaves', 'blossom'] as const) {
+    const { ctx, rects } = recorder();
+    const marks: number[] = [];
+    Object.assign(ctx, {
+      beginPath() {}, fill() {},
+      ellipse(x: number, y: number, a: number, b: number, turn: number) {
+        assert.ok([x, y, a, b, turn].every(Number.isFinite) && a > 0 && b > 0);
+        marks.push(a);
+      },
+    });
+    drawAtmosphere(ctx, canvas(1440, 810, 'real'), 1440, 810, kind, 2, -.5);
+    assert.equal(rects.length, 0);
+    assert.ok(marks.length > 0);
+    if (kind === 'snow') assert.ok(Math.max(...marks) < 1.25);
+    drawAtmosphere(ctx, canvas(1440, 810, 'cinematic'), 1440, 810, kind, 2, -.5);
+    assert.equal(rects.length, marks.length);
+  }
+});
+
+test('Real particles share adjacent colours while retaining individual fills in depth order', () => {
+  for (const [kind, count, colours] of [
+    ['snow', 220, ['rgba(197,212,255,.44)', 'rgba(197,212,255,.44)', 'rgba(255,237,208,.69)']],
+    ['blossom', 150, ['#f6c0d2', '#ffffff', '#ffffff', '#f6c0d2']],
+    ['leaves', 70, ['#c8402a', '#e8b440', '#e8b440', '#c8402a']],
+  ] as const) {
+    const fills: string[] = [];
+    let colour = '', writes = 0;
+    const ctx = {
+      set fillStyle(value: string) { colour = value; writes++; },
+      beginPath() {}, ellipse() {}, fill() { fills.push(colour); },
+    } as unknown as CanvasRenderingContext2D;
+    drawAtmosphere(ctx, canvas(960, 540, 'real'), 960, 540, kind, 2, -.5);
+    assert.deepEqual(fills, Array.from({ length: count }, (_, i) => colours[i % colours.length]));
+    assert.equal(writes, fills.filter((fill, i) => fill !== fills[i - 1]).length);
+  }
 });

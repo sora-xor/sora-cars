@@ -14,6 +14,8 @@ export interface CarState {
    * Heading relative to the road and body slip (rad, clockwise), front wheel angle (rad, right),
    * damage points and the detached-part mask. */
   heading?: number; slip?: number; wheel?: number; damage?: number; detached?: number;
+  /** Crush, hanging panels, bent wheels and coolant (drive/parts.ts). */
+  body?: import('./drive/parts').CarBody;
   /** Damage points by zone: front, rear, left, right. */
   zones?: readonly [number, number, number, number];
   braking?: boolean; boosting?: boolean; drifting?: boolean; reverse?: boolean;

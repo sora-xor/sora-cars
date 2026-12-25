@@ -15,16 +15,31 @@ const physical: RaceResultV1 = { ticks: 12, standings: [
   { slot: 0, finish_tick: 10, dnf_tick: null, progress_mm: 1000 },
   { slot: 1, finish_tick: 11, dnf_tick: null, progress_mm: 1000 },
 ], winners: [0] };
-test('late consensus removal changes economic winners without rewriting physical finish times', () => {
+test('late consensus removal stays in history and cannot change the terminal awards', () => {
   const full = { batches: [], dnf_events: [{ tick: 18, slots: [0] }] };
   const economic = settlementResult(physical, 24, full);
-  assert.deepEqual(economic.winners, [1]);
+  assert.deepEqual(economic.winners, [0]);
   assert.equal(economic.physical_terminal_tick, 12); assert.equal(economic.accepted_through_tick, 24);
-  assert.equal(economic.standings.find(s => s.slot === 0)!.dnf_tick, 18);
+  assert.deepEqual(economic.standings, physical.standings);
   assert.deepEqual(physical.winners, [0]); assert.ok(physical.standings.every(s => s.dnf_tick === null));
   assert.deepEqual(decodeRaceFrameV1('RaceSettlementResultV1', encodeRaceFrameV1('RaceSettlementResultV1', economic)), decodeRaceValueV1('RaceSettlementResultV1', encodeRaceValueV1('RaceSettlementResultV1', economic)));
-  assert.deepEqual(settlementResult(physical, 24, { batches: [], dnf_events: [{ tick: 18, slots: [0, 1] }] }).winners, []);
+  assert.deepEqual(settlementResult(physical, 24, { batches: [], dnf_events: [{ tick: 18, slots: [0, 1] }] }), economic);
+  assert.deepEqual(full.dnf_events, [{ tick: 18, slots: [0] }]);
   assert.throws(() => settlementResult(physical, 12, { batches: [], dnf_events: [{ tick: 12, slots: [0] }] }), /Physical result/);
+});
+test('terminal ties stay intact, and a same-boundary removal decides eligibility before the freeze', () => {
+  const tied: RaceResultV1 = { ...physical, standings: physical.standings.map(car => ({ ...car, finish_tick: 12 })), winners: [0, 1] };
+  const late = { batches: [], dnf_events: [{ tick: 18, slots: [1] }] };
+  assert.deepEqual(settlementResult(tied, 24, late).winners, [0, 1]);
+  const excluded: RaceResultV1 = { ...tied, standings: [tied.standings[1]!, { ...tied.standings[0]!, dnf_tick: 12 }], winners: [1] };
+  const full = { batches: [], dnf_events: [{ tick: 12, slots: [0] }, ...late.dnf_events] };
+  const awards = settlementResult(excluded, 24, full);
+  assert.deepEqual(awards.winners, [1]);
+  assert.deepEqual(awards.standings.map(car => car.dnf_tick), [null, 12]);
+  assert.throws(() => settlementResult({ ...excluded, winners: [] }, 24, full), /terminal result/);
+  assert.throws(() => settlementResult({ ...tied, standings: [tied.standings[0]!, tied.standings[0]!] }, 24, late), /settlement slot/);
+  assert.throws(() => settlementResult(tied, 12, late), /chronology/);
+  assert.throws(() => settlementResult(tied, 24, { ...late, dnf_events: [...late.dnf_events, { tick: 24, slots: [1] }] }), /removal slot/);
 });
 test('prepared checkpoint cuts exclude boundary removals and retain the complete partial batch', () => {
   const context = { networkId: gameHashLiteralV1(new Uint8Array(32).fill(3)), raceId: gameHashLiteralV1(new Uint8Array(32).fill(5)), activeScope: { manifest: `game384:${'01'.repeat(48)}`, admission: `game384:${'02'.repeat(48)}` } };

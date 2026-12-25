@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import * as THREE from 'three';
 import { DecalGeometry } from 'three/addons/geometries/DecalGeometry.js';
 import { projectCarDecal } from '../src/game/three/car-decal';
+import { getPicture, setPicture } from '../src/game/three/graphics';
 import {
   BODY_IDS, BONNETS, EXHAUSTS, FENDERS, FRONT_AERO, LAMPS, MIRRORS, NEONS, ROOFS, SPOILERS, STANCES, STRIPES, TINTS, WHEEL_STYLES, rivalCar, stockBuild,
   validateCarBuild, type CarBuild,
@@ -11,6 +12,7 @@ import { CAR_PARTS } from '../src/game/drive/damage';
 import { BODY_SPECS, type ProceduralBody } from '../src/game/three/period-cars/bodies';
 import { HACHIROKU_FRAME } from '../src/game/three/period-cars/hachiroku';
 import { kitPieces, wheelGeometry } from '../src/game/three/period-cars/kit';
+import { stockWheelCap } from '../src/game/three/period-cars/wheel-roundel';
 import { carMaterials, createPeriodCar, stripeFrame, tailGlow } from '../src/game/three/period-cars/model';
 import { stripeUniforms } from '../src/game/three/period-cars/paint';
 import { NO_PART, PART, PART_COUNT, bodyTemplate } from '../src/game/three/period-cars/shell';
@@ -87,9 +89,51 @@ test('the exact SORA flag sits on both doors, the emblem on the roof and bonnet,
       assert.ok(centre.z > d0 && centre.z < d1 && Math.abs(centre.z - (d0 + d1) / 2) < 0.08, `${body} flag centred on its door`);
     }
     assert.ok(emblems.some(mesh => mesh.userData.part === PART.hood) && emblems.some(mesh => mesh.userData.part === -1), `${body} roof and bonnet emblems`);
+    const shell = emblems.filter(mesh => mesh.userData.part === NO_PART);
+    assert.equal(shell.length, 1, `${body} combines both wing badges with the roof`);
+    const p = shell[0]!.geometry.getAttribute('position'), uv = shell[0]!.geometry.getAttribute('uv');
+    for (const side of [-1, 1]) {
+      let area = 0;
+      for (let i = 0; i < p.count; i += 3) {
+        if (p.getX(i)*side < .65) continue;
+        assert.ok(p.getZ(i) > BODY_SPECS[body].panels.doors[0]![1]);
+        area += Math.abs((uv.getX(i+1)-uv.getX(i))*(uv.getY(i+2)-uv.getY(i))
+          - (uv.getY(i+1)-uv.getY(i))*(uv.getX(i+2)-uv.getX(i))) / 2;
+      }
+      assert.ok(Math.abs(1-area) < .001, `${body} wing ${side} has a single complete patch, got ${area}`);
+    }
     assert.ok(decalMeshes.some(mesh => mesh.name.includes('strip')), `${body} club strip`);
     for (const mesh of decalMeshes) assert.ok(mesh.geometry.getAttribute('position').count > 0);
   }
+});
+
+test('SORA lettering fits both doors and the rear bumper, and stays with each panel', () => {
+  const before = getPicture(), wordmark = new THREE.Texture();
+  try {
+    for (const picture of ['real', 'clean'] as const) for (const body of PROCEDURAL) {
+      setPicture(picture);
+      const model = createPeriodCar(body, stockBuild(0, body), { ...decals, wordmark }, hooks);
+      const letters = meshes(model.group).filter(mesh => mesh.name === 'SORA wordmark decal');
+      const label = `${body} ${picture}`;
+      assert.deepEqual(letters.map(m => m.userData.part), [PART.doorLeft, PART.doorRight, PART.rearBumper], label);
+      for (const mesh of letters) {
+        const part = mesh.userData.part, uv = mesh.geometry.getAttribute('uv');
+        const point = (i: number) => new THREE.Vector2(uv.getX(i), uv.getY(i));
+        let coverage = 0;
+        for (let i = 0; i < uv.count; i += 3) {
+          const a = point(i), b = point(i + 1), c = point(i + 2);
+          coverage += Math.abs(b.sub(a).cross(c.sub(a))) / 2;
+        }
+        assert.ok(Math.abs(coverage - 1) < .001, `${label} part ${part} covers ${coverage} of the lettering`);
+        model.setDamage!(1 << part);
+        assert.equal(mesh.visible, false);
+        assert.ok(letters.every(other => other.visible === (mesh !== other)));
+        const loose = model.breakPart!(part)!.object;
+        assert.ok(meshes(loose).some(m => m.material === mesh.material && m.geometry === mesh.geometry));
+      }
+      model.dispose!();
+    }
+  } finally { setPicture(before); wordmark.dispose(); }
 });
 
 test('panels break away: every part hides when detached and is thrown down the road', () => {
@@ -158,6 +202,68 @@ test('wheels: every style turns on its axle inside the tyre', () => {
   }
 });
 
+test('each complete and replacement wheel exposes a SORA roundel inside the silver bezel', () => {
+  const materials = carMaterials(stockBuild(0, 'hokuto')), map = materials.wheelTrim.map!;
+  const { data, width, height } = map.image as { data: Uint8Array; width: number; height: number };
+  assert.equal(map.colorSpace, THREE.SRGBColorSpace);
+  assert.ok(map.generateMipmaps);
+  for (const style of WHEEL_STYLES.filter(s => s !== 'stock')) for (const replacement of [false, true]) {
+    const wheel = wheelGeometry(style, .29, .185, replacement);
+    const spin = wheel.spin.map(piece => new THREE.Mesh(piece.geometry, materials[piece.material]));
+    const trim = spin.filter(mesh => mesh.material === materials.wheelTrim);
+    assert.equal(trim.length, 1);
+    const uv = trim[0]!.geometry.getAttribute('uv'), p = trim[0]!.geometry.getAttribute('position');
+    let radius = 0;
+    for (let i = 0; i < p.count; ++i) {
+      if (uv.getX(i) > 0) radius = Math.max(radius, Math.hypot(p.getY(i),p.getZ(i)));
+    }
+    assert.ok(radius > .026 && radius < .04);
+    const sample = (x: number, y: number) => {
+      const ray = new THREE.Raycaster(new THREE.Vector3(.4, radius * (1 - 2*y), radius * (1 - 2*x)), new THREE.Vector3(-1,0,0));
+      const hit = ray.intersectObjects(spin)[0]!;
+      assert.equal(hit.object, trim[0], style);
+      const offset = 4 * (Math.floor(hit.uv!.y * height) * width + Math.floor(hit.uv!.x * width));
+      const [r,g,b] = data.subarray(offset, offset+3);
+      return r! > 180 && g! < 60 ? 'red' : b! > 235 ? 'white' : 'silver';
+    };
+    // Test orientation, both crossbars, connector and splayed legs at the actual face.
+    for (const [x,y] of [[.3,.29], [.5,.37], [.71,.46], [.34,.73], [.66,.73]] as const) assert.equal(sample(x,y), 'white', style);
+    for (const [x,y] of [[.5,.12], [.32,.37], [.5,.73]] as const) assert.equal(sample(x,y), 'red', style);
+    assert.equal(sample(.5,-.018), 'silver', style);
+  }
+  for (const m of Object.values(materials)) m.dispose();
+});
+
+test('all four hub emblems face outward and roll together on the road', () => {
+  const model = car('hokuto', { wheels: 'star', stance: 'stock' });
+  const emblems = meshes(model.group).filter(mesh => mesh.name === 'Wheel wheelTrim');
+  assert.equal(emblems.length, 4);
+  model.animate(0, 0, false, false, 0);
+  model.animate(BODY_SPECS.hokuto.wheels.radius * 5 * Math.PI, 0, false, false, .1);
+  model.group.updateMatrixWorld(true);
+  for (const mesh of emblems) {
+    const axle = new THREE.Vector3(1,0,0).transformDirection(mesh.matrixWorld);
+    assert.ok(axle.x * new THREE.Vector3().setFromMatrixPosition(mesh.matrixWorld).x > 0);
+    const top = new THREE.Vector3(0,1,0).transformDirection(mesh.matrixWorld);
+    assert.ok(top.z > .999);
+  }
+  model.dispose?.();
+});
+
+test('original coupe centre caps cover the bore and face out of the recessed hub', () => {
+  const cap = stockWheelCap();
+  assert.equal(cap, stockWheelCap());
+  cap.computeBoundingBox();
+  const { min, max } = cap.boundingBox!;
+  assert.ok(max.x < 0 && min.x > -.010);
+  assert.ok(max.y > .040 && min.y < -.040);
+  const ray = new THREE.Raycaster(new THREE.Vector3(.4,0,0), new THREE.Vector3(-1,0,0));
+  const mesh = new THREE.Mesh(cap, new THREE.MeshBasicMaterial());
+  const hit = ray.intersectObject(mesh)[0]!;
+  assert.ok(hit.uv!.distanceTo(new THREE.Vector2(.5,.5)) < .001);
+  mesh.material.dispose();
+});
+
 test('stance, stripes and finishes change the car, never its contacts', () => {
   for (const stance of STANCES) {
     const model = car('hokuto', { stance }), body = model.group.getObjectByName('Body')!;
@@ -224,6 +330,11 @@ test('each new part goes with its panel: bonnet parts with the bonnet, lamps wit
     const bonnetEmblem = named('SORA emblem decal').filter(mesh => mesh.userData.part === PART.hood), roofEmblem = named('SORA emblem decal').filter(mesh => mesh.userData.part === NO_PART);
     // Every panel gone: what was on a panel goes with it, and the rest stays on the car.
     model.setDamage!(2 ** PART_COUNT - 1);
+    const hood = model.breakPart!(PART.hood)!.object;
+    for (const decal of bonnetEmblem) {
+      const copy = meshes(hood).find(m => m.geometry === decal.geometry);
+      assert.ok(copy?.visible && copy.material === decal.material, `${body} emblem travels with the bonnet`);
+    }
     for (const mesh of [...kit, ...bonnetEmblem, ...named('SORA flag decal')]) assert.equal(mesh.visible, false, `${body} ${mesh.name} goes with its panel`);
     for (const mesh of [...skis, ...neon, pool, ...roofEmblem, ...named('SORA banner decal')]) assert.equal(mesh.visible, true, `${body} ${mesh.name} stays`);
     for (const mesh of named('SORA number decal')) assert.equal(mesh.visible, mesh.userData.part === NO_PART, `${body} a number goes only with a panel it sits on`);

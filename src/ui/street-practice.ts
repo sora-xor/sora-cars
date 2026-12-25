@@ -7,7 +7,8 @@ import { CHAPTERS, usesStoryStreetScenery } from '../game/story';
 import { streetRouteStyle } from '../game/street/routes';
 import { routeThumbMarkup } from './screen-art';
 import { StreetRaceSession, type StreetRaceState } from '../game/street/session';
-import { StreetRaceRenderer } from '../game/street/renderer';
+import { periodStreetObjects } from '../game/street/period-road';
+import { StreetRaceRenderer, type StreetRenderCar } from '../game/street/renderer';
 import { streetPresentation } from '../game/street/presentation';
 import { planStreetSoundtrack, streetSongPosition } from '../game/street/soundtrack-clock';
 import { STREET_SONG_ENDINGS } from '../game/street/song-endings';
@@ -15,19 +16,21 @@ import { streetDriver } from '../game/street/test-driver';
 import { decodeStreetReplay, encodeStreetReplay, exportStreetReplay, verifyStreetReplay, StreetReplayPlayback, type StreetReplay } from '../game/street/replay';
 import { readSceneReadiness, sceneDownloadMarkup, updateSceneDownloadProgress } from './scene-preparation';
 import { DriveStreetSession, type DriveStreetState } from '../game/drive/street';
-import { DriveStatus, type DriveEvent, type DriveRace } from '../game/drive/race';
+import { DriveStatus, FINISH_ROLL_TICKS, type DriveEvent, type DriveRace } from '../game/drive/race';
 import { RaceFeedTracker, storyFeedGoal } from '../game/drive/standings';
 import { SILENT, carRumble, strongest, type Rumble } from '../game/drive/rumble';
 import { DRIVER_SKILLS, DriveAI } from '../game/drive/ai';
 import { STREET_LANES, driverStyle, streetStoryField } from '../game/drive/drivers';
 import { drivePhysics } from '../game/drive/mode';
+import { BUTTON_MASK, isAnalogSteering } from '../game/drive/controls';
 import { probe } from '../game/input-probe';
 import type { InputTimeline } from '../game/input-timeline';
 import { TICK_SECONDS, tickBlend, tickDue } from '../game/race-clock';
 import { rivalCar, storyCar, type CarBuild } from '../game/car-builds';
+import type { ReplayCamera } from '../game/renderer';
+import { CAMERA_NAMES, cameraChoices, nextCamera } from './race-camera';
 
 type Phase = 'loading' | 'ready' | 'countdown' | 'driving' | 'paused' | 'results' | 'error';
-type Camera = 'chase' | 'bumper' | 'aerial';
 interface Options {
   canvas: HTMLCanvasElement; screen: HTMLElement; audio: GameAudio;
   onChange(): void; onSaved(replay: StreetReplay): void; notify(message: string): void; onExit(): void;
@@ -71,6 +74,7 @@ export function downloadStreetReplay(replay: StreetReplay): void {
 /** One main-game panel: no second animation loop, input listeners, or custody. */
 export class StreetPractice {
   readonly #options: Options; readonly #renderer: StreetRaceRenderer;
+  readonly #coarsePointer = window.matchMedia('(pointer: coarse)');
   #loaded?: LoadedStreetRoute; #session?: StreetRaceSession | DriveStreetSession; #playback?: StreetReplayPlayback;
   #ai?: DriveAI;
   /** The HUD's gaps, place changes, final-lap banner and story goal, following the race driven or replayed. */
@@ -81,7 +85,7 @@ export class StreetPractice {
   #events: DriveEvent[] = [];
   #record?: StreetReplay; #song?: HTMLAudioElement; #abort?: AbortController;
   #phase: Phase = 'loading'; #resume: 'countdown' | 'driving' = 'driving';
-  #camera: Camera = 'chase'; #routeId = 'tokyo-1986'; #skin = 0;
+  #camera: ReplayCamera = 'chase'; #routeId = 'tokyo-1986'; #skin = 0;
   #open = false; #generation = 0; #accumulator = 0; #countdown = 3; #input = 0;
   /** Set by resuming from a pause: the next frame races nothing and the keys' timeline starts there. */
   #resumed = false;
@@ -101,6 +105,7 @@ export class StreetPractice {
   constructor(options: Options) { this.#options = options; this.#renderer = new StreetRaceRenderer(options.canvas); }
   get activeInput(): boolean { return this.#open && !this.#playback && ['countdown', 'driving'].includes(this.#phase); }
   get phase(): Phase { return this.#phase; }
+  get camera(): ReplayCamera { return this.#camera; }
   get #delivery() { return this.#session instanceof HarborDeliverySession ? this.#session : undefined; }
   get #track() { return this.#delivery?.track ?? this.#loaded?.bundle.track; }
   get #objects() { return this.#loaded?.bundle.objects ?? EMPTY_OBJECTS; }
@@ -209,10 +214,20 @@ export class StreetPractice {
       if (route && route.id !== this.#routeId) { void this.open(route.id, this.#skin); this.#options.onRoute?.(route.id); }
       return;
     }
-    if (name.startsWith('street-camera-')) {
-      const camera = name.slice(14); if (['chase', 'bumper', 'aerial'].includes(camera)) { this.#camera = camera as Camera; this.render(); } return;
+    if (name === 'street-camera' || name.startsWith('street-camera-')) {
+      if (!this.activeInput && !this.#playback) return;
+      const camera = name === 'street-camera' ? nextCamera(this.#camera, !!this.#playback)
+        : cameraChoices(!!this.#playback).find(view => name === `street-camera-${view}`);
+      if (!camera || camera === this.#camera) return;
+      this.#camera = camera;
+      // Keep the replay slider, keyboard focus and held driving controls in place.
+      if (this.#playback) {
+        for (const button of this.#options.screen.querySelectorAll<HTMLButtonElement>('.street-replay-bar button')) {
+          button.setAttribute('aria-pressed', String(button.dataset.action === `street-camera-${camera}`));
+        }
+      } else this.#options.onChange();
+      return;
     }
-    if (name === 'street-camera') { this.#camera = this.#camera === 'chase' ? 'bumper' : this.#camera === 'bumper' ? 'aerial' : 'chase'; this.render(); return; }
     if (name === 'street-start' && this.#phase === 'ready') {
       this.#resyncMusic = true;
       void this.#options.audio.unlock(); this.#countdown = this.#playback ? 0 : 3;
@@ -231,6 +246,10 @@ export class StreetPractice {
   }
   /** The player's control bits in the newest tick. */
   get controls(): number { return this.#input; }
+  get analogSteering(): boolean {
+    return this.#session instanceof DriveStreetSession && !this.#playback
+      && this.#session.race.steeringSlot === 0 && isAnalogSteering(this.#session.race.steeringVersion);
+  }
   /** One animation frame: `dt` seconds have passed, the loop's clock reads `clock` (ms) and the frame runs at `sampled`;
    * each tick takes the keys of its own time from `input` (input-timeline.ts), and the race runs up to the tick that
    * holds the present (race-clock.ts). */
@@ -243,15 +262,17 @@ export class StreetPractice {
       if (this.#resumed) { this.#resumed = false; raced = 0; input.rebase(edge); }
       if (this.#phase === 'countdown') {
         const before = Math.ceil(this.#countdown); this.#countdown -= raced;
-        if (Math.ceil(this.#countdown) !== before) this.#options.audio.cue(this.#countdown <= 0 ? 'go' : 'count');
-        const cue = this.#options.screen.querySelector('#street-countdown'); if (cue) cue.textContent = String(Math.max(1, Math.ceil(this.#countdown)));
+        if (Math.ceil(this.#countdown) !== before) {
+          this.#options.audio.cue(this.#countdown <= 0 ? 'go' : 'count');
+          const cue = this.#options.screen.querySelector('#street-countdown'); if (cue) cue.textContent = String(Math.max(1, Math.ceil(this.#countdown)));
+        }
         // The frame that crosses GO races only the time since GO, and the keys count from GO.
         if (this.#countdown <= 0) { this.#setPhase('driving'); raced = -this.#countdown; input.rebase(clock + this.#countdown * 1000); }
       }
       // Three seconds after the player's wreck, or two after the flag, the rest of the field races on to the flag at once.
       const drive = this.#session instanceof DriveStreetSession && !this.#playback ? this.#session : null, me = drive?.race.cars[0];
       if (this.#phase === 'driving' && raced > 0 && drive && me && (me.wreckTick >= 0 && drive.race.tick - me.wreckTick >= 90
-        || me.status === DriveStatus.Finished && drive.race.tick - me.finishTime >= 60)) {
+        || me.status === DriveStatus.Finished && drive.race.tick - me.finishTime >= FINISH_ROLL_TICKS)) {
         const from = drive.race.tick;
         for (let n = 0; n < 450 && !drive.race.done; n++) {
           const state = this.#current!;
@@ -266,15 +287,19 @@ export class StreetPractice {
         this.#accumulator += raced;
         while (tickDue(this.#accumulator) && this.#phase === 'driving') {
           this.#accumulator -= TICK_SECONDS; this.#previous = this.#current!;
-          const bits = this.#input = this.#playback ? 0 : input.tick(clock - this.#accumulator * 1000, clock, sampled);
+          const sampledInput = this.#playback ? 0 : input.tick(clock - this.#accumulator * 1000, clock, sampled);
+          this.#input = sampledInput & BUTTON_MASK;
+          const bits = this.analogSteering ? sampledInput : this.#input;
           const state = this.#playback ? this.#playback.step() : this.#session!.step(this.#previous.cars.map((_, slot) => slot === 0 ? bits : this.#bot(this.#previous!, slot)));
           this.#current = state;
           if (!this.#playback) probe({ k: 't', tick: state.tick, bits, p: state.cars[0]!.progressMm, x: state.cars[0]!.lateralMm,
             psi: state.cars[0]!.bodyYawMicroturn * Math.PI * 2 / 1e6, v: state.cars[0]!.speedMmPerTick });
-          const struck = this.#objects.find((object, index) => object.kind !== 'oil' && Math.floor(state.cars[0]!.propHitMask / 2 ** index) % 2 === 1);
+          const race = this.#playback?.race ?? (this.#session instanceof DriveStreetSession ? this.#session.race : null);
+          const props = race?.course.streetRevision && this.#loaded
+            ? periodStreetObjects(this.#loaded.bundle.track, this.#objects, race.course.streetRevision) : this.#objects;
+          const struck = props.find((object, index) => object.kind !== 'oil' && Math.floor(state.cars[0]!.propHitMask / 2 ** index) % 2 === 1);
           if (struck) this.#impact = { tick: state.tick, kind: struck.kind === 'tree_planter' ? 'tree' : 'sign' };
           // Driving-model contacts: a heavy thud for a big hit or a planter, a clang for a knock.
-          const race = this.#playback?.race ?? (this.#session instanceof DriveStreetSession ? this.#session.race : null);
           const hit = race?.events.filter(event => event.slot === 0 && (event.kind === 'wall' || event.kind === 'car' || event.kind === 'prop'))
             .reduce<{ strength: number; heavy: boolean } | null>((best, event) => !best || event.strength > best.strength
               ? { strength: event.strength, heavy: event.strength > 9 || event.kind === 'prop' && race.props[event.other]?.kind === 'planter' } : best, null);
@@ -284,8 +309,12 @@ export class StreetPractice {
           if (race && this.#events.length < 400) this.#events.push(...race.events);
           if (state.done) this.#finish();
         }
-        const slider = this.#options.screen.querySelector<HTMLInputElement>('#street-seek'); if (slider) slider.value = String(this.#current!.tick);
-        const counter = this.#options.screen.querySelector('#street-time'); if (counter) counter.textContent = seconds(this.#current!.tick);
+        if (this.#playback) {
+          const tick = this.#current!.tick, slider = this.#options.screen.querySelector<HTMLInputElement>('#street-seek');
+          if (slider && slider.valueAsNumber !== tick) slider.value = String(tick);
+          const counter = this.#options.screen.querySelector('#street-time'), label = seconds(tick);
+          if (counter && counter.textContent !== label) counter.textContent = label;
+        }
       }
       // While the race stands still (loading, the countdown, paused, the results) the keys' timeline moves with it.
       if (this.#phase !== 'driving' || this.#playback) input.rebase(Math.min(clock, clock - this.#accumulator * 1000));
@@ -355,7 +384,8 @@ export class StreetPractice {
     } else audio.stopDrive();
     this.#impact = undefined;
     if (!this.#song) return;
-    this.#song.volume = raceSongVolume(audio.musicVolume);
+    const volume = raceSongVolume(audio.musicVolume);
+    if (this.#song.volume !== volume) this.#song.volume = volume;
     if (this.#lastMusic !== audio.musicEnabled) {
       this.#musicBlocked = false; this.#lastMusic = audio.musicEnabled;
       if (audio.musicEnabled) this.#resyncMusic = true;
@@ -412,16 +442,19 @@ export class StreetPractice {
     }) : undefined;
     // Drawn at the present between the two newest ticks (race-clock.ts).
     const alpha = this.#phase === 'driving' || this.#phase === 'paused' ? tickBlend(this.#accumulator) : 1;
-    const cars = state.cars.map((car, slot) => {
-      const before = this.#previous?.cars[slot]; const mix = (a: number, b: number) => a + (b - a) * alpha;
+    const cars = state.cars.map((car: StreetRenderCar, slot) => {
+      const before: StreetRenderCar | undefined = this.#previous?.cars[slot];
+      const mix = (a: number, b: number) => a + (b - a) * alpha;
       const yaw = (a: number, b: number) => a + (((b - a + 1500000) % 1000000) - 500000) * alpha;
       return { ...car, skin: skins[slot]!, ...(before ? { progressMm: mix(before.progressMm, car.progressMm), lateralMm: mix(before.lateralMm, car.lateralMm),
+        ...(before.wheel !== undefined && car.wheel !== undefined ? { wheel: mix(before.wheel, car.wheel) } : {}),
         bodyYawMicroturn: yaw(before.bodyYawMicroturn, car.bodyYawMicroturn), velocityYawMicroturn: yaw(before.velocityYawMicroturn, car.velocityYawMicroturn) } : {}) };
     });
     if (this.#phase === 'driving' && !this.#playback) probe({ k: 'd', p: cars[playerSlot]!.progressMm, psi: cars[playerSlot]!.bodyYawMicroturn * Math.PI * 2 / 1e6 });
     try {
       this.#renderer.draw(track, { ...state, cars }, { playerSlot, builds, storySummer: this.#storySummer,
-      names, controls: this.#input, paused: this.#phase !== 'driving' && this.#phase !== 'countdown', bottomInset: matchMedia('(pointer: coarse)').matches && !this.#playback ? 110 : this.#playback ? 75 : 0, hud: ['driving', 'countdown'].includes(this.#phase), camera: this.#camera,
+      raceSeconds: (state.tick - (this.#previous ? 1 - alpha : 0)) * TICK_SECONDS,
+      names, controls: this.#input, paused: this.#phase !== 'driving' && this.#phase !== 'countdown', bottomInset: this.#coarsePointer.matches && !this.#playback ? 110 : this.#playback ? 75 : 0, hud: ['driving', 'countdown'].includes(this.#phase), camera: this.#camera,
       presentationTitles: ['driving', 'countdown'].includes(this.#phase) || !!this.#playback && this.#phase === 'paused',
       presentationTopInset: this.#presentationTopInset,
       deliveryStop: this.#delivery ? { label: DELIVERY_STOPS[this.#delivery.stopsCompleted]!, waiting: this.#delivery.atCounter } : undefined,
@@ -457,14 +490,14 @@ export class StreetPractice {
     if (this.#phase === 'loading') html = `<div class="street-panel">${heading}<h1>${this.#record && !state ? '走りを確かめる。' : `${esc(place.ja)}へ。`}</h1><p lang="en">${state ? esc(this.#sceneMessage || 'Preparing the cars, streets and lighting…') : this.#record ? 'Recomputing every recorded input…' : 'Loading the course and soundtrack…'}</p>${this.#record && !state ? `<progress value="${this.#progress}" max="100" aria-label="走行記録の検証 / Replay verification"></progress><p>${this.#progress}% · 最大約1分 / Up to about a minute</p>` : sceneDownloadMarkup()}${exit}</div>`;
     if (this.#phase === 'error') html = `<div class="street-panel">${heading}<h1>読込を停止しました。</h1><p lang="en">${this.#visualError ? 'The 3D scene could not finish loading.' : 'The course or replay could not be verified.'}</p><p class="street-error">${esc(this.#error)}</p>${this.#visualError ? sceneDownloadMarkup() + button('reload', '再試行', 'RELOAD & RETRY') : button('retry', '再試行', 'RETRY') + button('restart', '新しく走る', 'NEW RUN')}${routes}${exit}</div>`;
     if (this.#phase === 'ready') html = `<div class="street-panel">${heading}${routes}${story ? `<p class="street-story">${esc(story.label.ja)}　目標：${esc(story.objective.ja)}<small lang="en">${esc(story.label.en)} · GOAL: ${esc(story.objective.en)}</small></p>` : ''}<h1>${esc(style.title.ja)}</h1><p class="street-subtitle" lang="en">${esc(style.title.en)}</p><p>${esc(style.path.ja)}<br><span lang="en">${esc(style.path.en)}</span></p><p>${esc(style.facts.ja)}<br><span lang="en">${esc(style.facts.en)}</span></p><p class="street-song">♪ ${esc(style.song)} <small>${songLength} · ORIGINAL SOUNDTRACK</small></p><p>${delivery ? '停車は自動です。積み終えたら発進してください。<br><span lang="en">Stops are automatic. Accelerate again after loading or collecting the stamp.</span>' : '減速して旋回。SPACEで車体を滑らせ、出口で加速。<br><span lang="en">Brake before corners. Hold SPACE to slide; accelerate on exit.</span>'}</p>${this.#playback ? '<p>再計算済み・ローカル記録 / Locally recomputed replay</p>' : ''}<div class="street-actions">${button('start', this.#playback ? '再生する' : '走り出そう', this.#playback ? 'PLAY REPLAY' : 'START YOUR ENGINE', true)}${exit}</div><p class="fine-print">${delivery ? '港の配達便・順位なし / Unranked delivery run' : story ? '物語の街道レース・同じ車で走り、賞金とXORの授受なし / Story street race · Equal cars, no prize money or XOR' : '無料練習・XORの授受なし / Free practice · No XOR awarded'}<br>${esc(style.provisional.ja)} / ${esc(style.provisional.en)}</p></div>`;
-    if (this.#phase === 'countdown') html = `<div class="street-count"><strong id="street-countdown">3</strong><span>${esc(place.ja)}、出発。 / ${esc(place.en)}, LET’S GO.</span></div>`;
+    if (this.#phase === 'countdown') html = `<div class="street-count"><strong id="street-countdown">${Math.max(1, Math.ceil(this.#countdown))}</strong><span>${esc(place.ja)}、出発。 / ${esc(place.en)}, LET’S GO.</span></div>`;
     if (this.#phase === 'paused' && this.#playback) html = `<div class="street-playback-pause"><span>一時停止 / PAUSED</span>${button('pause', 'つづける', 'RESUME')}${exit}</div>`;
     if (this.#phase === 'paused' && !this.#playback) html = `<div class="street-panel">${heading}<h1>ひと息つこう。</h1><p lang="en">TAKE A BREATHER.</p><div class="street-actions">${button('pause', 'つづける', 'RESUME', true)}${button('restart', '走り直す', 'NEW RUN')}${exit}</div></div>`;
     if (this.#phase === 'results' && state) {
       const names = this.#record?.names ?? this.#names;
       html = `<div class="street-panel street-results">${heading}<h1>${esc(style.finish.ja)}</h1><p lang="en">${esc(style.finish.en)}</p><div class="street-ranking">${state.cars.map((car, slot) => ({ car, slot })).sort((a, b) => a.car.rank - b.car.rank).map(({ car, slot }) => `<div><b>${car.rank}</b><span>${esc(names[slot])}</span><span>${car.status === 1 ? seconds(car.finishTick - 1 + car.finishNumerator / car.finishDenominator, 3) : unfinished(state, car.status)}</span></div>`).join('')}</div><div class="street-actions">${button('restart', 'もう一度', 'NEW RUN', true)}${this.#record ? button('replay', '走りを再生', 'VERIFY & REPLAY') + button('export', '保存', 'DOWNLOAD') : ''}${exit}</div><p class="fine-print">無料練習の記録・XORの授受なし / Local practice · No XOR awarded</p></div>`;
     }
-    if (this.#playback && !['ready', 'loading', 'error'].includes(this.#phase)) html += `<div class="street-replay-bar"><span>再生 / REPLAY · <b id="street-time">${seconds(this.#playback.tick)}</b></span><input aria-label="Replay time" type="range" id="street-seek" min="0" max="${this.#playback.length}" value="${this.#playback.tick}"><div>${(['chase', 'bumper', 'aerial'] as const).map((camera, i) => `<button data-action="street-camera-${camera}" aria-pressed="${this.#camera === camera}">${['追走', '路面', '上空'][i]}<small>${camera.toUpperCase()}</small></button>`).join('')}</div></div>`;
+    if (this.#playback && !['ready', 'loading', 'error'].includes(this.#phase)) html += `<div class="street-replay-bar"><span>再生 / REPLAY · <b id="street-time">${seconds(this.#playback.tick)}</b></span><input aria-label="Replay time" type="range" id="street-seek" min="0" max="${this.#playback.length}" value="${this.#playback.tick}"><div>${cameraChoices(true).map(camera => `<button data-action="street-camera-${camera}" aria-pressed="${this.#camera === camera}">${CAMERA_NAMES[camera]}<small lang="en">${camera.toUpperCase()}</small></button>`).join('')}</div></div>`;
     screen.innerHTML = html;
     updateSceneDownloadProgress(screen, { status: this.#phase === 'error' ? 'failed' : 'loading', message: '' });
     this.#measurePresentationInset();

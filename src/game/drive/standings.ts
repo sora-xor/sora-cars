@@ -1,7 +1,7 @@
 import { CHAPTERS, storyObjective } from '../story';
 import { cornerSpeed } from './ai';
-import { sampleCourse } from './course';
-import { damageEffects } from './damage';
+import { courseCurvature } from './course';
+import { carEffects } from './parts';
 import { driverId } from './drivers';
 import { DriveStatus, type DriveRace } from './race';
 
@@ -37,20 +37,20 @@ const CUE_CORNER = 0.85, CUE_BRAKE = 0.75;
 export function cornerCue(race: DriveRace, slot: number): CornerCue | undefined {
   const car = race.cars[slot];
   if (!car || car.status !== DriveStatus.Racing || car.u < 14) return undefined;
-  const spec = race.specs[slot]!, effects = damageEffects(car.damage, car.detached), rain = race.weather(race.tick).rain;
+  const spec = race.specs[slot]!, effects = carEffects(car), rain = race.weather(race.tick).rain;
   const mu = spec.grip * effects.grip * (rain ? spec.rainGrip : 1) * CUE_CORNER, speed = car.u;
   const decel = 0.78 * mu * 9.81 * CUE_BRAKE, react = speed / 3;
   const reach = Math.min(450, speed * speed / (2 * decel) + react + 40);
   let line: CornerCue | undefined;
   for (let ahead = 0; ahead <= reach; ahead += 5) {
-    const kappa = sampleCourse(race.course, car.s + ahead).kappa, k = Math.abs(kappa);
+    const kappa = courseCurvature(race.course, car.s + ahead), k = Math.abs(kappa);
     if (k < 1 / 250) continue;
     const limit = cornerSpeed(spec, mu, kappa), reachable = Math.sqrt(limit * limit + 2 * decel * Math.max(0, ahead - react));
     if (speed > reachable * 1.02) {
       // Name the bend by its tightest point, a few samples on.
       let tightest = k;
       for (let more = ahead + 5; more <= ahead + 60; more += 5) {
-        const next = sampleCourse(race.course, car.s + more).kappa;
+        const next = courseCurvature(race.course, car.s + more);
         if (Math.sign(next) !== Math.sign(kappa) || Math.abs(next) < 1 / 250) break;
         tightest = Math.max(tightest, Math.abs(next));
       }
@@ -116,14 +116,19 @@ export class RaceFeedTracker {
   readonly #names: readonly string[];
   readonly #player: number;
   readonly #goal?: FeedGoal;
+  #race?: DriveRace;
+  #tick = -1;
+  #ranks: number[] = [];
+  #feed?: RaceFeed;
   #rank = 0; #moved?: { by: number; tick: number };
   #banner?: { ja: string; en: string; tick: number }; #lap = 0; #lastKm = false;
-  constructor(names: readonly string[], player: number, goal?: FeedGoal) { this.#names = names; this.#player = player; this.#goal = goal; }
+  constructor(names: readonly string[], player: number, goal?: FeedGoal) { this.#names = names.map(shortName); this.#player = player; this.#goal = goal; }
 
   /** Call once after every race step. */
   update(race: DriveRace): void {
     this.#clock.record(race.tick, race.cars.map(car => car.s));
-    const car = race.cars[this.#player]!, rank = race.ranking()[this.#player]!;
+    this.#race = race; this.#tick = race.tick; this.#ranks = race.ranking(); this.#feed = undefined;
+    const car = race.cars[this.#player]!, rank = this.#ranks[this.#player]!;
     if (car.status === DriveStatus.Racing) {
       if (this.#rank && rank !== this.#rank && race.tick > 90) this.#moved = { by: this.#rank - rank, tick: race.tick };
       const course = race.course;
@@ -147,7 +152,14 @@ export class RaceFeedTracker {
   }
 
   feed(race: DriveRace, slipstream = false): RaceFeed {
-    const ranks = race.ranking(), player = this.#player, me = race.cars[player]!, place = ranks[player]!;
+    // Several presentation frames can share one simulation step. The camera
+    // interpolates between them, but the timing feed always reads that step.
+    const recorded = this.#race === race && this.#tick === race.tick;
+    if (recorded && this.#feed) {
+      if (this.#feed.slipstream !== slipstream) this.#feed = { ...this.#feed, slipstream };
+      return this.#feed;
+    }
+    const ranks = recorded ? this.#ranks : race.ranking(), player = this.#player, me = race.cars[player]!, place = ranks[player]!;
     const running = (slot: number) => race.cars[slot]!.status !== DriveStatus.Wrecked;
     // The cars just ahead and just behind in the running order.
     const order = race.cars.map(car => car.slot).filter(running).sort((a, b) => ranks[a]! - ranks[b]! || a - b);
@@ -181,14 +193,16 @@ export class RaceFeedTracker {
       goal = { ja: this.#goal.ja, en: this.#goal.en, met, note };
     }
     const cue = cornerCue(race, player);
-    return {
-      ...(ahead !== undefined && gapAhead !== null ? { ahead: { name: shortName(this.#names[ahead] ?? ''), seconds: gapAhead } } : {}),
-      ...(behind !== undefined && gapBehind !== null ? { behind: { name: shortName(this.#names[behind] ?? ''), seconds: gapBehind } } : {}),
+    const feed: RaceFeed = {
+      ...(ahead !== undefined && gapAhead !== null ? { ahead: { name: this.#names[ahead] ?? '', seconds: gapAhead } } : {}),
+      ...(behind !== undefined && gapBehind !== null ? { behind: { name: this.#names[behind] ?? '', seconds: gapBehind } } : {}),
       ...(this.#moved && age(this.#moved.tick) < 2 ? { moved: { by: this.#moved.by, age: age(this.#moved.tick) } } : {}),
       ...(this.#banner && age(this.#banner.tick) < BANNER_SECONDS ? { banner: { ja: this.#banner.ja, en: this.#banner.en, age: age(this.#banner.tick) } } : {}),
       ...(goal ? { goal } : {}),
       ...(cue ? { cue } : {}),
       slipstream,
     };
+    if (recorded) this.#feed = feed;
+    return feed;
   }
 }

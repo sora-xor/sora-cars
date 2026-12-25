@@ -17,6 +17,17 @@ const WIDTH_CELLS = 1.3;
 /** Floats per segment: its two ends (chunk-local x, y, z each). */
 export const WIRE_STRIDE = 6;
 
+// A chunk also carries ropeways, harbour stays and road signs. Leave their
+// widths untouched, including in chunks where a utility span follows them.
+const gauges = new WeakMap<readonly number[], number[]>();
+export function markUtilityCable(segments: readonly number[], count: number, diameter: number): void {
+  let widths = gauges.get(segments);
+  if (!widths) gauges.set(segments, widths = []);
+  const first = segments.length / WIRE_STRIDE;
+  while (widths.length < first) widths.push(0);
+  for (let j = 0; j < count; j++) widths[first + j] = diameter;
+}
+
 /**
  * One material per picture family (real, or pixel and clean), as the city's own material sets. A LineMaterial clones
  * three's line uniforms when it is made, so one made in a pixel or clean world has none of the real fog's uniforms
@@ -30,6 +41,17 @@ function wireMaterial(): LineMaterial {
   const material = new LineMaterial({ color: 0x1c1c22, linewidth: 2, worldUnits: false });
   material.name = 'Period city overhead wires';
   material.fog = true;
+  if (real) {
+    // Fit each end independently. Every shared joint therefore gets the
+    // same width on both sides. Keep distant wires continuous on a target
+    // without MSAA and cap the extension where a span crosses the camera.
+    material.vertexShader = 'attribute float utilityDiameter;\n' + material.vertexShader
+      .replace('offset *= linewidth;', `
+        float depth = (position.y < .5) ? clipStart.w : clipEnd.w;
+        float projected = utilityDiameter * .5 * resolution.y * projectionMatrix[1][1] / max(.01, depth);
+        float pixels = clamp(projected, 1.2, max(1.2, 2.2 * linewidth));
+        offset *= utilityDiameter > 0. ? pixels : linewidth;`);
+  }
   materials.set(real, material);
   return material;
 }
@@ -48,6 +70,12 @@ export function cityWires(segments: readonly number[]): LineSegments2 | null {
   if (segments.length < WIRE_STRIDE) return null;
   const geometry = new LineSegmentsGeometry();
   geometry.setPositions(new Float32Array(segments));
+  if (isRealPicture()) {
+    const widths = new Float32Array(segments.length / WIRE_STRIDE);
+    const cable = gauges.get(segments);
+    if (cable) widths.set(cable);
+    geometry.setAttribute('utilityDiameter', new THREE.InstancedBufferAttribute(widths, 1));
+  }
   const material = wireMaterial();
   const lines = new LineSegments2(geometry, material);
   lines.name = 'Period city overhead wires';

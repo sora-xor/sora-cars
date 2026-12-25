@@ -3,12 +3,40 @@ import type { StreetGraphExecutor } from './graph';
 import { streetObjectArray, streetObjectRecord } from './objects';
 import { prepareStreetRace, STREET_CAR_FIELDS, StreetRaceSession, type StreetCarState, type StreetRaceBundle, type StreetRaceState } from './session';
 import { DriveStreetSession, driveOutcome, driveStreetState } from '../drive/street';
+import { isAnalogSteering, isDriveControl } from '../drive/controls';
+import { CURRENT_STREET_REVISION } from './period-road';
+import { streetDriveRace } from '../drive/setup';
 import type { DriveSnapshot } from '../drive/race';
 
 export const STREET_REPLAY_TYPE = 'sora-cars-street-replay';
 export const STREET_REPLAY_DOMAIN = 'sora-cars.local-street-practice.v1';
 /** Version 2 replays re-execute the local driving model (src/game/drive) instead of the native graph. */
 export const STREET_DRIVE_REPLAY_DOMAIN = 'sora-cars.local-street-drive.v2';
+/** Version 3 drives and redraws the reconstructed widths. Versions 1 and 2 use the original geometry. */
+export const STREET_PERIOD_REPLAY_DOMAIN = 'sora-cars.local-street-drive.v3';
+/** v4 omits the former planter colliders and numbers the remaining props in catalog order. */
+export const STREET_CLEAR_REPLAY_DOMAIN = 'sora-cars.local-street-drive.v4';
+/** v5 uses the v4 road and the original digital steering assist for playerSlot. */
+export const STREET_STEERING_REPLAY_DOMAIN = 'sora-cars.local-street-drive.v5';
+/** v6 keeps the v4 road and records analog steering for the revised player handling. */
+export const STREET_ANALOG_REPLAY_DOMAIN = 'sora-cars.local-street-drive.v6';
+export const STREET_STEERING_V3_REPLAY_DOMAIN = 'sora-cars.local-street-drive.v7';
+export const STREET_STEERING_V4_REPLAY_DOMAIN = 'sora-cars.local-street-drive.v8';
+/** v9 keeps the v8 road and steering and records contact version 2: impact physics and part damage. */
+export const STREET_CONTACT_REPLAY_DOMAIN = 'sora-cars.local-street-drive.v9';
+/** Export, control validation and playback must agree on the road, steering and contacts for each recording. */
+const REPLAY_FORMATS = [
+  { version: 1, domain: STREET_REPLAY_DOMAIN, revision: undefined, steeringVersion: undefined, contactVersion: 1 },
+  { version: 2, domain: STREET_DRIVE_REPLAY_DOMAIN, revision: 2, steeringVersion: undefined, contactVersion: 1 },
+  { version: 3, domain: STREET_PERIOD_REPLAY_DOMAIN, revision: 3, steeringVersion: undefined, contactVersion: 1 },
+  { version: 4, domain: STREET_CLEAR_REPLAY_DOMAIN, revision: 4, steeringVersion: undefined, contactVersion: 1 },
+  { version: 5, domain: STREET_STEERING_REPLAY_DOMAIN, revision: 4, steeringVersion: 1, contactVersion: 1 },
+  { version: 6, domain: STREET_ANALOG_REPLAY_DOMAIN, revision: 4, steeringVersion: 2, contactVersion: 1 },
+  { version: 7, domain: STREET_STEERING_V3_REPLAY_DOMAIN, revision: 4, steeringVersion: 3, contactVersion: 1 },
+  { version: 8, domain: STREET_STEERING_V4_REPLAY_DOMAIN, revision: 4, steeringVersion: 4, contactVersion: 1 },
+  { version: 9, domain: STREET_CONTACT_REPLAY_DOMAIN, revision: 4, steeringVersion: 4, contactVersion: 2 },
+] as const;
+type ReplayFormat = typeof REPLAY_FORMATS[number];
 /** The driving model allows a slower finish than the native draft's 9,000 ticks. */
 const MAX_DRIVE_TICKS = 12_000;
 export const MAX_STREET_REPLAY_BYTES = 512_000;
@@ -19,8 +47,8 @@ const FIELDS = ['type', 'version', 'domain', 'routeId', 'computationHash', 'rost
 /** Local practice evidence only. No graph, custody authority, or forfeits are imported. */
 export interface StreetReplay {
   readonly type: typeof STREET_REPLAY_TYPE;
-  readonly version: 1 | 2;
-  readonly domain: typeof STREET_REPLAY_DOMAIN | typeof STREET_DRIVE_REPLAY_DOMAIN;
+  readonly version: ReplayFormat['version'];
+  readonly domain: ReplayFormat['domain'];
   readonly routeId: string;
   readonly computationHash: string;
   readonly roster: number;
@@ -78,9 +106,9 @@ function name(value: unknown): string {
 }
 function captureReplay(raw: unknown): StreetReplay {
   const value = streetObjectRecord(raw, FIELDS);
-  if (value.type !== STREET_REPLAY_TYPE || !(value.version === 1 && value.domain === STREET_REPLAY_DOMAIN
-    || value.version === 2 && value.domain === STREET_DRIVE_REPLAY_DOMAIN)) fail('unsupported replay format.');
-  const drive = value.version === 2;
+  const format = REPLAY_FORMATS.find(f => f.version === value.version);
+  if (value.type !== STREET_REPLAY_TYPE || !format || value.domain !== format.domain) fail('unsupported replay format.');
+  const drive = format.version !== 1, analog = isAnalogSteering(format.steeringVersion);
   const descriptor = STREET_ROUTES.find(route => route.id === value.routeId);
   if (!descriptor || value.computationHash !== descriptor.bundleSha256) fail('unknown route or compiled computation.');
   const roster = integer(value.roster, 2, 8, 'roster');
@@ -94,7 +122,10 @@ function captureReplay(raw: unknown): StreetReplay {
   const rows = controls.map(row => {
     const values = streetObjectArray(row, roster);
     if (values.length !== roster) fail('control rows must contain controls only, with no forfeits.');
-    return Object.freeze(values.map(control => integer(control, 0, 63, 'six-bit control')));
+    return Object.freeze(values.map((control, slot) => {
+      if (typeof control !== 'number' || Object.is(control, -0) || !isDriveControl(control, analog && slot === playerSlot)) fail('invalid control.');
+      return control;
+    }));
   });
   if (!value.outcome || typeof value.outcome !== 'object' || Array.isArray(value.outcome)) fail('invalid full outcome.');
   const keys = Reflect.ownKeys(value.outcome);
@@ -106,7 +137,7 @@ function captureReplay(raw: unknown): StreetReplay {
   });
   if (outcome.done !== 1 || outcome.tick !== rows.length) fail('outcome must end at the last recorded tick.');
   return Object.freeze({
-    type: STREET_REPLAY_TYPE, version: drive ? 2 : 1, domain: drive ? STREET_DRIVE_REPLAY_DOMAIN : STREET_REPLAY_DOMAIN,
+    type: STREET_REPLAY_TYPE, version: format.version, domain: format.domain,
     routeId: descriptor.id, computationHash: descriptor.bundleSha256, roster, playerSlot,
     names: Object.freeze(names.map(name)), skins: Object.freeze(skins.map(skin => integer(skin, 0, 5, 'cosmetic skin'))),
     savedAt: value.savedAt, controls: Object.freeze(rows), outcome: Object.freeze(outcome),
@@ -149,7 +180,11 @@ export function exportStreetReplay(session: StreetRaceSession | DriveStreetSessi
   if (session instanceof DriveStreetSession) {
     if (session.track !== loaded.bundle.track || !session.race.done || session.actions.length > MAX_DRIVE_TICKS) fail('only a completed bounded practice session can be exported.');
     const info = streetObjectRecord(metadata, ['playerSlot', 'names', 'skins', 'savedAt']);
-    return captureReplay({ type: STREET_REPLAY_TYPE, version: 2, domain: STREET_DRIVE_REPLAY_DOMAIN,
+    const revision = session.race.course.streetRevision ?? CURRENT_STREET_REVISION;
+    const { steeringSlot, steeringVersion, contactVersion } = session.race;
+    const format = REPLAY_FORMATS.find(f => f.revision === revision && f.steeringVersion === steeringVersion && f.contactVersion === contactVersion);
+    if (!format || steeringSlot !== undefined && steeringSlot !== info.playerSlot) fail('player steering does not match the recorded road, contacts or player slot.');
+    return captureReplay({ type: STREET_REPLAY_TYPE, version: format.version, domain: format.domain,
       routeId: loaded.descriptor.id, computationHash: loaded.descriptor.bundleSha256,
       roster: session.roster, playerSlot: info.playerSlot, names: info.names, skins: info.skins, savedAt: info.savedAt,
       controls: session.actions, outcome: driveOutcome(session.race) });
@@ -189,7 +224,7 @@ export async function verifyStreetReplay(raw: StreetReplay, loaded: LoadedStreet
   assertLoadedStreetRoute(loaded);
   aborted(options.signal);
   const replay = captureReplay(raw), { descriptor, bundle } = loaded;
-  if (replay.version === 2) return verifyDriveReplay(replay, loaded, options);
+  if (replay.version !== 1) return verifyDriveReplay(replay, loaded, options);
   if (replay.routeId !== descriptor.id || replay.computationHash !== descriptor.bundleSha256
     || replay.roster !== bundle.roster || replay.controls.length > bundle.track.maxTicks) fail('route, roster, or duration does not match the admitted computation.');
   const expectedKeys = Object.keys(bundle.initialOutputs).sort(), claimedKeys = Object.keys(replay.outcome);
@@ -226,7 +261,12 @@ export async function verifyStreetReplay(raw: StreetReplay, loaded: LoadedStreet
 async function verifyDriveReplay(replay: StreetReplay, loaded: LoadedStreetRoute, options: StreetReplayVerificationOptions): Promise<VerifiedStreetReplay> {
   const { descriptor, bundle } = loaded;
   if (replay.routeId !== descriptor.id || replay.computationHash !== descriptor.bundleSha256 || replay.roster < 2 || replay.roster > 8) fail('route or roster does not match.');
-  const create = () => new DriveStreetSession(bundle.track, bundle.objects, replay.roster, replay.skins);
+  const format = REPLAY_FORMATS.find(f => f.version === replay.version);
+  if (!format || format.version === 1) fail('driving replay required.');
+  const { revision, steeringVersion, contactVersion } = format;
+  const steeringSlot = steeringVersion === undefined ? undefined : replay.playerSlot;
+  const create = () => new DriveStreetSession(bundle.track, bundle.objects, replay.roster, replay.skins,
+    streetDriveRace(bundle.track, bundle.objects, replay.roster, undefined, revision, steeringSlot, steeringVersion, contactVersion));
   const session = create(), checkpoints = new Map<number, DriveSnapshot>([[0, session.race.snapshot()]]);
   options.onProgress?.(0, replay.controls.length);
   await yieldToUI();

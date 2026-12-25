@@ -100,13 +100,88 @@ export function saturation(amount: number): Float32Array<ArrayBuffer> {
   return curve;
 }
 
+// Thousands of short notes otherwise leave their controls for the browser
+// to destroy in one main-thread task after a major collection. Sources stay
+// one-shot. Only the live player borrows nodes from its own audio context.
+export class LiveVoiceControls {
+  private readonly lowpasses: { node: BiquadFilterNode; ready: number }[] = [];
+  private drain?: GainNode;
+  private readonly gains: GainNode[] = [];
+  private readonly pans: StereoPannerNode[] = [];
+  private readonly drives = new Map<number, WaveShaperNode[]>();
+  private readonly driveSlots = new WeakMap<WaveShaperNode, WaveShaperNode[]>();
+  readonly context: AudioContext;
+
+  constructor(context: AudioContext) { this.context = context; }
+
+  lowpass(): BiquadFilterNode {
+    const slot = this.lowpasses[0];
+    if (!slot || slot.ready > this.context.currentTime) return this.context.createBiquadFilter();
+    this.lowpasses.shift();
+    slot.node.disconnect();
+    return slot.node;
+  }
+
+  gain(): GainNode {
+    const node = this.gains.pop();
+    if (!node) return this.context.createGain();
+    node.gain.cancelScheduledValues(0);
+    node.gain.value = 1;
+    return node;
+  }
+
+  pan() { return this.pans.pop() ?? this.context.createStereoPanner(); }
+  drive(amount: number) {
+    // Keep the original curve on each node, including on browsers that
+    // only allow assigning a WaveShaper's curve once.
+    let free = this.drives.get(amount);
+    if (!free) this.drives.set(amount, free = []);
+    const reuse = free.pop();
+    if (reuse) return reuse;
+    const node = this.context.createWaveShaper();
+    node.curve = saturation(amount);
+    this.driveSlots.set(node, free);
+    return node;
+  }
+
+  // Called from ended, after all incoming and outgoing links are gone.
+  // Cap retention independently of the number of overlapping voices.
+  release(nodes: readonly AudioNode[]) {
+    for (const node of nodes) {
+      if (node instanceof GainNode) {
+        if (this.gains.length < 128) this.gains.push(node);
+      } else if (node instanceof StereoPannerNode) {
+        if (this.pans.length < 24) this.pans.push(node);
+      } else if (node instanceof WaveShaperNode) {
+        const free = this.driveSlots.get(node);
+        if (free && free.length < 4) free.push(node);
+      } else if (node instanceof BiquadFilterNode && node.type === 'lowpass' && this.lowpasses.length < 48) {
+        // A disconnected filter can freeze with samples still in its delay
+        // line. Let it process silence at a fast, damped setting on a muted
+        // bus. Measure the settling time on the audio clock, even on pause.
+        if (!this.drain) {
+          this.drain = this.context.createGain();
+          this.drain.gain.value = 0;
+          this.drain.connect(this.context.destination);
+        }
+        node.frequency.cancelScheduledValues(0);
+        node.frequency.value = this.context.sampleRate / 4;
+        node.Q.value = 0;
+        node.connect(this.drain);
+        this.lowpasses.push({node, ready: this.context.currentTime + .1});
+      }
+    }
+  }
+}
+
 /** Schedules one note. `velocity` is 0–1; `seed` makes analog drift reproducible offline. */
-export function playVoice(ctx: BaseAudioContext, out: AudioNode, patch: SynthPatch, pitch: number, time: number, duration: number, velocity: number, seed: number): void {
+export function playVoice(ctx: BaseAudioContext, out: AudioNode, patch: SynthPatch, pitch: number, time: number, duration: number, velocity: number, seed: number, controls?: LiveVoiceControls): void {
+  const gainNode = () => controls?.gain() ?? ctx.createGain();
   const spec = PATCHES[patch], frequency = 440 * 2 ** ((pitch - 69) / 12), nodes: AudioNode[] = [], sources: OscillatorNode[] = [];
   const { attack: rawAttack, decay, sustain, release } = spec.amp, attack = Math.min(rawAttack, Math.max(.002, duration * .6));
   const end = time + Math.max(duration, attack + .005), stop = end + release * 1.2 + .03;
   const peak = spec.gain * (.35 + .65 * velocity) ** 1.5;
-  const amp = ctx.createGain(); nodes.push(amp);
+  const amp = gainNode(); nodes.push(amp);
   amp.gain.setValueAtTime(0, time);
   amp.gain.linearRampToValueAtTime(peak, time + attack);
   if (sustain < 1) amp.gain.setTargetAtTime(peak * sustain, time + attack, decay / 3);
@@ -114,13 +189,16 @@ export function playVoice(ctx: BaseAudioContext, out: AudioNode, patch: SynthPat
   amp.connect(out);
   let input: AudioNode = amp;
   if (spec.drive) {
-    const shaper = ctx.createWaveShaper(); shaper.curve = saturation(spec.drive); shaper.connect(input); input = shaper; nodes.push(shaper);
+    const shaper = controls?.drive(spec.drive) ?? ctx.createWaveShaper();
+    if (!controls) shaper.curve = saturation(spec.drive);
+    shaper.connect(input); input = shaper; nodes.push(shaper);
   }
   if (spec.filter) {
     const f = spec.filter, track = (frequency / 261.63) ** f.keytrack, base = Math.min(16000, f.cutoff * track);
     const top = Math.min(18000, base * 2 ** (f.env * (.55 + .45 * velocity))), rise = Math.min(f.attack, Math.max(.001, duration * .8));
     for (let pole = 0; pole < f.poles; pole++) {
-      const filter = ctx.createBiquadFilter(); filter.type = f.type; filter.Q.value = pole ? .5 : f.q;
+      const filter = controls && f.type === 'lowpass' ? controls.lowpass() : ctx.createBiquadFilter();
+      filter.type = f.type; filter.Q.value = pole ? .5 : f.q;
       filter.frequency.setValueAtTime(base, time);
       filter.frequency.linearRampToValueAtTime(top, time + rise);
       filter.frequency.setTargetAtTime(base + (top - base) * f.sustain, time + rise, f.decay / 3);
@@ -130,10 +208,10 @@ export function playVoice(ctx: BaseAudioContext, out: AudioNode, patch: SynthPat
   }
   if (spec.formants) {
     // Parallel vowel bands that follow the pitch loosely, so high notes keep their vowel.
-    const fan = ctx.createGain(), sum = ctx.createGain(), shift = (frequency / 261.63) ** .2;
+    const fan = gainNode(), sum = gainNode(), shift = (frequency / 261.63) ** .2;
     nodes.push(fan, sum); sum.connect(input);
     for (const [center, q, level] of spec.formants) {
-      const band = ctx.createBiquadFilter(), gain = ctx.createGain();
+      const band = ctx.createBiquadFilter(), gain = gainNode();
       band.type = 'bandpass'; band.frequency.value = center * shift; band.Q.value = q; gain.gain.value = level;
       fan.connect(band).connect(gain).connect(sum); nodes.push(band, gain);
     }
@@ -143,7 +221,7 @@ export function playVoice(ctx: BaseAudioContext, out: AudioNode, patch: SynthPat
   const drift = spec.drift ? ((Math.sin(seed * 12.9898) * 43758.5453) % 1) * spec.drift : 0;
   const carriers: OscillatorNode[] = [];
   for (const osc of spec.osc) {
-    const node = ctx.createOscillator(), level = ctx.createGain();
+    const node = ctx.createOscillator(), level = gainNode();
     if (osc.wave === 'pulse25' || osc.wave === 'pulse12') node.setPeriodicWave(periodic(ctx, osc.wave)); else node.type = osc.wave;
     node.frequency.value = frequency * 2 ** (osc.octave ?? 0);
     const cents = (osc.detune ?? 0) + drift;
@@ -153,7 +231,7 @@ export function playVoice(ctx: BaseAudioContext, out: AudioNode, patch: SynthPat
     carriers.push(node); sources.push(node); nodes.push(level);
   }
   if (spec.fm) {
-    const modulator = ctx.createOscillator(), depth = ctx.createGain(), index = spec.fm.index * frequency * (.6 + .4 * velocity);
+    const modulator = ctx.createOscillator(), depth = gainNode(), index = spec.fm.index * frequency * (.6 + .4 * velocity);
     modulator.frequency.value = frequency * spec.fm.ratio;
     depth.gain.setValueAtTime(index, time);
     depth.gain.setTargetAtTime(index * spec.fm.sustain, time, spec.fm.decay / 3);
@@ -163,7 +241,7 @@ export function playVoice(ctx: BaseAudioContext, out: AudioNode, patch: SynthPat
     sources.push(modulator); nodes.push(depth);
   }
   if (spec.tine) {
-    const tine = ctx.createOscillator(), modulator = ctx.createGain(), mod = ctx.createOscillator(), level = ctx.createGain();
+    const tine = ctx.createOscillator(), modulator = gainNode(), mod = ctx.createOscillator(), level = gainNode();
     tine.frequency.value = frequency; mod.frequency.value = frequency * spec.tine.ratio;
     modulator.gain.setValueAtTime(spec.tine.index * frequency, time); modulator.gain.setTargetAtTime(0, time, spec.tine.decay);
     level.gain.setValueAtTime(spec.tine.gain * (.4 + .6 * velocity), time); level.gain.setTargetAtTime(0, time, spec.tine.decay * 2.5);
@@ -171,7 +249,7 @@ export function playVoice(ctx: BaseAudioContext, out: AudioNode, patch: SynthPat
     sources.push(tine, mod); nodes.push(modulator, level);
   }
   if (spec.vibrato && duration > spec.vibrato.delay) {
-    const lfo = ctx.createOscillator(), depth = ctx.createGain();
+    const lfo = ctx.createOscillator(), depth = gainNode();
     lfo.frequency.value = spec.vibrato.rate;
     depth.gain.setValueAtTime(0, time); depth.gain.setValueAtTime(0, time + spec.vibrato.delay);
     depth.gain.linearRampToValueAtTime(spec.vibrato.depth, time + spec.vibrato.delay + .35);
@@ -179,7 +257,12 @@ export function playVoice(ctx: BaseAudioContext, out: AudioNode, patch: SynthPat
     sources.push(lfo); nodes.push(depth);
   }
   for (const source of sources) { source.start(time); source.stop(stop); }
-  sources[0]!.onended = () => { sources.forEach(source => source.disconnect()); nodes.forEach(node => node.disconnect()); };
+  sources[0]!.onended = () => {
+    if (controls) sources[0]!.onended = null;
+    sources.forEach(source => source.disconnect());
+    nodes.forEach(node => node.disconnect());
+    controls?.release(nodes);
+  };
 }
 
 // Drum machine: every hit is rendered once per context into a buffer.

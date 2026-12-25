@@ -115,6 +115,29 @@ function director(trackId = 0) {
   return { audio, host, music, car: race.cars[6]! };
 }
 
+test('preparing the last lap before GO preserves every note and its exact audio-clock join', () => {
+  for (const track of RACE_SONGS) {
+    const { audio, host, music, car } = director(track === SHOWDOWN ? 1 : track);
+    host.view = 'race'; music.startRace(host.trackId, track === SHOWDOWN ? 10 : null); music.frame();
+    audio.context.currentTime += 88.137; car.progress = 2_000_100;
+    const song = songOf(track), lift = MUSIC_LIBRARY[track]!.lift ?? 0;
+    const playing = raceEntry(track, raceEdit(track), 32 - (3 - .08) * song.bpm / 60);
+    const x = mod((audio.context.currentTime + .08 - audio.startedAt) * song.bpm / 60, playing.score.beats);
+    const boundary = nextBoundary(playing, x, 16, 2), grid = lift ? 4 : 0;
+    const pieces: { at: number; from: number; to: number; transpose?: number }[] = [];
+    if (lift) pieces.push({ at: 0, from: 188, to: 192 });
+    let at = grid;
+    for (; at < grid + AHEAD_SECONDS * song.bpm / 60; at += 96) {
+      pieces.push({ at, from: 192, to: 224 }, { at: at + 32, from: 32, to: 64, transpose: lift },
+        { at: at + 64, from: 64, to: 96, transpose: lift });
+    }
+    const expected = continuation(track, playing, x, boundary, pieces, [], at, [{ from: 0, shift: lift }], grid);
+    music.frame();
+    assert.equal(audio.score!.notes.length, expected.score.notes.length);
+    for (let i = 0; i < expected.score.notes.length; i++) assert.deepEqual(audio.score!.notes[i], expected.score.notes[i]);
+  }
+});
+
 test('a local race: GO on the downbeat, the finale on the last lap, a coda for the placing, silence on the results, home afterwards', () => {
   const { audio, host, music, car } = director(0);
   music.frame(); assert.deepEqual(audio.calls, [], 'home already plays the circuit');

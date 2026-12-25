@@ -3,8 +3,70 @@ import { test } from 'node:test';
 import * as THREE from 'three';
 import * as pondModule from '../src/game/three/real/nature-pond';
 import { PAD_CAP, planPondEdges, PondEdges, pondShore, POND_STRIDE, REED_CAP, waterTriangles } from '../src/game/three/real/nature-pond';
-import { setPicture } from '../src/game/three/graphics';
-import { updateRealWater, waterOptions } from '../src/game/three/real/nature-water';
+import { getPicture, setPicture } from '../src/game/three/graphics';
+import { decorateRealWater, setRealHarborWater, updateRealWater, waterOptions } from '../src/game/three/real/nature-water';
+import { openingBasin, PIER_LIGHTS } from '../src/game/three/real/port-basin';
+import { basinShore } from '../src/game/three/real/port-cranes';
+
+test('only the Real harbour reflects the distant port and the next canal keeps its own water', () => {
+  const before = getPicture();
+  const material = new THREE.MeshStandardMaterial();
+  try {
+    setPicture('pixel');
+    assert.equal(decorateRealWater(material), false);
+    setPicture('clean');
+    assert.equal(decorateRealWater(material), false);
+    setPicture('real');
+    assert.equal(decorateRealWater(material), true);
+    const shader = { uniforms: {}, vertexShader: THREE.ShaderLib.standard.vertexShader,
+      fragmentShader: THREE.ShaderLib.standard.fragmentShader } as THREE.WebGLProgramParametersWithUniforms;
+    material.onBeforeCompile(shader, {} as THREE.WebGLRenderer);
+    const lines = [new THREE.Vector4(100, -84, 0, 391), new THREE.Vector4(-220, 91, -272, 0)];
+    setRealHarborWater(12, -4, 5500, lines);
+    assert.deepEqual(shader.uniforms.natureHarbor!.value.toArray(), [12, -4, 5500]);
+    const quays = shader.uniforms.natureQuays!.value as THREE.Vector4[];
+    assert.deepEqual(quays, lines);
+    // A different road can supply new berths, or just the distant ring.
+    // Neither can inherit a nearer reflection from the previous course.
+    setRealHarborWater(12, -4, 5500, [lines[1]!]);
+    assert.deepEqual(quays[0], lines[1]);
+    assert.equal(quays[1]!.lengthSq(), 0);
+    setRealHarborWater(12, -4, 5500);
+    assert.ok(quays.every(line => line.lengthSq() === 0));
+    // The reflected promenades must move with the ships. Check their actual
+    // bows and sterns in plan view, including the sign of the yaw.
+    const vertices: number[] = [];
+    openingBasin({ vertices, colors: [], indices: [], face: [] });
+    assert.deepEqual(shader.uniforms.natureBasinShore!.value, basinShore);
+    // Project the centres of the actual fender lights into the same local
+    // frame the water intersects. A yaw or handedness error shifts the row.
+    const pier = shader.uniforms.natureEastPier!.value as THREE.Vector4;
+    const { fender } = PIER_LIGHTS;
+    const lights: number[] = [];
+    for (let i = 0; i < vertices.length; i += 12) {
+      const x = .5 * (vertices[i]! + vertices[i + 3]!) - pier.x;
+      const z = .5 * (vertices[i + 2]! + vertices[i + 5]!) - pier.y;
+      const norm = pier.z ** 2 + pier.w ** 2;
+      if (Math.abs((z*pier.z - x*pier.w) / norm - fender.z) > 1e-5) continue;
+      const slot = ((x*pier.z + z*pier.w)/norm - fender.centre) / fender.pitch;
+      assert.ok(Math.abs(slot - Math.round(slot)) < 1e-5);
+      lights.push(Math.round(slot) || 0);
+    }
+    assert.deepEqual(lights, [-2,-1,0,1,2,3,4,5,6,7,8]);
+    const liners = shader.uniforms.natureLiners!.value as THREE.Vector4[];
+    assert.equal(liners.length, 2);
+    for (const boat of liners) for (const end of [-52, 52]) {
+      const x = boat.x + end * boat.z, z = boat.y + end * boat.w;
+      assert.ok(vertices.some((v, i) => i % 3 === 0 && Math.hypot(v - x, vertices[i + 2]! - z) < 1e-5));
+    }
+    setRealHarborWater(0, 0, 0);
+    assert.equal(shader.uniforms.natureHarbor!.value.z, 0);
+  } finally {
+    material.dispose();
+    setRealHarborWater(0, 0, 0);
+    setPicture(before);
+  }
+});
 
 /** A pond 40 x 20 m at y 1, as two strips of water (two cells' meshes) meeting along x = 20. */
 function pond(): Float32Array {
@@ -39,6 +101,21 @@ test('pond edges: the water is found under the city by its material, in world sp
   cell.add(new THREE.Mesh(geometry, water), new THREE.Mesh(geometry, other));
   root.add(cell);
   assert.deepEqual(Array.from(waterTriangles(root, water)), [100, 2, 0, 101, 2, 0, 101, 2, 1]);
+});
+
+test('pond edges: reed clumps stay in water and follow the grade across and along a sloping bank', () => {
+  const water = pond(), level = (x: number, z: number) => 1 + .023 * x - .015 * z;
+  for (let i = 0; i < water.length; i += 3) water[i + 1] = level(water[i]!, water[i + 2]!);
+  const { pads, reeds } = planPondEdges(water, true);
+  assert.ok(pads.length && reeds.length);
+  for (const pad of items(pads)) {
+    assert.ok(shore(pad) >= pad.size - 1e-5);
+    assert.ok(Math.abs(pad.y - level(pad.x, pad.z) - .015) < 1e-5);
+  }
+  for (const reed of items(reeds)) {
+    assert.ok(shore(reed) >= 0);
+    assert.ok(Math.abs(reed.y - level(reed.x, reed.z)) < 1e-5);
+  }
 });
 
 test('pond edges are culled by their own bounds: a pond streamed in far from the camera draws nothing (round 27)', () => {

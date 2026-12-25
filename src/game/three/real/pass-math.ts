@@ -81,6 +81,17 @@ export function jitterTerms(jitterX: number, jitterY: number, width: number, hei
   return out;
 }
 
+/** At 1:1 the reconstruction kernel only changes with the Halton phase.
+ * Matrix columns are rows of taps, matching GLSL weights[y + 1][x + 1]. */
+export function temporalWeights(jx: number, jy: number, out: THREE.Matrix3): THREE.Matrix3 {
+  let i = 0;
+  for (let y = -1; y <= 1; y++) for (let x = -1; x <= 1; x++) {
+    const dx = x - jx, dy = y - jy;
+    out.elements[i++] = Math.exp(-2.29 * (dx * dx + dy * dy));
+  }
+  return out;
+}
+
 type Mat4 = ArrayLike<number>;
 const apply = (m: Mat4, x: number, y: number, z: number, w: number): [number, number, number, number] => [
   m[0]! * x + m[4]! * y + m[8]! * z + m[12]! * w, m[1]! * x + m[5]! * y + m[9]! * z + m[13]! * w,

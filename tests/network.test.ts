@@ -1,13 +1,16 @@
+import { fixturePqKey, fixturePqSeed } from './helpers/peer-pq';
 import { checkpointTranscriptRoot } from '../src/chain/races';
 import { formatGameCommitmentLiteralV1 } from '@iroha/iroha-js/game-certificates';
 import { checkpointSigningFrame, frontierSigningFrame } from '../src/chain/certificates';
 import { RACE_PROFILE_ID } from '../src/game/environment';
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { createHash } from 'node:crypto';
 import { ed25519 } from '@noble/curves/ed25519';
 import { NetworkId } from '@iroha/iroha-js/connect-browser';
 import { raceHashLiteralV1 } from '@iroha/iroha-js/race';
-import { RacePeerSession, hex } from '../src/network/session';
+import { RacePeerSession, createInputKey, hex } from '../src/network/session';
+import { checkpointSigner, pqCheckpointDigest, pqPublicKeyHex, verifyPqSignature, PQ_KEY_BYTES, PQ_SIGNATURE_BYTES } from '../src/network/stock-pq';
 import type { PeerMessage, RaceScope } from '../src/network/session';
 import { replayChunks, ReplayReceiver } from '../src/network/replay';
 
@@ -15,8 +18,8 @@ const commitment = (n: number) => formatGameCommitmentLiteralV1(new Uint8Array(4
 const hash = (n: number) => raceHashLiteralV1(new Uint8Array(32).fill(n | 1));
 function setup(count: number) {
   const keys = Array.from({ length: count }, (_, slot) => new Uint8Array(32).fill(slot + 1));
-  const scope: RaceScope = { networkId: NetworkId.fromBytes(new Uint8Array(32).fill(3)).toString(), raceId: hash(1), profileId: RACE_PROFILE_ID, activeScope: { manifest: commitment(5), admission: commitment(7) }, track: { kind: 'neon_tokyo', value: null }, epoch: 0, participants: keys.map((key, slot) => ({ slot, account: `fixture-account-${slot}`, inputKeyHex: hex(ed25519.getPublicKey(key)) })) };
-  const sessions = keys.map((key, slot) => new RacePeerSession(scope, slot, key));
+  const scope: RaceScope = { networkId: NetworkId.fromBytes(new Uint8Array(32).fill(3)).toString(), raceId: hash(1), profileId: RACE_PROFILE_ID, activeScope: { manifest: commitment(5), admission: commitment(7) }, track: { kind: 'neon_tokyo', value: null }, epoch: 0, participants: keys.map((key, slot) => ({ slot, account: `fixture-account-${slot}`, pqKeyHex: fixturePqKey(slot), inputKeyHex: hex(ed25519.getPublicKey(key)) })) };
+  const sessions = keys.map((key, slot) => new RacePeerSession(scope, slot, key, fixturePqSeed(slot)));
   const packets: { target: number; message: PeerMessage }[] = [];
   sessions.forEach((session, sender) => {
     session.send = (message) => sessions.forEach((_, target) => { if (sender !== target) packets.push({ target, message }); });
@@ -40,8 +43,8 @@ test('drivers and spectators reject an obsolete simulation profile before creati
   const { scope, keys } = setup(2);
   for (const profileId of [undefined, hash(71)]) {
     const wrong = { ...scope, profileId } as unknown as RaceScope;
-    assert.throws(() => new RacePeerSession(wrong, 0, keys[0]!), /different compiled simulation profile/);
-    assert.throws(() => new RacePeerSession(wrong, -1, null), /different compiled simulation profile/);
+    assert.throws(() => new RacePeerSession(wrong, 0, keys[0]!, fixturePqSeed(0)), /different compiled simulation profile/);
+    assert.throws(() => new RacePeerSession(wrong, -1, null, null), /different compiled simulation profile/);
   }
 });
 
@@ -57,12 +60,84 @@ for (const count of [2, 8]) test(`${count} racers certify identical native trans
     assert.deepEqual(session.checkpoints.at(-1)!.native, root);
     const message = checkpointSigningFrame(scope.networkId, root.checkpoint);
     for (const signature of root.signatures) assert.ok(ed25519.verify(Buffer.from(signature.signature, 'hex'), message, Buffer.from(scope.participants[signature.slot]!.inputKeyHex, 'hex'), { zip215: false }));
+    const pq = session.pqSignaturesFor(root.checkpoint);
+    assert.equal(pq.length, count);
+    assert.deepEqual(pq, sessions[0]!.pqSignaturesFor(root.checkpoint));
+    pq.forEach((signature, slot) => assert.ok(verifyPqSignature(signature, message, scope.participants[slot]!.pqKeyHex)));
   }
+});
+
+test('race-only ML-DSA-65 keys sign the exact Stock domain and canonical checkpoint frame', () => {
+  const { pqSeed, pqKeyHex, privateKey } = createInputKey();
+  assert.equal(pqSeed.length, 32);
+  assert.notDeepEqual(pqSeed, privateKey);
+  assert.equal(pqKeyHex.length, PQ_KEY_BYTES * 2);
+  assert.equal(pqPublicKeyHex(pqSeed), pqKeyHex);
+  assert.throws(() => pqPublicKeyHex(new Uint8Array(31)), /32-byte/);
+  const { scope, sessions } = setup(2);
+  const cp = sessions[0]!.anchorCheckpoint!.checkpoint;
+  const frame = checkpointSigningFrame(scope.networkId, cp);
+  const digest = createHash('sha3-384').update('sora-cars/stock/checkpoint/v1\0', 'ascii').update(frame).digest('hex');
+  assert.equal(hex(pqCheckpointDigest(frame)), digest);
+  const signer = checkpointSigner(pqSeed, pqKeyHex);
+  const signature = signer.sign(frame);
+  signer.close();
+  assert.throws(() => signer.sign(frame), /closed/);
+  assert.equal(signature.length, PQ_SIGNATURE_BYTES * 2);
+  assert.ok(verifyPqSignature(signature, frame, pqKeyHex));
+  assert.equal(verifyPqSignature(signature.toUpperCase(), frame, pqKeyHex), false);
+  assert.equal(verifyPqSignature(signature.slice(2), frame, pqKeyHex), false);
+  assert.equal(verifyPqSignature(signature, frame, fixturePqKey(0)), false);
+  const otherNetwork = NetworkId.fromBytes(new Uint8Array(32).fill(5)).toString();
+  assert.equal(verifyPqSignature(signature, checkpointSigningFrame(otherNetwork, cp), pqKeyHex), false);
+  for (const other of [
+    { ...cp, terminal: true }, { ...cp, state_root: commitment(11) }, { ...cp, transcript_root: commitment(11) },
+    { ...cp, epoch: 1 }, { ...cp, tick: 6 }, { ...cp, session_id: hash(13) },
+    { ...cp, scope: { ...cp.scope, admission: commitment(11) } },
+  ]) {
+    assert.equal(verifyPqSignature(signature, checkpointSigningFrame(scope.networkId, other), pqKeyHex), false);
+    assert.throws(() => sessions[0]!.pqSignaturesFor(other), /Missing ML-DSA-65/);
+  }
+});
+
+test('both certificates are mandatory and only validated snapshots can be retrieved after closing', () => {
+  const { scope, keys, sessions, flush, packets } = setup(2);
+  assert.throws(() => new RacePeerSession(scope, 0, keys[0]!, fixturePqSeed(1)), /ML-DSA-65 key/);
+  for (const pqKeyHex of ['', '00'.repeat(PQ_KEY_BYTES), fixturePqKey(1), fixturePqKey(0).toUpperCase()]) {
+    const participants = [{ ...scope.participants[0]!, pqKeyHex }, scope.participants[1]!];
+    assert.throws(() => new RacePeerSession({ ...scope, participants }, -1, null, null), /unique accounts and keys/);
+  }
+  const target = sessions[0]!, cp = target.anchorCheckpoint!.checkpoint;
+  const anchor = target.pqSignaturesFor(cp);
+  sessions.forEach(session => session.commit([1, 1, 1, 1, 1, 1]));
+  for (let i; (i = packets.findIndex(packet => packet.message.kind !== 'checkpoint')) !== -1;) {
+    const { target, message } = packets.splice(i, 1)[0]!;
+    assert.equal(Object.hasOwn(message, 'pqSignature'), false);
+    sessions[target]!.receive(message);
+  }
+  const packet = packets.find(p => p.target === 0)!.message;
+  assert.ok(Buffer.byteLength(JSON.stringify(packet)) < 32 * 1024);
+  const { pqSignature, ...edOnly } = packet;
+  assert.ok(pqSignature);
+  assert.throws(() => target.receive(edOnly), /packet fields/);
+  assert.throws(() => target.receive({ ...packet, pqSignature: anchor[1] }), /ML-DSA-65/);
+  assert.throws(() => target.receive({ ...packet, signature: '00'.repeat(64) }), /signature/);
+  assert.equal(target.certifiedTick, 0);
+  flush();
+  const signed = target.checkpoints[0]!.native.checkpoint;
+  const before = target.pqSignaturesFor(signed);
+  assert.equal(before[1], pqSignature);
+  target.pqSignaturesFor(signed).reverse();
+  target.checkpoints[0]!.signatures[1]!.pqSignature = 'changed by caller';
+  target.close();
+  assert.deepEqual(target.pqSignaturesFor(signed), before);
+  assert.deepEqual(target.pqSignaturesFor(cp), anchor);
+  assert.ok(!JSON.stringify(target.exportReplay()).includes(hex(fixturePqSeed(0))));
 });
 
 test('wrong key, foreign race and changed controls are rejected before transcript mutation', () => {
   const { sessions, scope, packets } = setup(2);
-  assert.throws(() => new RacePeerSession(scope, 0, new Uint8Array(32).fill(9)), /does not belong/);
+  assert.throws(() => new RacePeerSession(scope, 0, new Uint8Array(32).fill(9), fixturePqSeed(0)), /does not belong/);
   sessions[0]!.commit([1, 1, 1, 1, 1, 1]);
   const packet = packets[0]!.message;
   assert.throws(() => sessions[1]!.receive({ ...packet, scope: '00'.repeat(32) }), /scope/);
@@ -78,7 +153,7 @@ test('changing the unsigned anchor terminal flag cannot fabricate a dispute', ()
   const original: PeerMessage = {
     v: 1, scope: sessions[0]!.scope, slot: 1, round: 0, previous: sessions[0]!.previousRoot,
     kind: 'anchor', body: [certificate.checkpoint.transcript_root, certificate.checkpoint.state_root, false],
-    signature: signature.signature.toLowerCase(),
+    signature: signature.signature.toLowerCase(), pqSignature: sessions[0]!.pqSignaturesFor(certificate.checkpoint)[1],
   };
   // A relay can change the flag without knowing the input key: the canonical
   // anchor signature always authenticates a nonterminal native checkpoint.
@@ -86,7 +161,7 @@ test('changing the unsigned anchor terminal flag cannot fabricate a dispute', ()
     checkpointSigningFrame(scope.networkId, certificate.checkpoint),
     ed25519.getPublicKey(keys[1]!), { zip215: false }));
   for (const afterCertificate of [false, true]) {
-    const target = new RacePeerSession(scope, 0, keys[0]!);
+    const target = new RacePeerSession(scope, 0, keys[0]!, fixturePqSeed(0));
     const events: string[] = [];
     target.onEvent = event => { events.push(event.type); };
     target.anchor(certificate.checkpoint.state_root);
@@ -278,7 +353,7 @@ test('gameplay nonces retain all raw bytes and typed scope blocks cross-manifest
     Object.defineProperty(crypto, 'getRandomValues', { configurable: true, value: (bytes: Uint8Array) => { bytes.fill(2); return bytes; } });
     sessions.forEach(session => session.commit([1, 1, 1, 1, 1, 1]));
     const signed = packets.find(row => row.message.kind === 'commit')!.message;
-    const other = new RacePeerSession({ ...scope, activeScope: { ...scope.activeScope, manifest: commitment(17) } }, -1, null);
+    const other = new RacePeerSession({ ...scope, activeScope: { ...scope.activeScope, manifest: commitment(17) } }, -1, null, null);
     assert.throws(() => other.receive(signed), /scope/);
     other.close();
     for (let index; (index = packets.findIndex(row => row.message.kind !== 'checkpoint')) !== -1;) {

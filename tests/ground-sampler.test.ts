@@ -60,6 +60,8 @@ test('height lookup preserves edge tolerance and the top surface across cell bou
   assert.equal(sample(16 - 2e-6, 1), null);
   assert.equal(sample(32 - 2e-7, 1), null);
   assert.equal(sample(32, 1), 9);
+  assert.equal(sample(16, 1, 7.2), 7, 'a lamp on the lower road stays below the bridge');
+  assert.equal(sample(16, 1, 10.8), 11);
   root.position.y = 100;
   root.updateMatrixWorld(true);
   for (const mesh of root.children as THREE.Mesh[]) {

@@ -147,3 +147,18 @@ attribution. Rebuild with the official task-local Blender executable:
   --background --factory-startup \
   --python public/assets/models/sora-ae86/bake-ambient-visibility.py
 ```
+
+## Local shading on the coupe
+
+`occlusion.bin` derives from Martin Trafas’s CC BY 4.0 AE86 above. It contains
+one linear occlusion byte per vertex of the original paint, mouldings and
+cabin. A 32-bit little-endian length precedes a JSON header with the source
+hash, batch names, offsets in the payload and original vertex and index counts.
+Zero means open and 255 means fully occluded.
+
+Run `node art/coachwork/bake.mjs` from the repository root with Blender on
+the path and Playwright Chromium installed. The script loads the batched mesh
+in its original vertex order, before any detail reduction. Blender traces 96
+cosine-weighted rays per vertex up to 14 cm on the body and 38 cm in the cabin.
+The bake omits window panes, clear lamp covers, moving axles and the driver.
+The GLB remains unchanged.

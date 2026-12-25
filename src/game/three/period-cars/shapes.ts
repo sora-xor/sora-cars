@@ -204,6 +204,22 @@ export function roundedRect(width: number, height: number, radius: number, segme
   }
   return out;
 }
+
+/** A moulded cover facing -Z. A rolled edge turns a flat optical face into
+ * the mounting flange. The flange's hidden underside sits in the next part. */
+export function cover(buckets: Buckets, key: string, centre: V3, width: number, height: number, depth: number,
+  radius: number, roll: number, steps = 2): void {
+  const [x, y, z] = centre;
+  const bevel = Math.min(roll, radius * .85, depth * .9, height * .3, width * .3);
+  const ring = (inset: number, dz: number) => {
+    const points = roundedRect(width - inset * 2, height - inset * 2, radius - inset, steps)
+      .map(([u, v]): V3 => [x + u, y + v, z + dz]);
+    return [...points, points[0]!];
+  };
+  const face = ring(bevel, 0), shoulder = bevel * (1 - Math.SQRT1_2);
+  cap(buckets, key, face.slice(0, -1), [0, 0, -1]);
+  grid(buckets, [face, ring(shoulder, shoulder), ring(0, bevel), ring(0, depth)], () => key);
+}
 /** A circle profile, counter-clockwise. */
 export function circle(radius: number, segments = 8): V2[] {
   return Array.from({ length: segments }, (_, i) => { const a = i / segments * Math.PI * 2; return [Math.cos(a) * radius, Math.sin(a) * radius] as V2; });

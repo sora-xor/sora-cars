@@ -13,8 +13,8 @@ import { fullscreenMaterial } from './fullscreen';
  *   shadow texels, or coarser, so the frame changes in steps), when the static casters shown change (one added or
  *   removed, shown or hidden, an instanced mesh's count), or when its owner sets `light.shadow.needsUpdate = true` (the
  *   scenery changed in place);
- * - every frame, the moving casters (everything else that casts on the main camera's layers: the cars, the people) are
- *   drawn into the light's own map and the cached static depth is merged into it (one fullscreen depth pass).
+ * - every frame the light's own map starts with a copy of that depth. Moving casters (cars, people) then use the
+ *   regular hardware depth test. For incompatible maps the fullscreen merge after the moving pass does the same job.
  *
  * A material samples the one map as before: nothing changes in LIGHT's shaders. Between two snaps the frame is the same,
  * so the cache lines up with the map texel for texel. Other casting lights (not marked) draw everything every frame, as
@@ -432,6 +432,29 @@ void main() {
  */
 export function createStaticShadowCache(renderer: THREE.WebGLRenderer) {
   const targets = new Map<THREE.Light, THREE.WebGLRenderTarget>();
+  // r186 clears the target once, immediately before drawing the moving casters.
+  // Seed it at that point so depth rejection works for occluded moving casters
+  // and we don't have to switch back to the map and shade every texel later.
+  let seeding: CastingLight | undefined, seeded: THREE.RenderTarget | undefined;
+  let clear: THREE.WebGLRenderer['clear'];
+  function seedDepth(colour = true, depth = true, stencil = true) {
+    const live = renderer.getRenderTarget();
+    const cache = seeding && targets.get(seeding);
+    const from = cache?.depthTexture, to = live?.depthTexture;
+    if (!depth || !live || live !== seeding?.shadow?.map || !cache || cache === live ||
+        !from || !to || from.format !== to.format || from.type !== to.type ||
+        cache.width !== live.width || cache.height !== live.height || live.samples || live.stencilBuffer) {
+      clear.call(renderer, colour, depth, stencil);
+      return;
+    }
+    // WebGLRenderer's depth copy uses a nearest framebuffer blit and unbinds
+    // both targets. Restore the live map before Three sets the shadow viewport.
+    try {
+      renderer.copyTextureToTexture(from, to);
+      seeded = live;
+    } finally { renderer.setRenderTarget(live); }
+    if (colour) clear.call(renderer, true, false, false);
+  }
   const uniforms: Record<string, THREE.IUniform> = { cached: { value: null } };
   const merge = fullscreenMaterial('SORA real static shadow merge', MERGE_FRAGMENT, uniforms);
   Object.assign(merge, { depthTest: true, depthWrite: true, colorWrite: false, depthFunc: THREE.LessEqualDepth });
@@ -485,14 +508,27 @@ export function createStaticShadowCache(renderer: THREE.WebGLRenderer) {
         lights.forEach((light, i) => { (light as CastingLight).shadow!.map = live[i] ?? null; });
       }
     },
-    /** After the shadow maps: each static light's cached static depth merged into its map. */
+    drawMoving(lights: readonly THREE.Light[], draw: () => void) {
+      seeded = undefined;
+      const light = lights[0] as CastingLight | undefined;
+      if (lights.length !== 1 || !light?.shadow?.map || !targets.has(light) ||
+          !renderer.copyTextureToTexture || renderer.shadowMap.type === THREE.VSMShadowMap) {
+        draw();
+        return;
+      }
+      seeding = light;
+      clear = renderer.clear;
+      renderer.clear = seedDepth;
+      try { draw(); } finally { renderer.clear = clear; seeding = undefined; }
+    },
+    /** After the shadow maps, merge any map we couldn't seed at clear time. */
     merge(lights: readonly THREE.Light[]): void {
       const autoClear = renderer.autoClear, previous = renderer.getRenderTarget();
       renderer.autoClear = false;
       try {
         for (const light of lights) {
           const map = (light as CastingLight).shadow!.map, cache = targets.get(light);
-          if (!map || !cache || cache.width !== map.width || cache.height !== map.height) continue;
+          if (!map || map === seeded || !cache || cache.width !== map.width || cache.height !== map.height) continue;
           uniforms.cached!.value = cache.depthTexture;
           renderer.setRenderTarget(map as THREE.WebGLRenderTarget);
           renderer.render(quad, camera);

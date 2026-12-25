@@ -284,6 +284,10 @@ const DEFAULTS: PixelArtOptions = {
  * leaves the canvas alone (no drawing-buffer resize, no upscale), registers no debug handle and reads no query options.
  */
 export interface PixelArtLayerMode {
+  /** The direct HDR export reads the scene, resolved depth and part mask. */
+  linearExport?(): PixelArtStage | null;
+  /** The private scene target is bound and about to be cleared. */
+  beforeClear?(scene: THREE.Scene, camera: THREE.Camera): void;
   grid(outputWidth: number, outputHeight: number): PixelArtGrid;
   /**
    * The art cells to draw this frame, or null for every cell (critique 2 F3): the scene pass is scissored to their
@@ -341,7 +345,7 @@ export function createPixelArtPass(renderer: THREE.WebGLRenderer, layer?: PixelA
   const linework = createLinework(shared, PIXEL_PALETTE, grade.uniforms.toneMappingExposure, quantize.uniforms.paletteFull);
   const surfaces = createSurfaces(shared, PIXEL_PALETTE,
     { exposure: grade.uniforms.toneMappingExposure, lutWeights: lut.weights, band: quantize.uniforms, key: linework.carHandoff,
-      grade: { uniforms: grade.uniforms, done: grade.done } });
+      grade: { uniforms: grade.uniforms, done: grade.done }, separateRoad: !!layer });
   const { surface, reflect, temporal, sparkle } = surfaces.stages;
   const gi = createGiStage(shared, grade, surfaces.reflectReady);
   const atmosphere = createAtmosphereStage(shared, grade.uniforms.toneMappingExposure);
@@ -349,7 +353,7 @@ export function createPixelArtPass(renderer: THREE.WebGLRenderer, layer?: PixelA
   finishLight.setLampHeads(surfaces.lampHeads);
   const debug = createDebugStage(shared, quantize.uniforms, gi);
   linework.setLampHeads(surfaces.lampHeads);
-  const cars = createCars(shared, PIXEL_PALETTE, { movers: surfaces.movers, exposure: grade.uniforms.toneMappingExposure,
+  const cars = createCars(shared, PIXEL_PALETTE, { directDepth: !!layer?.linearExport, movers: surfaces.movers, exposure: grade.uniforms.toneMappingExposure,
     key: linework.carHandoff, band: quantize.uniforms, glints: linework.glintUniforms, lampHeads: surfaces.lampHeads });
   const accumulate = createAccumulate(shared, { movers: surfaces.movers, speedParams: surfaces.speedParams, reflectReady: surfaces.reflectReady,
     scrollRows: surfaces.scrollRows, scrollParams: surfaces.scrollParams, band: quantize.uniforms });
@@ -476,14 +480,34 @@ export function createPixelArtPass(renderer: THREE.WebGLRenderer, layer?: PixelA
     endImageWrite: () => { imageIndex = 1 - imageIndex; shared.image.value = targets.images[imageIndex]!.texture; },
   };
 
+  let deferredResolve = false;
+  let deferredCells: PixelArtLayerCells | null = null;
   function renderStages(list: readonly PixelArtStage[], count: number) {
+    const direct = layer?.linearExport?.();
+    // The direct export already reads HDR from the scene at one sample.
+    // Its ID draw stores full float depth and the sky bit in a single R32F channel.
+    // Keep the ordinary draw in preflight so debug never links it mid-race.
+    const single = !!direct?.enabled && !compiling && list === stages && !debug.stage.enabled && cars.stages.mask.enabled
+      && frame.grid.supersample === 1 && targets.scene.samples === 0 && settings.depthTolerance >= 0
+      && targets.scene.width === frame.grid.artWidth && targets.scene.height === frame.grid.artHeight
+      && shared.artCameraNear.value > 0 && shared.artCameraFar.value > shared.artCameraNear.value && shared.artCameraFar.value < 1e20;
+    if (!compiling) {
+      deferredResolve = single;
+      deferredCells = single ? cells : null;
+    }
     for (let i = 0; i < count; i++) {
       const stage = list[i]!;
+      if (direct && stage !== resolve.stage && stage !== cars.stages.mask && stage !== direct) continue;
+      if (single && stage === resolve.stage) continue;
       if (compiling && stage.prepare) {
         stage.prepare(frame);
         continue;
       }
       if (!stage.enabled) continue;
+      if (direct && stage === cars.stages.mask) {
+        cars.renderLinearMask(frame, single);
+        continue;
+      }
       // An inserted stage between the two must see the ordinary car output.
       if (stage === cars.stages.lines && i + 1 < count && list[i + 1] === glints && glints?.enabled
         && cars.renderLinesWithGlints(frame)) {
@@ -626,7 +650,7 @@ export function createPixelArtPass(renderer: THREE.WebGLRenderer, layer?: PixelA
       saveRendererState();
       const savedToneMapping = caller.toneMapping;
       try {
-        if (lutDirty) { draw(lut.material, targets.lut); lutDirty = false; }
+        if (lutDirty && !layer?.linearExport?.()) { draw(lut.material, targets.lut); lutDirty = false; }
 
         // A layer draws only its objects' cells (none while compiling): the scene pass scissored to their bounds, the
         // stages over their rectangles.
@@ -642,7 +666,10 @@ export function createPixelArtPass(renderer: THREE.WebGLRenderer, layer?: PixelA
         // which the shadow pass then interrupted, storing and reloading every sample.
         renderer.autoClear = true;
         if (compiling) compiling.push(renderer.compileAsync(scene, camera));
-        else renderer.render(scene, camera);
+        else {
+          layer?.beforeClear?.(scene, camera);
+          renderer.render(scene, camera);
+        }
         renderer.autoClear = false;
 
         updateCamera(camera);
@@ -664,6 +691,8 @@ export function createPixelArtPass(renderer: THREE.WebGLRenderer, layer?: PixelA
           draw(upscale.material, null);
         }
       } finally {
+        shared.resolvedData.value = targets.resolved.textures[1]!;
+        shared.artSignedDepth.value = false;
         targets.scene.scissorTest = false; cells = null;
         restoreRendererState();
       }
@@ -857,6 +886,15 @@ export function createPixelArtPass(renderer: THREE.WebGLRenderer, layer?: PixelA
       const savedView = debug.view.value;
       const rows = new Uint8Array(width * height * 4);
       try {
+        // A capture can request the otherwise unused colour, peak and
+        // material coverage after a direct frame. Replay its exact tiles.
+        if (deferredResolve) {
+          const auto = renderer.autoClear;
+          renderer.autoClear = false;
+          cells = deferredCells;
+          try { resolve.stage.render(frame); } finally { cells = null; renderer.autoClear = auto; }
+          deferredResolve = false;
+        }
         for (const name of views) {
           const index = PIXEL_ART_DEBUG_VIEWS.indexOf(name);
           if (index < 0) continue;

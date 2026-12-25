@@ -162,6 +162,31 @@ test('a reflection face trims off-camera suffixes and leaves the race and shadow
   batch.dispose();
 });
 
+test('reflection state survives nested interruptions and independent batch transforms', () => {
+  const f = fixture(), a = f.tree(-1, -30), b = f.tree(1, -30);
+  b.mesh.material = f.material.clone();
+  const batch = new TreeBatch([a.group, b.group]);
+  f.scene.add(batch.group); f.update(batch);
+  const [left, right] = instances(batch, false);
+  right!.matrixWorld.makeTranslation(80, 0, 0);
+  const away = new THREE.PerspectiveCamera(90, 1, .1, 160);
+  away.lookAt(0, 0, 10); away.updateMatrixWorld();
+  for (let i = 0; i < 2; ++i) {
+    batch.renderReflectionFace(f.camera, () => {
+      assert.equal(left!.count, 1); assert.equal(right!.count, 0);
+      assert.throws(() => batch.renderReflectionFace(away, () => {
+        assert.equal(count(batch), 0); throw new Error('nested interruption');
+      }), /nested interruption/);
+      assert.ok(left!.visible && !right!.visible);
+      assert.equal(left!.count, 1); assert.equal(right!.count, 0);
+      assert.ok(instances(batch, true).every(mesh => !mesh.visible));
+    });
+    assert.equal(count(batch), 2);
+    assert.ok(instances(batch, true).every(mesh => mesh.visible));
+  }
+  batch.dispose();
+});
+
 test('the reflection frustum keeps an intersecting sheared instance', () => {
   const f = fixture(), tree = f.tree(0, -14);
   const batch = new TreeBatch([tree.group]);

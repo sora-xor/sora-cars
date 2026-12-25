@@ -110,6 +110,37 @@ test('ground cover: weeds and grass in the kerb\'s joints along the whole road, 
   assert.equal(plants(planGroundCover(site({ clear: () => false }))).length, 0);
 });
 
+test('ground cover: full-size cards clear both the gutter and a nearby return leg without thinning the gutter', () => {
+  // A 12 m road and a parallel 6 m road. The far edge of the walkway is just 21 cm from the return leg.
+  const clear = (x: number, _z: number, radius: number) => Math.abs(x) > 6 + radius && Math.abs(x - 10.91) > 3 + radius;
+  const short = site({ length: 30, to: 30 });
+  const gutter = (plan: Float32Array) => plants(plan).filter(plant => Math.abs(plant.x) < 6.5).map(({ x, z, template }) => [x, z, template]);
+  const expected = gutter(planGroundCover({ ...short, season: 'summer' }));
+  assert.ok(expected.length > 30);
+  for (const season of ['summer', 'autumn'] as const) {
+    const checked = { ...short, season, clear };
+    assert.deepEqual(gutter(planGroundCover(checked)), expected);
+    const cover = new GroundCover();
+    cover.setCourse(checked);
+    cover.place(15, new THREE.Vector3(0, 2, 15)); // Every tuft is within FADE_FROM.
+    const matrix = new THREE.Matrix4(), corner = new THREE.Vector3();
+    let drawn = 0;
+    for (const mesh of cover.group.children) {
+      if (!(mesh instanceof THREE.InstancedMesh)) continue;
+      const position = mesh.geometry.getAttribute('position');
+      for (let i = 0; i < mesh.count; i++) {
+        mesh.getMatrixAt(i, matrix);
+        for (let j = 0; j < position.count; j++) {
+          corner.fromBufferAttribute(position, j).applyMatrix4(matrix);
+          assert.ok(clear(corner.x, corner.z, 0), `${season} card on asphalt at ${corner.x}, ${corner.z}`);
+        }
+        drawn++;
+      }
+    }
+    assert.ok(drawn > 300);
+  }
+});
+
 test('ground cover: each tuft laid as three\'s compose and setColorAt lay it (sixth pass: written straight into the buffers)', () => {
   // A road shorter than the window: every plant nearer than the fade's end is laid, in the plan's order.
   const short = site({ length: 150, to: 150 }), plan = planGroundCover(short), cover = new GroundCover();

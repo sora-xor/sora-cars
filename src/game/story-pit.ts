@@ -1,7 +1,7 @@
 import { arcadeEnvironmentAt, environmentAt } from './environment';
 import type { DriverSkill } from './garage-ai';
 import { garageRace } from './garage-grid';
-import { TECH_NODES, buildValue, fittedParts, forkSibling, partState, rivalBuild, storyRivals, techNode, STORY_REI, STORY_TORU, type BranchId, type GarageSave, type PartState, type RivalStyle, type TechNode } from './garage-tech';
+import { TECH_NODES, buildValue, fittedParts, forkSibling, garageGoalProgress, partState, rivalBuild, storyRivals, techNode, STORY_REI, STORY_TORU, type BranchId, type FieldId, type GarageSave, type PartState, type RivalStyle, type TechNode } from './garage-tech';
 import { RACE_GAINS } from './part-effects';
 import { RULES, TRACKS } from './rules';
 import { CHAPTERS, RIVALS, storyObjective, type Bilingual, type StoryChapter } from './story';
@@ -49,17 +49,17 @@ export const COURSE_TIPS: readonly CourseTip[] = [
   {
     crew: 'yui', branches: ['chassis', 'body'],
     line: { ja: '箱根はカーブとヘアピンの連続。計算だと、タイヤのグリップと立ち上がりがそのままタイムになる。乾いた峠なら峠セッティングと低速トルク。', en: 'Hakone is bend after bend, and a hairpin. By my numbers, tyre grip and pull out of the corners turn straight into time. On a dry pass: the touge setup and the torque spec.' },
-    plan: ['chassis-tyres', 'body-cage', 'chassis-coilovers', 'body-bumpers', 'body-armor', 'chassis-touge', 'engine-intake', 'turbo-controller', 'engine-cams', 'engine-torque', 'turbo-intercooler', 'turbo-twin', 'chassis-lsd', 'engine-fulltune', 'turbo-antilag', 'body-windtunnel'],
+    plan: ['chassis-tyres', 'body-cage', 'chassis-coilovers', 'body-bumpers', 'body-armor', 'chassis-touge', 'engine-intake', 'turbo-controller', 'engine-cams', 'engine-torque', 'chassis-lsd', 'body-windtunnel', 'turbo-intercooler', 'engine-fulltune', 'turbo-twin', 'turbo-antilag'],
   },
   {
     crew: 'daichi', branches: ['body', 'chassis'],
     line: { ja: '港は直線と直角コーナー、それに雨だ。まずはケージとタイヤで足元を固めよう。雨の夜にはラリーセッティング。焦らなくていい。前が空いてから踏もう。', en: 'The harbor is straights, square corners and rain. Firm the car up first: cage, then tyres. On a wet night, the rally setup. No need to rush. Get on the throttle once there’s room ahead.' },
-    plan: ['body-cage', 'chassis-tyres', 'engine-intake', 'turbo-controller', 'chassis-coilovers', 'body-bumpers', 'body-armor', 'chassis-rally', 'engine-cams', 'engine-torque', 'turbo-intercooler', 'turbo-twin', 'engine-fulltune', 'chassis-lsd', 'turbo-antilag', 'body-windtunnel'],
+    plan: ['body-cage', 'chassis-tyres', 'engine-intake', 'turbo-controller', 'chassis-coilovers', 'body-bumpers', 'body-armor', 'chassis-rally', 'engine-cams', 'engine-torque', 'turbo-intercooler', 'turbo-twin', 'engine-fulltune', 'body-windtunnel', 'chassis-lsd', 'turbo-antilag'],
   },
   {
     crew: 'jun', branches: ['turbo', 'engine'],
     line: { ja: '日光は長い直線から上り坂。稼ぎどころは直線だから、ブーストとエンジン、それも高回転仕様だ。親父さんのノートにも、そう書いてある。', en: 'Nikko is a long straight, then the climb. The straight is where the time is, so it’s boost and engine: the high-rev spec. Your dad’s notebook says the same.' },
-    plan: ['turbo-controller', 'engine-intake', 'body-cage', 'chassis-tyres', 'turbo-intercooler', 'engine-cams', 'engine-highrev', 'chassis-coilovers', 'body-bumpers', 'body-armor', 'chassis-touge', 'turbo-twin', 'engine-fulltune', 'turbo-antilag', 'chassis-lsd', 'body-windtunnel'],
+    plan: ['turbo-controller', 'engine-intake', 'body-cage', 'chassis-tyres', 'turbo-intercooler', 'engine-cams', 'engine-highrev', 'chassis-coilovers', 'body-bumpers', 'body-armor', 'chassis-touge', 'turbo-big', 'turbo-antilag', 'body-windtunnel', 'chassis-lsd', 'engine-fulltune'],
   },
 ];
 export const courseTip = (trackId: number): CourseTip => {
@@ -73,8 +73,8 @@ const REFIT_MARGIN = 0.3;
 /** `gains` are the cards' seconds (RACE_GAINS); the balance measurement passes the ones it is about to write. */
 export const worthRefit = (node: TechNode, owned: TechNode, trackId: number, gains: Readonly<Record<string, readonly number[]>> = RACE_GAINS) =>
   owned.bestFor === node.bestFor && gains[node.id]![trackId]! - gains[owned.id]![trackId]! >= REFIT_MARGIN - 1e-9;
-/** The first step of the course plan the car still lacks: a part to buy (still shown
- * when unaffordable, to save up for), or a stored setup option to swap in for free.
+/** Offer useful free swaps first, then the first unowned part of the course plan,
+ * including a part the driver needs to save up for.
  * Setup options are built for roads, so a plan asks for its course's option even when
  * the car owns the other one, if it is clearly the better one tonight (the pre-race
  * garage buys and fits it; the other waits in storage for its own road). Otherwise the
@@ -82,13 +82,45 @@ export const worthRefit = (node: TechNode, owned: TechNode, trackId: number, gai
  * drivers (the body fork), or saves as much here (the turbos, Nikko's chassis).
  */
 export function nextPick(save: GarageSave, trackId: number): TechNode | null {
+  // A paid step (even one we cannot yet afford) must never hide a useful free swap.
+  let purchase: TechNode | null = null;
   for (const id of courseTip(trackId).plan) {
     const node = techNode(id)!, state = partState(save, id), sibling = forkSibling(id);
     if (state === 'fitted' || state === 'locked') continue;
     if (sibling && save.owned.includes(sibling.id) && !worthRefit(node, sibling, trackId)) continue;
-    return node;
+    if (state === 'stored') return node;
+    purchase ??= node;
   }
-  return null;
+  return purchase;
+}
+
+/** Practice has its own starting wallet and no chapter objective. Keep the story plan intact. */
+export function practicePick(save: GarageSave, trackId: number, field: FieldId): TechNode | null {
+  if (save.stock) return null;
+  const pick = nextPick(save, trackId);
+  // On Nikko, a cage fits the remainder after either ¥6,900 starter and helps in traffic.
+  if (trackId === 2 && field === 'club' && (pick?.id === 'engine-intake' || pick?.id === 'turbo-controller')
+    && partState(save, pick.id) === 'short' && partState(save, 'body-cage') === 'available') return techNode('body-cage')!;
+  // The last two turbo cards round to 0.0 s on Hakone. Together they save
+  // about 0.26 s in a finished Legends build. Leave those marginal gains
+  // optional, but keep a prerequisite that leads to a larger upgrade.
+  if (pick && RACE_GAINS[pick.id]![trackId] === 0) {
+    const plan = courseTip(trackId).plan;
+    if (!plan.slice(plan.indexOf(pick.id) + 1).some(id => !save.owned.includes(id) && RACE_GAINS[id]![trackId]! > 0)) return null;
+  }
+  // A finished car can try a different body for clean Legends runs. Respect a saved body choice.
+  if (!pick && field === 'legends' && trackId !== 0 && partState(save, 'body-armor') === 'fitted'
+    && !save.courseSetups?.[trackId]?.includes('body-armor')) return techNode('body-light')!;
+  return pick;
+}
+
+/** Race results and the field comparison use the current wallet and prioritize a pinned project. */
+export function nextPracticeStep(save: GarageSave, track: number, field: FieldId) {
+  const goal = garageGoalProgress(save);
+  const part = goal?.next ?? practicePick(save, track, field);
+  if (!part) return null;
+  const free = partState(save, part.id) === 'stored';
+  return { part, goal: goal?.node, free, shortfall: free ? 0 : Math.max(0, part.cost - save.money) };
 }
 
 export interface PitRival {
@@ -152,7 +184,7 @@ export function pitBriefing(chapterIndex: number, save: GarageSave): PitBriefing
   // The rivals as tonight's race will run them: with equal cars, the chapter's drivers in stock cars.
   const trackId = chapter.trackId, { names: grid, rivals } = garageRace({ story: chapterIndex }, save.stock, STOCK_TUNE);
   return {
-    chapter, trackId, conditions: courseConditions(trackId), objective: storyObjective(chapterIndex), tip: courseTip(trackId), pick: nextPick(save, trackId),
+    chapter, trackId, conditions: courseConditions(trackId), objective: storyObjective(chapterIndex), tip: courseTip(trackId), pick: save.stock ? null : nextPick(save, trackId),
     build: save.stock ? 0 : buildValue(fittedParts(save)),
     rivals: STORY_RIVAL_SLOTS.map(({ slot, rival, style, budgets, stand }) => {
       const value = rivals[slot]!.value, name = grid[slot] === rival.name.ja ? plainName(rival.name) : stand;

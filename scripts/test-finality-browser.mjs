@@ -1,3 +1,4 @@
+import { fixturePqKey } from '../tests/helpers/peer-pq.ts';
 import { withOwnedResources } from './lib/harness-lifecycle.mjs';
 import { admissionCommitment, manifestCommitment } from '../src/chain/certificates.ts';
 import { RULES } from '../src/game/rules.ts';
@@ -14,20 +15,20 @@ import { encodeRaceValueV1 } from '@iroha/iroha-js/race';
 const evidence = process.env.SORA_CARS_TEST_OUTPUT ?? 'output/playwright/finality';
 const fixture = currentGameFixtures();
 const open = structuredClone(fixture.vectors.find(v => v.name === 'OpenGameSessionV1').value);
-const generated = JSON.parse(await readFile('src/game/generated/race-v1-kernels.json', 'utf8'));
+const generated = JSON.parse(await readFile('src/game/generated/stock-profile.json', 'utf8'));
 // Use the current browser computation for this explicitly synthetic ledger view.
 // Canonical native codec vectors retain their original exact bytes separately.
 // The native corpus is generic transport material, not a SORA CARS session.
 // Build this explicitly synthetic browser scenario with the compiled race schema.
-open.manifest.profile_id = gameHashLiteralV1(Buffer.from(generated.profile_id, 'hex'));
+open.manifest.profile_id = gameHashLiteralV1(Buffer.from(generated.profileId, 'hex'));
 open.manifest.application_parameters = Array.from(encodeRaceValueV1('RaceTrackV1', { kind: 'neon_tokyo', value: null }));
-open.manifest.max_participant_data_bytes = 1;
+open.manifest.max_participant_data_bytes = 1953;
 open.manifest.max_ticks = RULES.maxTicks;
 open.manifest.access = { kind: 'public', public_key: null };
 const hash = n => gameHashLiteralV1(new Uint8Array(32).fill(n | 1));
 const commitment = n => 'game384:' + n.toString(16).padStart(2, '0').toUpperCase().repeat(48);
 const baseRecord = fixture.vectors.find(v => v.name === 'GameSessionRecordV1' && v.case === 'active').value;
-const raw = { ...structuredClone(baseRecord), version: 1, network_id: fixture.network_id, session_id: open.session_id, manifest: open.manifest, profile_id: open.manifest.profile_id, manifest_commitment: hash(11), asset_definition: open.asset_definition, stake: '1', payout_scale: 28, verification_id: null, terminal_at_height: null, payout_claims: [], item_stakes: [], resources: [], participants: [27, 29].map((n, i) => ({ account: AccountAddress.fromAccount({ algorithm: 'ed25519', publicKey: ed25519.getPublicKey(new Uint8Array(32).fill(n)) }).toI105(), input_key: `ed0120${Buffer.from(ed25519.getPublicKey(new Uint8Array(32).fill(n))).toString('hex').toUpperCase()}`, application_data: [i], dnf_at_tick: null })), admission_commitment: hash(13), phase: { kind: 'playing', value: null }, revision: '1', epoch: '0', deadline_height: '150', checkpoint: null, pending_certificate: null, next_tick: 0, input_commitments: [null, null], input_reveals: [null, null], checkpoint_history: [], certified_batches: [], forced_batches: [], dispute_commitment: commitment(15), result: null };
+const raw = { ...structuredClone(baseRecord), version: 1, network_id: fixture.network_id, session_id: open.session_id, manifest: open.manifest, profile_id: open.manifest.profile_id, manifest_commitment: hash(11), asset_definition: open.asset_definition, stake: '1', payout_scale: 28, verification_id: null, terminal_at_height: null, payout_claims: [], item_stakes: [], resources: [], participants: [27, 29].map((n, i) => ({ account: AccountAddress.fromAccount({ algorithm: 'ed25519', publicKey: ed25519.getPublicKey(new Uint8Array(32).fill(n)) }).toI105(), input_key: `ed0120${Buffer.from(ed25519.getPublicKey(new Uint8Array(32).fill(n))).toString('hex').toUpperCase()}`, application_data: [i, ...Buffer.from(fixturePqKey(i), 'hex')], dnf_at_tick: null })), admission_commitment: hash(13), phase: { kind: 'playing', value: null }, revision: '1', epoch: '0', deadline_height: '150', checkpoint: null, pending_certificate: null, next_tick: 0, input_commitments: [null, null], input_reveals: [null, null], checkpoint_history: [], certified_batches: [], forced_batches: [], dispute_commitment: commitment(15), result: null };
 raw.manifest_commitment = manifestCommitment(raw.network_id, raw.session_id, raw.manifest);
 raw.admission_commitment = admissionCommitment(raw.network_id, raw.session_id, { version: 1, participants: raw.participants.map(({ account, input_key, application_data }) => ({ account, input_key, application_data })), wagers: [], resources: [] });
 // The synthetic starting state must itself have the exact current native record schema.

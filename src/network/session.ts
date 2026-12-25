@@ -1,6 +1,7 @@
 import { RACE_PROFILE_ID } from '../game/environment';
 import { ed25519 } from '@noble/curves/ed25519';
 import { sha256 } from '@noble/hashes/sha256';
+import { checkpointSigner, isPqPublicKey, pqPublicKeyHex, verifyPqSignature } from './stock-pq';
 import { raceInputPayloadV1, raceGameTranscriptV1 } from '@iroha/iroha-js/race';
 import { extendGameTranscriptV1, formatGameNonceLiteralV1 } from '@iroha/iroha-js/game-certificates';
 import { prepareRaceTranscript, certificateScope, gameCommitment, inputDigest, inputSigningFrame, revealSigningFrame, checkpointSigningFrame, checkpointId, frontierSigningFrame, frontierId } from '../chain/certificates';
@@ -23,18 +24,23 @@ const encode = (value: unknown): Uint8Array => new TextEncoder().encode(JSON.str
 const digest = (value: unknown): string => hex(sha256(encode(value)));
 
 /** Must be taken from the finalized native race roster, never from the signaling relay. */
-export interface RaceParticipant { slot: number; account: string; inputKeyHex: string }
+export interface RaceParticipant { slot: number; account: string; inputKeyHex: string; pqKeyHex: string }
 export interface RaceScope { networkId: string; raceId: string; profileId: string; activeScope: GameActiveScopeV1; participants: readonly RaceParticipant[]; track: RaceTrackV1; epoch: number }
-export interface InputKeyPair { publicKeyHex: string; privateKey: Uint8Array }
+export interface InputKeyPair { publicKeyHex: string; privateKey: Uint8Array; pqKeyHex: string; pqSeed: Uint8Array }
 export function createInputKey(): InputKeyPair {
   const privateKey = ed25519.utils.randomPrivateKey();
-  return { privateKey, publicKeyHex: hex(ed25519.getPublicKey(privateKey)) };
+  const pqSeed = crypto.getRandomValues(new Uint8Array(32));
+  return { privateKey, publicKeyHex: hex(ed25519.getPublicKey(privateKey)), pqSeed, pqKeyHex: pqPublicKeyHex(pqSeed) };
 }
 type MessageKind = 'anchor' | 'commit' | 'frontier' | 'reveal' | 'checkpoint';
 export interface PeerMessage {
   v: 1; scope: string; slot: number; round: number; previous: string; kind: MessageKind;
-  body: readonly unknown[]; signature: string;
+  body: readonly unknown[]; signature: string; pqSignature?: string;
 }
+type SessionResume = { replay: RaceReplayV1; activeSlots: readonly number[] } & (
+  { checkpoint?: undefined; pqSignatures?: undefined } |
+  { checkpoint: SignedGameCheckpointV1; pqSignatures: readonly string[] }
+);
 export interface CertifiedCheckpoint {
   round: number; tick: number; previous: string; commitmentsRoot: string; inputsRoot: string;
   stateRoot: string; root: string; signatures: readonly PeerMessage[];
@@ -65,10 +71,13 @@ export class RacePeerSession {
   send: (message: PeerMessage) => void = () => {};
   onEvent: (event: ProtocolEvent) => void = () => {};
   #key: Uint8Array;
+  #pqSigner: ReturnType<typeof checkpointSigner> | null;
+  #pqCertificates = new Map<string, string[]>();
   #round = makeRound();
   #certifiedReveals: GameInputRevealV1[] = [];
   #previous: string;
   #roundNumber = 0;
+  #terminal = false;
   #closed = false;
   #config: RaceScope;
   #transcriptRoot: string;
@@ -81,18 +90,18 @@ export class RacePeerSession {
   #dnfEvents: RaceReplayV1['dnf_events'];
   #initialTick: number;
 
-  constructor(scope: RaceScope, slot: number, privateKey: Uint8Array | null, initial?: { replay: RaceReplayV1; activeSlots: readonly number[]; checkpoint?: SignedGameCheckpointV1 }) {
+  constructor(scope: RaceScope, slot: number, privateKey: Uint8Array | null, pqSeed: Uint8Array | null, initial?: SessionResume) {
     if (scope.profileId !== RACE_PROFILE_ID) throw new Error('This session requires a different compiled simulation profile.');
     if (scope.participants.length < 2 || scope.participants.length > MAX_RACERS) throw new Error('Races require 2–8 participants.');
     if (!scope.networkId || !scope.raceId || !scope.activeScope || !['neon_tokyo', 'harbor', 'sakura'].includes(scope.track?.kind) || !Number.isSafeInteger(scope.epoch) || scope.epoch < 0) throw new Error('Missing exact race scope.');
     this.#config = { ...scope, activeScope: certificateScope(scope.activeScope), participants: scope.participants.map((participant) => ({ ...participant })) };
     const keys = new Set<string>(), accounts = new Set<string>();
     this.roster = Object.freeze(scope.participants.map((participant, index) => {
-      if (participant.slot !== index || !participant.account || !HEX32.test(participant.inputKeyHex) || keys.has(participant.inputKeyHex) || accounts.has(participant.account)) throw new Error('Roster requires unique accounts and keys in canonical slot order.');
-      keys.add(participant.inputKeyHex); accounts.add(participant.account);
+      if (participant.slot !== index || !participant.account || !HEX32.test(participant.inputKeyHex) || !isPqPublicKey(participant.pqKeyHex) || keys.has(participant.inputKeyHex) || keys.has(participant.pqKeyHex) || accounts.has(participant.account)) throw new Error('Roster requires unique accounts and keys in canonical slot order.');
+      keys.add(participant.inputKeyHex); keys.add(participant.pqKeyHex); accounts.add(participant.account);
       return Object.freeze({ ...participant });
     }));
-    if (!(slot === -1 && privateKey === null) && (!Number.isInteger(slot) || !this.roster[slot] || !privateKey || hex(ed25519.getPublicKey(privateKey)) !== this.roster[slot].inputKeyHex)) throw new Error('Input key does not belong to this finalized race slot.');
+    if (!(slot === -1 && privateKey === null && pqSeed === null) && (!Number.isInteger(slot) || !this.roster[slot] || !privateKey || !pqSeed || hex(ed25519.getPublicKey(privateKey)) !== this.roster[slot].inputKeyHex)) throw new Error('Input key does not belong to this finalized race slot.');
     this.#activeSlots = initial ? [...initial.activeSlots] : this.roster.map(p => p.slot);
     if (this.#activeSlots.length !== this.roster.length) throw new Error('Off-chain checkpoints require every original participant signature; recover unavailable signers through native forced phases.');
     if (slot !== -1 && !this.#activeSlots.includes(slot) || this.#activeSlots.some((s, i) => !this.roster[s] || i > 0 && this.#activeSlots[i - 1]! >= s)) throw new Error('Only consensus-active slots sign a resumed session.');
@@ -102,7 +111,7 @@ export class RacePeerSession {
     this.#dnfEvents = structuredClone(initial?.replay.dnf_events ?? []);
     this.slot = slot;
     this.#key = privateKey?.slice() ?? new Uint8Array();
-    this.scope = digest([DOMAIN, scope.networkId, scope.raceId, scope.profileId, scope.activeScope, scope.track.kind, scope.epoch, this.roster.map((p) => [p.slot, p.account, p.inputKeyHex])]);
+    this.scope = digest([DOMAIN, scope.networkId, scope.raceId, scope.profileId, scope.activeScope, scope.track.kind, scope.epoch, this.roster.map((p) => [p.slot, p.account, p.inputKeyHex, p.pqKeyHex])]);
     this.#previous = digest([DOMAIN, 'genesis', this.scope]);
     this.transcript = this.roster.map(p => initial?.replay.frames.map(frame => frame.controls[p.slot]!) ?? []);
     this.#preparedTranscript = prepareRaceTranscript(this.#config, raceGameTranscriptV1(this.#replay()), this.certifiedTick, this.roster.length);
@@ -111,12 +120,17 @@ export class RacePeerSession {
       const cp = initial.checkpoint.checkpoint;
       if (cp.session_id !== scope.raceId || String(cp.epoch) !== String(scope.epoch) || cp.tick !== this.#initialTick || cp.scope.manifest !== scope.activeScope.manifest || cp.scope.admission !== scope.activeScope.admission || cp.transcript_root !== this.#transcriptRoot || initial.checkpoint.signatures.length !== this.roster.length) throw new Error('Snapshot certificate does not bind the resumed session.');
       const bytes = checkpointSigningFrame(scope.networkId, cp);
-      initial.checkpoint.signatures.forEach((signature, index) => {
+      if (!Array.isArray(initial.pqSignatures) || initial.pqSignatures.length !== this.roster.length) throw new Error('Snapshot requires every ML-DSA-65 checkpoint signature.');
+      for (const [index, signature] of initial.checkpoint.signatures.entries()) {
         if (signature.slot !== index || !/^[0-9A-F]{128}$/.test(signature.signature) || !ed25519.verify(unhex(signature.signature.toLowerCase()), bytes, unhex(this.roster[index]!.inputKeyHex), { zip215: false })) throw new Error('Snapshot certificate requires every original participant signature.');
-      });
+        if (!verifyPqSignature(initial.pqSignatures[index], bytes, this.roster[index]!.pqKeyHex)) throw new Error('Invalid ML-DSA-65 snapshot signature.');
+      }
       this.#anchorCertificate = structuredClone(initial.checkpoint); this.#anchorRoot = cp.state_root;
+      this.#terminal = cp.terminal;
       this.#previous = checkpointId(scope.networkId, cp);
+      this.#pqCertificates.set(this.#previous, [...initial.pqSignatures]);
     }
+    this.#pqSigner = pqSeed ? checkpointSigner(pqSeed, this.roster[slot]!.pqKeyHex) : null;
   }
   get round(): number { return this.#roundNumber; }
   get certifiedTick(): number { return this.#roundNumber * BATCH_TICKS; }
@@ -130,9 +144,17 @@ export class RacePeerSession {
   }
   get anchorCheckpoint(): SignedGameCheckpointV1 | null { return this.#anchorCertificate ? structuredClone(this.#anchorCertificate) : null; }
 
+  /** Exact, previously certified checkpoint. No signing is needed at settlement. */
+  pqSignaturesFor(checkpoint: GameCheckpointV1): string[] {
+    const signatures = this.#pqCertificates.get(checkpointId(this.#config.networkId, checkpoint));
+    if (!signatures) throw new Error('Missing ML-DSA-65 signatures for the requested checkpoint.');
+    return [...signatures];
+  }
+
   commit(controls: readonly number[]): void {
     if (this.slot === -1) throw new Error('Spectators cannot commit or sign gameplay inputs.');
     if (this.#closed || this.#round.failed) throw new Error('Peer session is closed or disputed.');
+    if (this.#terminal) throw new Error('The terminal checkpoint ends peer gameplay.');
     if (!this.#anchorCertificate) throw new Error('Every active racer must certify the initial state before input commitment.');
     if (this.certifiedTick >= MAX_RACE_TICKS) throw new Error('Race tick limit reached.');
     if (controls.length !== BATCH_TICKS || controls.some((control) => !Number.isInteger(control) || control < 0 || control > 63)) throw new Error('Each batch contains exactly six canonical six-bit control words.');
@@ -174,7 +196,9 @@ export class RacePeerSession {
 
   #emit(kind: MessageKind, body: readonly unknown[]): void {
     const unsigned = { v: 1 as const, scope: this.scope, slot: this.slot, round: this.#roundNumber, previous: this.#previous, kind, body };
-    const message: PeerMessage = { ...unsigned, signature: hex(ed25519.sign(this.#signingBytes(unsigned), this.#key)) };
+    const bytes = this.#signingBytes(unsigned);
+    const message: PeerMessage = { ...unsigned, signature: hex(ed25519.sign(bytes, this.#key)) };
+    if (kind === 'anchor' || kind === 'checkpoint') message.pqSignature = this.#pqSigner!.sign(bytes);
     this.receive(message);
     this.send(message);
   }
@@ -203,11 +227,13 @@ export class RacePeerSession {
         const packets = this.#ordered(this.#anchors);
         if (packets.some(p => p.body[0] !== this.#transcriptRoot || p.body[1] !== this.#anchorRoot)) { this.#dispute('Initial simulation states disagree.', packets); return; }
         this.#anchorCertificate = { checkpoint: { session_id: this.#config.raceId, scope: this.#config.activeScope, epoch: this.#config.epoch, tick: this.#initialTick, transcript_root: this.#transcriptRoot, state_root: this.#anchorRoot, terminal: false }, signatures: packets.map(p => ({ slot: p.slot, signature: p.signature.toUpperCase() })) };
+        this.#pqCertificates.set(checkpointId(this.#config.networkId, this.#anchorCertificate.checkpoint), packets.map(p => p.pqSignature!));
         this.onEvent({ type: 'anchored', checkpoint: structuredClone(this.#anchorCertificate) });
       }
       return;
     }
     if (message.round < this.#roundNumber) return;
+    if (this.#terminal) throw new Error('The terminal checkpoint ends peer gameplay.');
     if (message.round === this.#roundNumber + 1) {
       if (this.#future.some(stored => this.#samePacket(stored, message))) return;
       if (this.#future.length >= this.roster.length * 4) throw new Error('Future input queue is full.');
@@ -229,9 +255,10 @@ export class RacePeerSession {
     if (!value || typeof value !== 'object' || Array.isArray(value)) throw new Error('Invalid peer packet.');
     const msg = value as Record<string, unknown>;
     const names = ['v', 'scope', 'slot', 'round', 'previous', 'kind', 'body', 'signature'];
+    if (msg.kind === 'anchor' || msg.kind === 'checkpoint') names.push('pqSignature');
     if (Object.keys(msg).length !== names.length || names.some((name) => !Object.prototype.hasOwnProperty.call(msg, name))) throw new Error('Unexpected peer packet fields.');
     if (msg.v !== 1 || msg.scope !== this.scope || !Number.isInteger(msg.slot) || !this.#activeSlots.includes(msg.slot as number) || !Number.isInteger(msg.round) || (msg.round as number) < 0 || (msg.round as number) >= MAX_RACE_TICKS / BATCH_TICKS || typeof msg.previous !== 'string' || !(HEX32.test(msg.previous) || /^game384:[0-9A-F]{96}$/.test(msg.previous)) || typeof msg.signature !== 'string' || !HEX64.test(msg.signature)) throw new Error('Invalid race scope, sender or round.');
-    if (!Array.isArray(msg.body) || !['anchor', 'commit', 'frontier', 'reveal', 'checkpoint'].includes(String(msg.kind))) throw new Error('Unknown peer message kind.');
+    if (!Array.isArray(msg.body) || typeof msg.kind !== 'string' || !['anchor', 'commit', 'frontier', 'reveal', 'checkpoint'].includes(msg.kind)) throw new Error('Unknown peer message kind.');
     const body: unknown[] = msg.body;
     if (msg.kind === 'reveal') {
       if (body.length !== 2 || !Array.isArray(body[0]) || body[0].length !== BATCH_TICKS || body[0].some((control: unknown) => !Number.isInteger(control) || (control as number) < 0 || (control as number) > 63) || typeof body[1] !== 'string') throw new Error('Invalid input reveal.');
@@ -248,7 +275,9 @@ export class RacePeerSession {
       if (body.length !== 1 || typeof body[0] !== 'string') throw new Error('Invalid commitment.');
     }
     const packet = structuredClone(value) as PeerMessage;
-    if (!ed25519.verify(unhex(packet.signature), this.#signingBytes(packet), unhex(this.roster[packet.slot]!.inputKeyHex), { zip215: false })) throw new Error('Peer message signature is invalid.');
+    const bytes = this.#signingBytes(packet), participant = this.roster[packet.slot]!;
+    if (!ed25519.verify(unhex(packet.signature), bytes, unhex(participant.inputKeyHex), { zip215: false })) throw new Error('Peer message signature is invalid.');
+    if ((packet.kind === 'anchor' || packet.kind === 'checkpoint') && !verifyPqSignature(packet.pqSignature, bytes, participant.pqKeyHex)) throw new Error('Invalid ML-DSA-65 checkpoint signature.');
     return packet;
   }
 
@@ -294,6 +323,8 @@ export class RacePeerSession {
       this.roster.forEach(p => this.transcript[p.slot]!.push(...(round.reveals.get(p.slot)?.body[0] as number[] ?? Array<number>(BATCH_TICKS).fill(0))));
       this.#certifiedReveals.push(...this.nativeRevealedInputs);
       this.checkpoints.push(checkpoint);
+      this.#pqCertificates.set(checkpoint.root, signatures.map(message => message.pqSignature!));
+      this.#terminal = native.checkpoint.terminal;
       this.#previous = checkpoint.root;
       this.#preparedTranscript = round.preparedTranscript!;
       this.#transcriptRoot = this.#preparedTranscript.checkpointRoot(this.certifiedTick + BATCH_TICKS);
@@ -301,7 +332,7 @@ export class RacePeerSession {
       this.#round = makeRound();
       this.onEvent({ type: 'certified', checkpoint });
       const pending = this.#future; this.#future = [];
-      for (const packet of pending) this.receive(packet);
+      if (!this.#terminal) for (const packet of pending) this.receive(packet);
     }
   }
   #dispute(reason: string, evidence: readonly PeerMessage[]): void {
@@ -340,5 +371,5 @@ export class RacePeerSession {
     const secret = this.#round.localSecret;
     return secret && this.#round.reveals.has(this.slot) ? this.#revealValue(this.slot, secret.controls, secret.salt) : null;
   }
-  close(): void { this.#key.fill(0); this.#closed = true; this.#round.localSecret = undefined; }
+  close(): void { this.#key.fill(0); this.#pqSigner?.close(); this.#closed = true; this.#round.localSecret = undefined; }
 }

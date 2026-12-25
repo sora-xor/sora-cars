@@ -1,0 +1,32 @@
+/* The standard wallet dialog is narrower than the two-column race form. */
+#dialog:has(#native-entry):not(:has(#native-drive)) {
+  /* Room for a pairing code at 4 px per module. */
+  max-width: 684px;
+  padding: clamp(18px, 4vw, 32px);
+}
+#native-entry > .eyebrow { margin: 0 24px 10px 0; }
+#native-entry > h2 { margin-bottom: 12px; }
+#native-entry > h2 small { font-size: 12px; letter-spacing: .08em; margin-top: 3px; }
+#native-entry .fine-print {
+  margin-top: 10px;
+  font-size: 12px;
+  line-height: 1.6;
+  color: #d6c1df;
+}
+#native-entry .fine-print small { display: block; margin-top: 3px; font-size: 11px; }
+#entry-fields .live-field { min-width: 0; font-size: 11px; margin-top: 12px; }
+#entry-match { margin: 12px 0; }
+#entry-match summary { cursor: pointer; color: var(--gold); font-size: 13px; }
+#entry-results { font-size: 13px; line-height: 1.5; overflow-wrap: anywhere; }
+#entry-fields .live-field .ui-bilingual { flex-direction: row; align-items: baseline; gap: 8px; }
+#entry-fields .live-field :is(input, select) { margin-top: 6px; min-height: 44px; font-size: 14px; }
+#native-entry :is(.primary, .small-button) { white-space: normal; overflow-wrap: anywhere; }
+#native-entry #entry-pair { flex-direction: column; gap: 4px; font-size: 13px; }
+#entry-pair small { font-size: 10px; }
+@media (min-width: 600px) {
+  #entry-fields .entry-row { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 14px; }
+}
+
+#entry-recovery-info { white-space: pre-line; overflow-wrap: anywhere; }
+#drive-recovery { margin: .5rem 0; }
+#drive-recovery summary { cursor: pointer; color: var(--gold); }

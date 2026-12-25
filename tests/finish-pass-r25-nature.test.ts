@@ -143,5 +143,5 @@ test('canopy code only on the canopied ground; the autumn city banks get the aut
   assert.equal(arcade.shader.uniforms.soraCanopyMap!.value, summer.shader.uniforms.soraCanopyMap!.value);
   // The autumn city routes' wooded hills (Iimoriyama, Keage) pass the autumn season.
   const world = await source('game/three/world.ts');
-  assert.ok(world.includes("!course.storySummer && scene?.trees?.kind === 'momiji' ? 'autumn' : 'summer'));"));
+  assert.ok(world.includes("!course.storySummer && scene?.trees?.kind === 'momiji' ? 'autumn' : 'summer', 'town'));"));
 });

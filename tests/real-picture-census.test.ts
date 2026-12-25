@@ -68,7 +68,10 @@ test('a frame walks only its share; the lists change only when a walk completes'
 
 test('the real pass walks its scene a share at a time, never whole on a timer', () => {
   const pass = readFileSync(new URL('../src/game/three/real/pass.ts', import.meta.url), 'utf8');
-  assert.ok(!pass.includes('scene.traverse('), 'no whole-scene traverse');
+  // One whole walk is allowed: the printed fronts' first draw, once per world, before the first frame shows.
+  const once = /if \(primeFronts && !compiling\) \{\s*primeFronts = false;[^}]*?scene\.traverse\(/;
+  assert.match(pass, once);
+  assert.ok(!pass.replace(once, '').includes('scene.traverse('), 'no other whole-scene traverse');
   assert.ok(!/frame % 120/.test(pass), 'no periodic rescan');
   assert.ok(pass.includes('census.step(scene)'));
 });

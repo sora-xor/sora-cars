@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import { airLeafShare } from './nature-litter';
 import { GINKGO, hash, LEAF_GINKGO, LEAF_MAPLE, LEAF_OVATE, LEAF_SHAPES_GLSL, leafDrift, leafFall, leafGold, MAPLE, OVATE, type LeafSite } from './nature-leaves';
-import { natureUniforms } from './nature-trees';
+import { NATURE_LAMPS, natureUniforms } from './nature-trees';
 
 /**
  * Round 27, fifth pass (NATURE): leaves in the air on the autumn routes, real picture only. A few leaves falling under
@@ -29,7 +29,7 @@ const CELLS = Math.ceil((Math.max(AIR_BEHIND, SWIRL_BEHIND) + AIR_AHEAD) / AIR_C
 /** Falling leaves' slots (every cell's leaves at once, the most) and the swirls' ring. */
 export const AIR_FALLING = CELLS * AIR_PER_CELL, AIR_SWIRLS = 48, AIR_SLOTS = AIR_FALLING + AIR_SWIRLS;
 /** Metres round the camera no leaf comes into (it shrinks away from twice that). */
-export const AIR_CLEAR = 1.8;
+export const AIR_CLEAR = 2.4;
 /** A swirl: the least speed (m/s), the seconds between a car's throws, leaves a throw, its life (s), the air's drag (1/s). */
 export const SWIRL_SPEED = 15, SWIRL_EVERY = .12, SWIRL_LEAVES = 3, SWIRL_LIFE = 1.9, SWIRL_DRAG = 2.4;
 /** How deep a drift must lie (leafFall times leafDrift) for a car to throw it up. */
@@ -52,12 +52,32 @@ function airMaterial(): THREE.MeshStandardMaterial {
   const material = new THREE.MeshStandardMaterial({ color: '#ffffff', roughness: .72, metalness: 0, side: THREE.DoubleSide });
   material.name = 'r27-air-leaves';
   material.onBeforeCompile = shader => {
-    Object.assign(shader.uniforms, { natureWet: natureUniforms.natureWet });
+    const { natureWet, natureLamps, natureFloraLamp, natureLampCone, natureLampColour, natureTranslucency } = natureUniforms;
+    Object.assign(shader.uniforms, { natureWet, natureLamps, natureFloraLamp, natureLampCone, natureLampColour, natureTranslucency });
     shader.vertexShader = shader.vertexShader
-      .replace('#include <common>', '#include <common>\nattribute vec2 leafShape;\nvarying vec2 vLeafUv;\nvarying vec2 vLeafShape;')
-      .replace('#include <begin_vertex>', '#include <begin_vertex>\n  vLeafUv = uv * 2. - 1.; vLeafShape = leafShape;');
+      .replace('#include <common>', '#include <common>\nattribute vec2 leafShape;\nvarying vec2 vLeafUv;\nvarying vec2 vLeafShape;\nvarying vec3 vLeafLamp;'
+        + `\nuniform vec4 natureLamps[${NATURE_LAMPS}];\nuniform vec2 natureFloraLamp, natureLampCone;\nuniform float natureTranslucency;`)
+      .replace('#include <begin_vertex>', /* glsl */ `#include <begin_vertex>
+  vLeafUv = uv * 2. - 1.; vLeafShape = leafShape;
+  // Round 28: the street lamps on a leaf in the air, as on the plants below it (nature-trees.ts). With the sky's light
+  // alone it fell past lit maples as a black cut-out. A thin blade passes part of the light to its far face.
+  vLeafLamp = vec3(0.);
+  if (natureFloraLamp.x > 0.) {
+    vec3 leafAt = (modelMatrix * instanceMatrix * vec4(position, 1.)).xyz, leafUp = normalize(mat3(instanceMatrix) * vec3(0., 1., 0.));
+    for (int i = 0; i < ${NATURE_LAMPS}; i++) {
+      vec4 lamp = natureLamps[i];
+      vec3 to = lamp.xyz - leafAt;
+      float d2 = max(dot(to, to), .25), edge = max(0., 1. - d2 / 900.);
+      if (lamp.w <= 0. || edge <= 0.) continue;
+      vec3 l = to * inversesqrt(d2);
+      float facing = dot(leafUp, l) * sign(dot(leafUp, cameraPosition - leafAt));
+      vLeafLamp += lamp.w / natureFloraLamp.y * smoothstep(natureLampCone.x, natureLampCone.y, l.y) * edge * edge / d2
+        * (.12 + max(facing, 0.) + .45 * natureTranslucency * max(-facing, 0.) * vec3(1.1, .9, .5));
+    }
+    vLeafLamp *= natureFloraLamp.x;
+  }`);
     shader.fragmentShader = shader.fragmentShader
-      .replace('#include <common>', `#include <common>\nuniform float natureWet;\nvarying vec2 vLeafUv;\nvarying vec2 vLeafShape;\n${LEAF_SHAPES_GLSL}`)
+      .replace('#include <common>', `#include <common>\nuniform float natureWet;\nuniform vec3 natureLampColour;\nvarying vec2 vLeafUv;\nvarying vec2 vLeafShape;\nvarying vec3 vLeafLamp;\n${LEAF_SHAPES_GLSL}`)
       .replace('#include <color_fragment>', /* glsl */ `#include <color_fragment>
   {
     // As the leaves on the road: lobes while a leaf spans a dozen pixels, an oval from a few down.
@@ -70,9 +90,10 @@ function airMaterial(): THREE.MeshStandardMaterial {
     // The underside paler, each leaf its own shade; wet, darker and deeper.
     diffuseColor.rgb *= (.84 + .3 * fract(vLeafShape.y * 37.1)) * (1. + .3 * leafRib) * (gl_FrontFacing ? 1. : 1.12);
     diffuseColor.rgb = pow(max(diffuseColor.rgb, vec3(0.)), vec3(1. + .3 * natureWet)) * (1. - .4 * natureWet);
-  }`);
+  }`)
+      .replace('#include <opaque_fragment>', 'outgoingLight += vLeafLamp * natureLampColour * BRDF_Lambert(diffuseColor.rgb);\n#include <opaque_fragment>');
   };
-  material.customProgramCacheKey = () => 'r27-air-leaves-v1';
+  material.customProgramCacheKey = () => 'r28-air-leaves-v2';
   return material;
 }
 

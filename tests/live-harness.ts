@@ -6,6 +6,8 @@ import type { RaceReplayV1 } from '@iroha/iroha-js/race';
 import type { SignedGameCheckpointV1 } from '@iroha/iroha-js/game';
 import { activeScope, checkpointSigningFrame } from '../src/chain/certificates';
 import { simulateNativeReplay } from '../src/network/controller';
+import { checkpointSigner } from '../src/network/stock-pq';
+import { fixturePqSeed } from './helpers/peer-pq';
 import { stateRoot, checkpointTranscriptRoot, raceContext } from '../src/chain/races';
 import { releaseClubCatalog } from '../src/chain/catalog';
 import { CLUB_ITEMS, clubItemMetadata } from '../src/game/catalog';
@@ -25,7 +27,7 @@ Object.assign(globalThis, { setupLiveHarness: async (initial: Record<string, any
   ] : [];
   let watched = false;
   const client = {
-    config: { networkId: raw.network_id, applicationId: raw.manifest.application_id, profileId: raw.profile_id, nftCatalog: catalog, toriiUrl },
+    config: { networkId: raw.network_id, applicationId: raw.manifest.application_id, profileId: raw.profile_id, xorAssetDefinition: raw.asset_definition, nftCatalog: catalog, toriiUrl },
     canStake: !!joinOwner,
     state: { account: joinOwner ?? raw.participants[0].account, capability: { current_height: '100' } },
     getRace: async () => {
@@ -73,8 +75,13 @@ Object.assign(globalThis, { setupLiveHarness: async (initial: Record<string, any
       const r = panel.record!, replay: RaceReplayV1 = { track: r.rules.track, player_count: 2, frames: Array.from({ length: ticks }, (_, tick) => ({ tick, controls: [control, control] })), dnf_events: [] };
       const state = simulateNativeReplay(replay);
       const body = { session_id: r.race_id, scope: activeScope(r.source_record), epoch: r.epoch, tick: ticks, transcript_root: checkpointTranscriptRoot(raceContext(r), replay), state_root: stateRoot(raceContext(r), state), terminal: raceFinished(state) };
-      const checkpoint: SignedGameCheckpointV1 = { checkpoint: body, signatures: [27, 29].map((seed, slot) => ({ slot, signature: Array.from(ed25519.sign(checkpointSigningFrame(r.network_id, body), new Uint8Array(32).fill(seed)), byte => byte.toString(16).padStart(2, '0')).join('').toUpperCase() })) };
-      return { version: 1, kind: 'sora-cars-public-replay', authentication: 'endpoint-reported-unverified', record: r, replay, checkpoint, recovery: { commitments: [], reveals: [] } };
+      const frame = checkpointSigningFrame(r.network_id, body);
+      const checkpoint: SignedGameCheckpointV1 = { checkpoint: body, signatures: [27, 29].map((seed, slot) => ({ slot, signature: Array.from(ed25519.sign(frame, new Uint8Array(32).fill(seed)), byte => byte.toString(16).padStart(2, '0')).join('').toUpperCase() })) };
+      const pq_signatures = r.participants.map((participant, slot) => {
+        const signer = checkpointSigner(fixturePqSeed(slot), participant.pqKeyHex);
+        try { return signer.sign(frame); } finally { signer.close(); }
+      });
+      return { version: 1, kind: 'sora-cars-public-replay', authentication: 'endpoint-reported-unverified', record: r, replay, checkpoint, pq_signatures, recovery: { commitments: [], reveals: [] } };
     },
     snapshot: () => structuredClone(raw),
   } });

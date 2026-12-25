@@ -135,6 +135,33 @@ test('the detailed coupe caps incident light and keeps the zero-light guards in 
   }
 });
 
+test('the coupe lens shares its colour sample with emission without a second texture unit', async () => {
+  const { module: { addDissolve } } = await runnerImport<typeof import('../src/game/three/asset-car')>(
+    fileURLToPath(new URL('../src/game/three/asset-car.ts', import.meta.url)));
+  const f = fixture(), map = new THREE.Texture(), normalMap = new THREE.Texture();
+  const unique = new THREE.Texture();
+  const compile = (emissiveMap: THREE.Texture | null) => {
+    const cover = new THREE.MeshPhysicalMaterial({ name: 'LampCovers', map, emissiveMap, normalMap, clearcoat: .7 });
+    addDissolve(cover, { value: 1 });
+    const shader = f.shader();
+    shader.fragmentShader = THREE.ShaderLib.physical.fragmentShader;
+    cover.onBeforeCompile(shader, f.renderer);
+    assert.equal(cover.map, map);
+    assert.equal(cover.normalMap, normalMap);
+    return { cover, fragment: shader.fragmentShader };
+  };
+  const shared = compile(map), separate = compile(unique), plain = compile(null);
+  assert.equal(shared.cover.emissiveMap, null);
+  assert.equal(separate.cover.emissiveMap, unique);
+  assert.notEqual(shared.cover.customProgramCacheKey(), plain.cover.customProgramCacheKey());
+  const emission = 'totalEmissiveRadiance *= sampledDiffuseColor.rgb;';
+  const sample = shared.fragment.indexOf('#include <map_fragment>');
+  assert.match(THREE.ShaderChunk.map_fragment, /vec4 sampledDiffuseColor\s*=/);
+  assert.ok(sample >= 0 && shared.fragment.indexOf(emission) > sample);
+  assert.ok(!separate.fragment.includes(emission) && !plain.fragment.includes(emission));
+  assert.ok(shared.fragment.includes('#include <emissivemap_fragment>'), 'preserve parked glow hook');
+});
+
 test('depth, basic, and custom shader passes retain their original material behavior', () => {
   const f = fixture();
   installSpotlightEarlyOut(f.renderer);
@@ -255,4 +282,31 @@ test('a clone keyed after a wrapped source shares the key and the shader of one 
   });
   assert.equal(shaders[1]!.vertexShader, shaders[0]!.vertexShader);
   assert.equal(shaders[1]!.fragmentShader, shaders[0]!.fragmentShader);
+});
+
+test('a late empty range leaves the program alone and the next view draws normally', () => {
+  let draws = 0;
+  const renderer = { renderBufferDirect() { draws++; } } as unknown as THREE.WebGLRenderer;
+  installSpotlightEarlyOut(renderer);
+  const scene = new THREE.Scene(), camera = new THREE.Camera();
+  const geometry = new THREE.BoxGeometry(), material = new THREE.MeshStandardMaterial();
+  const instances = new THREE.InstancedMesh(geometry,material,3);
+  const batch = new THREE.BatchedMesh(1,24,36,material);
+  const draw = (m: THREE.Mesh) => renderer.renderBufferDirect(camera,scene,m.geometry,material,m,
+    { start: 0, count: geometry.index!.count, materialIndex: 0 });
+  instances.count = 0;
+  draw(instances);
+  instances.count = 2;
+  geometry.setDrawRange(0,0);
+  draw(instances);
+  draw(batch);
+  assert.equal(draws,0);
+  geometry.setDrawRange(0,Infinity);
+  draw(instances);
+  batch.addInstance(batch.addGeometry(geometry));
+  batch.perObjectFrustumCulled = batch.sortObjects = false;
+  batch.onBeforeRender(renderer,scene,camera,batch.geometry,material,null as unknown as THREE.Group);
+  draw(batch);
+  assert.equal(draws,2);
+  batch.dispose(); instances.dispose(); material.dispose(); geometry.dispose();
 });

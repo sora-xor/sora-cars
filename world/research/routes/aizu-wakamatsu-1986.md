@@ -172,9 +172,11 @@ Positions are WGS84 to tens of metres. Distance is from the compiled centreline 
 | Landmark | Lat, lon | Side, distance (at km) | Footprint and height | 1986 appearance | Prominence |
 |---|---|---|---|---|---|
 | `jnr-aizu-wakamatsu-station`<br>国鉄 会津若松駅<br>JNR Aizu-Wakamatsu Station | 37.5079, 139.9304 | Behind-right, about 140 m (0.0) | Long low station building about 90 × 20 m, 2 storeys (unconfirmed) | **The 1961 building (rebuilt 2 May 1961).** No castle styling (that came in April 2001). JNR signage and switchback terminus, 3 platforms and 5 tracks. Freight sidings | High (start backdrop) |
+| `koriyama-bank`<br>旧郡山商業銀行若松支店<br>Former Kōriyama Commercial Bank | [37.498758, 139.927732](https://www.nanukamachi.com/spot/taisyokan) | Left at the turn (0.946) | About 10 × 11 m, 2 storeys plus basement | Built 1921, opened 1922. The [local architects’ survey](https://aizu-kenchikushi.sakura.ne.jp/会津の建物/旧・郡山廂業銀行若松支店/) shows three sash bays on the street side and the stepped portal facing the cross street. Occupant and lettering in 1986 unconfirmed. Omit the later tourist café fittings. | Medium |
 | `wakamatsu-road-origin-marker`<br>若松市道路元標<br>Wakamatsu road-origin marker | 37.49874, 139.92769 | Left, 6 m (0.95) | Stone post about 0.3 × 0.3 × 1 m | Present; date unconfirmed | Medium (corner detail) |
-| `shirokiya-lacquer`<br>白木屋漆器店<br>Shirokiya lacquerware shop | 37.49920, 139.92648 | Right, about 29 m (1.07) | About 10 × 20 m, 3 storeys, about 12 m | **1914** Western-influenced dozō storehouse building | Medium |
-| `mitsutaya`<br>満田屋<br>Mitsutaya miso shop | 37.49893, 139.92511 | Left, 7 m (1.21) | Machiya about 10 × 15 m | Old merchant frontage; founding date unconfirmed | Low–medium |
+| `takiya-office`<br>滝谷建設工業 会津若松店<br>Takiya offices | [37.498987, 139.926813](https://www.nanukamachi.com/shop/takiya.html) | Right, immediately east of Shirokiya (1.037) | About 12.4 × 14 m, 2 storeys, 346 m² total | [Owner’s history](https://fukushima-kenchikutanbou.jp/junrei_detail.html?no=10) dates this building for Hashimoto Bank to 1927 and the handover from Daishi Bank to 1980. The [survey elevations](https://aizu-kenchikushi.sakura.ne.jp/会津の建物/滝谷建設工業株式会社/) show six Ionic columns, barred sash windows and a stone-like concrete finish. | Medium–high |
+| `shirokiya`<br>白木屋漆器店<br>Shirokiya lacquerware shop | [37.498993, 139.926521](https://www.aizukanko.com/spot/10/) | Right, about 13 m (1.061) | Shop about 10 m wide, 3 storeys, about 12 m high. Allow 17 × 15 m including the lower west wing | [The firm's building history](https://www.shirokiyashikkiten.com/museum/construction/construction.html) describes the 1914 shop’s Renaissance façade over earthen construction and the two-storey exhibition storehouse | Medium |
+| `mitsutaya`<br>満田屋<br>Mitsutaya miso shop | [37.49878, 139.925165](https://www.mitsutaya.jp/access.html) | Left, about 15 m (1.219) | About 13 × 16 m, low timber shopfront with tiled storehouses | [The shop's history](https://www.mitsutaya.jp/about.html) dates the business on this site to 1834 and its conversion of a miso storehouse for dengaku to 1972 | Low–medium |
 | `yuzuji-temple`<br>融通寺 (西軍墳墓)<br>Yūzū-ji (imperial-army graves) | 37.50258, 139.92853 | Right, 66 m (0.52) | Temple hall behind houses | Present | Low |
 | `suehiro-kura`<br>末廣酒造 嘉永蔵<br>Suehiro Kaei-gura | 37.49793, 139.92317 | Right, 113 m (1.38) | Kura complex | Brewery kura; date unconfirmed | Low |
 | `nisshinkan-site`<br>日新館跡<br>Nisshinkan school site | 37.48829, 139.92651 | Left, 11 m (3.66) | Stone monument | **Monument only.** The reconstructed Nisshinkan is elsewhere | Low–medium |
@@ -245,6 +247,12 @@ Positions are WGS84 to tens of metres. Distance is from the compiled centreline 
   - Rice straw stooks and burning-straw smoke in the fields east of 和田.
   - Persimmons on the trees and peeled persimmons drying under eaves.
 
+### Fukushima Museum, 4.60 km
+
+The [Agency for Cultural Affairs](https://www.bunka.go.jp/kindai/kenzoubutsu/research/fukushima/015/index.html) dates the two-storey museum to 1986 and describes how its designers adapted local storehouses to the castle grounds. The low steel roof has the colour of smoked tiles. The precast walls carry both pale plaster-coloured and dark tiles. The [opening poster in the Tokyo Museum Collection](https://museumcollection.tokyo/works/7047409/) confirms 18 October. The race scene uses plain red and white standards to suggest the occasion. Their number and placement are conjectural. The summer visit assumes the exterior was substantially complete and omits the decorations.
+
+The [mapped building outline](https://www.openstreetmap.org/way/207434597) gives a roughly 123 m north frontage and an eastern wing extending farther south than the western one. The 95 m distance in the table refers to the museum pin. The reconstruction places the steps about 42 m behind the road edge, with the eaves another 5.5 m back. The right bank changes from moat to landscaped ground near 4.49 km, before the sector boundary. These are estimates from the present footprint and road alignment. Roof heights, window bays, the entrance path and planting are approximate.
+
 ## (g) Time, season and weather
 
 **Saturday 18 October 1986**, the Fukushima Museum's opening day. The race runs from about **16:10 to 16:35 JST**, a clear autumn afternoon into golden hour.
@@ -296,3 +304,17 @@ The lane's 91° turn onto the forest road at forest-road-foot compiled to 7.6 m 
 - The route is 8.056 km.
 - The scripted driver takes it in 131 s without touching a wall.
 - The eight-car field finishes in 141.2–168.3 s (before: 148.3–161.8 s). The wider spread comes from the town bends, which did not change.
+
+### Reconstructing the merchant streets
+
+The shop pins above come from the local visitor map and the firm's access map projected onto the driving line. These locate the sites rather than the front doors. The model reserves both plots before filling in the street. The kerb offsets of 3.6 m and 4.1 m, the shop dimensions, plaster colours, window spacing, timber grilles, curtains and trading-name boards are estimates. The source histories establish that both shops belonged on the street in 1986. They do not fix each façade detail on race night.
+
+The first turn off Nanokamachi gives way to a mix of houses, shop houses and surviving machiya. Lower residential stretches at Yoneshiro and Shiromae break up those rows. The mix and number of buildings follow the neighbourhood descriptions in section (c) and are approximate.
+
+### Reconstructing the JNR station square
+
+The grid faces away from the station. The entrance pin above places it about 137 m behind and to the driver's right. The [railway chronology](https://1960sjnr.neocities.org/adwm) dates the low station building to 1961, the handover from JNR to April 1987 and the closure of the freight yard to 1996. The model follows the long roof beside the platforms in the [GSI 1974–78 aerial](https://maps.gsi.go.jp/#18/37.5079/139.9304/&base=gazo1&ls=gazo1&disp=1). Its 90 × 20 m footprint, two storeys, canopy, window spacing and the arrangement of the service sheds are estimates.
+
+A [photograph taken after the handover](https://yoneyamaexp.livedoor.blog/archives/23625553.html) shows the high station name and rooftop advertising. The 花春 board is inferred from that later view. The electrical advertisement is fictional.
+
+[The city's station plaza history, p. 3](https://www.city.aizuwakamatsu.fukushima.jp/docs/2023052300032/file_contents/ekimaesetumeisiryou.pdf#page=3) dates the layout of the taxi pool and bus stops to the 1962 agreement with JNR. It records a fountain and flower beds at Ekimae Park from 1970. The model places the trees and low plantings in raised beds clear of the approach. Tree species, the fountain basin, individual shop fronts, road paint, bus colours and vehicle positions are illustrative. The plaza beyond the start line is scenery and adds no driveable distance.

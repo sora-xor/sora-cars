@@ -1,6 +1,8 @@
 import * as THREE from 'three';
 import { ART_SHORT_SIDE } from '../pixel-art/grid';
 import { cityGroundLights } from './materials';
+import { isRealPicture } from '../graphics';
+import { photoCourse } from '../real/photo-course';
 
 /**
  * Far lights (the user's rain-night concept, whose street glows with lamp
@@ -13,6 +15,9 @@ import { cityGroundLights } from './materials';
  * to give it a halo. Beacons fade in beyond NEAR metres, where the light's own
  * geometry starts to fall below a few cells, are depth tested (buildings hide
  * them) and burn with the street's lights (0 by day, 1 at night).
+ * A photographed course draws its lights at full resolution, and there a bank
+ * of drinks machines 65 m off was a white disc 1.6 m across. On those courses
+ * a beacon stands in only for a light close to the smallest size it can draw.
  */
 const NEAR = 24, FULL = 55, MIN_CELLS = 2;
 /** Floats per beacon: position (3), linear HDR colour (3), the light's size in metres (1). */
@@ -20,16 +25,19 @@ export const BEACON_STRIDE = 7;
 
 /** Target pixels per radian (vertical) and the smallest drawn size in pixels, fitted to each render. */
 const pixels = { value: new THREE.Vector2(800, 4) };
+/** 1 while the Real picture draws a photographed course. The other pictures share this material. */
+const photo = { value: 0 };
 let material: THREE.ShaderMaterial | undefined;
 function farLightMaterial(): THREE.ShaderMaterial {
   if (material) return material;
   material = new THREE.ShaderMaterial({
     name: 'Period city far lights',
-    uniforms: { farNight: cityGroundLights, farPixels: pixels },
+    uniforms: { farNight: cityGroundLights, farPixels: pixels, farPhoto: photo },
     vertexShader: /* glsl */ `
       attribute vec3 lightColour;
       attribute float lightSize;
       uniform vec2 farPixels;
+      uniform float farPhoto;
       varying vec3 vColour;
       void main() {
         vec4 view = modelViewMatrix * vec4(position, 1.);
@@ -39,6 +47,7 @@ function farLightMaterial(): THREE.ShaderMaterial {
         gl_Position = projectionMatrix * view;
         gl_PointSize = max(lightSize / max(distance, .1) * farPixels.x, farPixels.y);
         vColour = lightColour * smoothstep(${NEAR}., ${FULL}., distance);
+        if (farPhoto > .5) vColour *= 1. - smoothstep(1., 2.2, lightSize / max(distance, .1) * farPixels.x / farPixels.y);
       }`,
     fragmentShader: /* glsl */ `
       uniform float farNight;
@@ -59,6 +68,7 @@ function fitPixels(renderer: THREE.WebGLRenderer, _scene: THREE.Scene, camera: T
   const current = renderer.getRenderTarget();
   if (current) target.set(current.width, current.height); else renderer.getDrawingBufferSize(target);
   const fov = camera instanceof THREE.PerspectiveCamera ? THREE.MathUtils.degToRad(camera.getEffectiveFOV()) : 1;
+  photo.value = isRealPicture() ? photoCourse.value : 0;
   pixels.value.set(target.y / (2 * Math.tan(fov / 2)), MIN_CELLS * Math.min(target.x, target.y) / ART_SHORT_SIDE);
 }
 

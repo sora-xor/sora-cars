@@ -2,9 +2,16 @@ import * as THREE from 'three';
 import { PAVING_JOINTS_GLSL, sharePavingUniforms } from './paving-joints';
 import { scannedSurface } from './surfaces';
 import { isRealPicture } from './graphics';
+import type { PeriodDistrict } from './period-city/layout';
 
 /** The frontage's paving flags (m): the period's 45 cm concrete flags. */
 const SLAB = 0.45;
+
+/** Paved aprons behind the kerb. Keep the banks, parks and temple
+ * precincts on their own ground even when a shop faces them. */
+const PAVED = new Set<PeriodDistrict>(['town', 'office', 'government', 'kanda', 'residential', 'nikko',
+  'onsen', 'harbour', 'quay', 'freight-yard']);
+export function pavedFrontage(district: PeriodDistrict): boolean { return PAVED.has(district); }
 
 function pavingScan() {
   const scan = scannedSurface('concrete_pavement_03');
@@ -12,10 +19,10 @@ function pavingScan() {
 }
 
 /** Scanned concrete frontage gives way to the original soil behind buildings.
- * Requires createUrbanGround's roadDistance attribute and world XZ / 3.15 UVs.
+ * Requires a roadDistance attribute and world XZ / soilRepeat UVs.
  * The original native pavement footprint and all ground vertices are untouched.
  */
-export function createUrbanPavingMaterial(): THREE.MeshStandardMaterial {
+export function createUrbanPavingMaterial(soilRepeat = 3.15): THREE.MeshStandardMaterial {
   const soil = scannedSurface('forest_ground_04'), paving = pavingScan();
   // Packed AO is applied explicitly below, after blending both scan channels.
   // Keeping the normal AO include intact lets later decorators (including the
@@ -26,11 +33,11 @@ export function createUrbanPavingMaterial(): THREE.MeshStandardMaterial {
   material.name = 'SORA concrete frontage and rear soil';
   material.userData.urbanPavingTextures = [soil.map, soil.normalMap, soil.roughnessMap,
     paving.map, paving.normalMap, paving.surface];
-  material.userData.urbanPaving = { fullDistance: 15, soilDistance: 22, pavingRepeat: 2.1, soilRepeat: 3.15 };
+  material.userData.urbanPaving = { fullDistance: 15, soilDistance: 22, pavingRepeat: 2.1, soilRepeat };
   // The real picture samples each scan only where it shows (perf: the frontage is all concrete, the lots behind all
   // soil; both only in the 7 m blend), with explicit gradients so the branches are safe; the same values as the mix.
   const real = isRealPicture();
-  material.customProgramCacheKey = () => real ? 'sora-urban-frontage-paving-v2-real' : 'sora-urban-frontage-paving-v2';
+  material.customProgramCacheKey = () => real ? 'sora-urban-frontage-paving-v3-real' : 'sora-urban-frontage-paving-v2';
   material.onBeforeCompile = shader => {
     sharePavingUniforms(shader);
     shader.uniforms.soraUrbanPavingColor = { value: paving.map };
@@ -53,7 +60,7 @@ uniform vec3 soraUrbanSoilTint;`)
 // Both surfaces use continuous world-aligned UVs. A 1.5 ratio gives the
 // concrete its measured 2.1 m repeat while soil retains its 3.15 m repeat.
 float soraUrbanPavingWeight = 1.0 - smoothstep(15.0, 22.0, soraUrbanRoadDistance);
-vec2 soraUrbanPavingUv = vMapUv * 1.5;
+vec2 soraUrbanPavingUv = ${real ? 'soraUrbanWorld / 2.1' : 'vMapUv * 1.5'};
 vec4 soraUrbanSurface = mix(texture2D(roughnessMap, vRoughnessMapUv),
   texture2D(soraUrbanPavingSurface, soraUrbanPavingUv), soraUrbanPavingWeight);
 ${THREE.ShaderChunk.map_fragment.replace('texture2D( map, vMapUv )',
@@ -98,7 +105,7 @@ function realPavingFetches(fragment: string): string {
   const swaps: [string, string][] = [
     ['vec4 soraUrbanSurface = mix(texture2D(roughnessMap, vRoughnessMapUv),\n  texture2D(soraUrbanPavingSurface, soraUrbanPavingUv), soraUrbanPavingWeight);', `
 vec2 soraUrbanSoilDx = dFdx(vMapUv), soraUrbanSoilDy = dFdy(vMapUv);
-vec2 soraUrbanPaveDx = soraUrbanSoilDx * 1.5, soraUrbanPaveDy = soraUrbanSoilDy * 1.5;
+vec2 soraUrbanPaveDx = dFdx(soraUrbanPavingUv), soraUrbanPaveDy = dFdy(soraUrbanPavingUv);
 vec2 soraUrbanRoughDx = dFdx(vRoughnessMapUv), soraUrbanRoughDy = dFdy(vRoughnessMapUv);
 vec4 soraUrbanSurface = soraUrbanPavingWeight >= 1.0 ? textureGrad(soraUrbanPavingSurface, soraUrbanPavingUv, soraUrbanPaveDx, soraUrbanPaveDy)
   : soraUrbanPavingWeight <= 0.0 ? textureGrad(roughnessMap, vRoughnessMapUv, soraUrbanRoughDx, soraUrbanRoughDy)

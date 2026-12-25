@@ -15,7 +15,7 @@ import { BEACON_STRIDE } from '../src/game/three/period-city/far-lights';
 import { WIRE_STRIDE } from '../src/game/three/period-city/wires';
 import { cityLampHeads, setPeriodCityLampHeads } from '../src/game/three/period-city/materials';
 import { PeriodPeople } from '../src/game/three/period-city/people';
-import { SPRITE_ATLAS, SPRITE_BASELINE, SPRITE_CELL, SPRITE_ROWS } from '../src/game/three/period-city/street-sprites';
+import { SPRITE_ATLAS, SPRITE_BASELINE, SPRITE_CELL, SPRITE_ROWS, SPRITE_STANCE } from '../src/game/three/period-city/street-sprites';
 import { readFileSync } from 'node:fs';
 import pngjs from 'pngjs';
 import { neonFor, noboriFor } from '../src/game/three/period-city/nightlife';
@@ -507,15 +507,18 @@ test('the sprite crowd brings each district its people: salarymen, police, schoo
   }
 });
 
-test('the shipped sprite atlas has every frame the shader picks, each standing on the baseline', () => {
+test('the shipped sprite atlas has every frame on the baseline and signalling and cheering feet on their marks', () => {
   const atlas = pngjs.PNG.sync.read(readFileSync(new URL('../public/assets/sprites/street-people.png', import.meta.url)));
   assert.equal(atlas.width, SPRITE_ATLAS.width); assert.equal(atlas.height, SPRITE_ATLAS.height);
   /** Opaque pixels in a cell, and its lowest opaque row. */
   const cell = (row: number, column: number, wide: boolean) => {
-    let count = 0, lowest = -1;
+    let count = 0, lowest = -1, left = Infinity, right = -Infinity;
     for (let y = 0; y < SPRITE_CELL.height; y++) for (let x = 0; x < SPRITE_CELL.width * (wide ? 2 : 1); x++)
-      if (atlas.data[((row * SPRITE_CELL.height + y) * atlas.width + column * SPRITE_CELL.width + x) * 4 + 3]! > 0) { count++; lowest = y; }
-    return { count, lowest };
+      if (atlas.data[((row * SPRITE_CELL.height + y) * atlas.width + column * SPRITE_CELL.width + x) * 4 + 3]! > 0) {
+        count++; lowest = y;
+        if (y >= SPRITE_BASELINE - 24) { left = Math.min(left, x); right = Math.max(right, x); }
+      }
+    return { count, lowest, stance: (left + right + 1) / 2 - SPRITE_CELL.width * (wide ? 1 : .5) };
   };
   const frames: Record<string, readonly (readonly [number, boolean])[]> = {
     walker: Array.from({ length: 15 }, (_, c) => [c, false] as const), cheer: [0, 2, 4, 6, 8, 10, 12, 14].map(c => [c, true] as const),
@@ -526,9 +529,11 @@ test('the shipped sprite atlas has every frame the shader picks, each standing o
   };
   SPRITE_ROWS.forEach(({ name, layout }, row) => {
     for (const [column, wide] of frames[layout]!) {
-      const { count, lowest } = cell(row, column, wide);
+      const { count, lowest, stance } = cell(row, column, wide);
       assert.ok(count > (layout === 'cat' ? 40 : 300), `${name} frame ${column} is empty (${count})`);
       assert.ok(Math.abs(lowest - SPRITE_BASELINE) <= 1, `${name} frame ${column} stands on row ${lowest}`);
+      if (layout === 'cheer' || layout === 'signal')
+        assert.ok(Math.abs(stance - SPRITE_STANCE[layout][column / 2]!) <= .5, `${name} frame ${column} shifts its feet`);
     }
   });
 });

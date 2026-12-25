@@ -4,6 +4,7 @@ import { scannedSurface } from './surfaces';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { isRealPicture } from './graphics';
 import { realLight } from './real/light-state';
+import { streetGlass, streetLampGeometry } from './real/street-lamp';
 
 /** Meter-scale architecture with scanned surfaces. Frontages face -Z; origins are at ground level. */
 type Random = () => number;
@@ -810,7 +811,7 @@ export function createApartment(seed: number): THREE.Group {
 const buildingTemplates = new Map<number, THREE.Group>();
 const treeTemplates = new Map<string, THREE.Group>();
 /** The street lamp per picture family (round 26 review: the real picture's lens is its own material, realLampLens). */
-const lampTemplates = new Map<boolean, THREE.Group>();
+const lampTemplates = new Map<'base' | 'road' | 'lantern', THREE.Group>();
 let signTemplate: THREE.Group | undefined;
 const flagMaterials = new WeakMap<THREE.Texture, THREE.MeshStandardMaterial>();
 const shopMaterials = new Map<number, THREE.MeshStandardMaterial>();
@@ -1079,24 +1080,32 @@ export function realLampLens(): THREE.MeshStandardMaterial {
   if (realLens) return realLens;
   const lens = realLens = materials().light.clone();
   lens.name = 'real-street-lamp-lens';
+  streetGlass(lens);
   lens.onBeforeRender = () => { lens.emissiveIntensity = realLampLensGlow(realLight.lamps.lens); };
   return lens;
 }
 
-export function createStreetLamp(): THREE.Group {
+export function createStreetLamp(route?: string): THREE.Group {
   const real = isRealPicture();
-  let template = lampTemplates.get(real);
+  const key = !real ? 'base' : route === 'kyoto-1986' ? 'lantern' : 'road';
+  let template = lampTemplates.get(key);
   if (!template) {
     const m = materials();
     const batch = new Batch();
-    batch.add(new THREE.CylinderGeometry(0.13, 0.21, 0.55, 8), m.metal, new THREE.Vector3(0, 0.275, 0));
-    batch.branch(m.metal, new THREE.Vector3(0, 0.4, 0), new THREE.Vector3(0, 6.4, 0), 0.085, 0.055, 8);
-    batch.cable(m.metal, [new THREE.Vector3(0, 6.25, 0), new THREE.Vector3(0, 6.8, -0.25), new THREE.Vector3(0, 6.93, -0.9), new THREE.Vector3(0, 6.76, -1.32)], 0.057);
-    batch.box(m.metal, 0.42, 0.17, 0.72, 0, 6.71, -1.28);
-    batch.box(real ? realLampLens() : m.light, 0.33, 0.035, 0.58, 0, 6.615, -1.28);
+    if (real) {
+      const { housing, lens } = streetLampGeometry(key === 'lantern');
+      batch.add(housing, new THREE.MeshStandardMaterial({ vertexColors: true, roughness: .49, metalness: .38 }));
+      batch.add(lens, realLampLens());
+    } else {
+      batch.add(new THREE.CylinderGeometry(0.13, 0.21, 0.55, 8), m.metal, new THREE.Vector3(0, 0.275, 0));
+      batch.branch(m.metal, new THREE.Vector3(0, 0.4, 0), new THREE.Vector3(0, 6.4, 0), 0.085, 0.055, 8);
+      batch.cable(m.metal, [new THREE.Vector3(0, 6.25, 0), new THREE.Vector3(0, 6.8, -0.25), new THREE.Vector3(0, 6.93, -0.9), new THREE.Vector3(0, 6.76, -1.32)], 0.057);
+      batch.box(m.metal, 0.42, 0.17, 0.72, 0, 6.71, -1.28);
+      batch.box(m.light, 0.33, 0.035, 0.58, 0, 6.615, -1.28);
+    }
     template = batch.finish('painted-street-lamp');
     template.userData.lightPosition = [0, 6.58, -1.28];
-    lampTemplates.set(real, template);
+    lampTemplates.set(key, template);
   }
   return template.clone();
 }

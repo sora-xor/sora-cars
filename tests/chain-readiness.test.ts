@@ -3,10 +3,10 @@ import assert from 'node:assert/strict';
 import { nftMarketProfileIdV1 } from '@iroha/iroha-js/nft';
 import { RaceChainClient, checkWalletTransactionTransport } from '../src/chain/client';
 import { NetworkId } from '@iroha/iroha-js/connect-browser';
-import { EXECUTION_PROOF_MAX_ENVELOPE_BYTES_V1 } from '@iroha/iroha-js/game';
+import { walletFrameBytes, WALLET_FRAME_LIMIT, WALLET_PAYLOAD_LIMIT } from '../src/chain/wallet-transport';
 import { TAIRA_NETWORK_ID } from '../src/chain/taira';
 import { RACE_PROFILE_ID } from '../src/game/environment';
-import provenance from '../src/game/generated/provenance.json';
+import provenance from '../src/game/generated/stock-profile.json';
 
 const endpoint = 'https://test.example';
 const config = { toriiUrl: endpoint, networkId: TAIRA_NETWORK_ID, profileId: RACE_PROFILE_ID };
@@ -17,11 +17,18 @@ test('endpoint qualification cannot enable staking in the unqualified bundled re
   for (const enabled of [false, true]) for (const qualified of [false, true]) for (const execution_transport_ready of [false, true]) {
     const report = { version: 1, enabled, native_game_sessions: true, network_id: TAIRA_NETWORK_ID,
       profiles: [{ profile_id: RACE_PROFILE_ID, qualified }], execution_transport_ready,
-      proof_qualified: true, cryptographicQualification: true, localProofQualified: true };
-    const client = new RaceChainClient({ ...config, fetchImpl: async () => Response.json(report) });
+      proof_qualified: true, cryptographicQualification: true, localProofQualified: true, pqWalletQualified: true };
+    const original = { ...config, applicationId: RACE_PROFILE_ID, xorAssetDefinition: '7hRQeXR7CypB6XD9Avoog24ND7ZU', fetchImpl: async () => Response.json(report) };
+    const client = new RaceChainClient(original);
+    original.xorAssetDefinition = 'altered';
+    assert(Object.isFrozen(client.config));
+    assert.equal(client.config.xorAssetDefinition, '7hRQeXR7CypB6XD9Avoog24ND7ZU');
     const state = await client.probe();
     assert.equal(client.canStake, false);
+    assert.equal(client.canReadSessions, enabled, 'public reads stay available for matching deployments');
+    assert.equal(client.canSubmitPortableSettlement, false);
     assert.match(state.reason!, localReason);
+    assert.match(state.reason!, /post-quantum wallet/);
     assert.equal(state.phase, 'ready', 'wallet availability is independent of staking admission');
     assert.equal(state.capability?.enabled, enabled);
     assert.equal(state.capability?.proof_qualified, qualified);
@@ -50,9 +57,12 @@ test('large wallet frames refresh public V1 game capabilities on the pinned netw
   await check(ordinaryPayload);
   assert.equal(reads, 0);
   await check(ordinaryPayload + 1);
-  await check(EXECUTION_PROOF_MAX_ENVELOPE_BYTES_V1);
+  assert.equal(WALLET_FRAME_LIMIT, 524_288);
+  assert.equal(WALLET_PAYLOAD_LIMIT, 523_816);
+  assert.equal(walletFrameBytes(WALLET_PAYLOAD_LIMIT), 524_288);
+  await check(WALLET_PAYLOAD_LIMIT);
   assert.equal(reads, 2);
-  for (const invalidSize of [0, -1, 0.5, NaN, Infinity, Number.MAX_SAFE_INTEGER, EXECUTION_PROOF_MAX_ENVELOPE_BYTES_V1 + 1]) {
+  for (const invalidSize of [0, -1, 0.5, NaN, Infinity, Number.MAX_SAFE_INTEGER, WALLET_PAYLOAD_LIMIT + 1, 2_719_809, 4 * 1024 * 1024]) {
     await assert.rejects(check(invalidSize), RangeError);
   }
   assert.equal(reads, 2);

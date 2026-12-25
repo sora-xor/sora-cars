@@ -1,10 +1,9 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { TECH_BRANCHES, TECH_NODES, forkSibling, techNode, type PartAudience, type TechNode } from '../src/game/garage-tech';
+import { TECH_BRANCHES, TECH_NODES, buildValue, forkSibling, practicePrizes, techNode, tuneFor, type PartAudience, type TechNode } from '../src/game/garage-tech';
 import { RACE_GAINS } from '../src/game/part-effects';
 import { vehicleSpec } from '../src/game/drive/vehicle';
-import { buildValue, tuneFor } from '../src/game/garage-tech';
 import { AUDIENCE_PROFILES, mean } from './helpers/garage-drivers';
 import { FULL_PLAN, HARBOR_CHAPTERS, REPORT_PATH, RESCUE_BUILDS, TRACKS, audienceGains, balanceInputs, fingerprints, raceGains, runSerially, type BalanceReport } from './helpers/garage-balance';
 
@@ -46,7 +45,18 @@ test('each tier is a worse deal than the one before, and tiers are priced alike 
   }
   for (const tier of [1, 2, 3, 4]) {
     const deals = TECH_NODES.filter(node => node.tier === tier).map(node => perYen(node));
-    assert.ok(Math.max(...deals) / Math.min(...deals) <= 3, `tier ${tier} spread ${deals.map(v => v.toFixed(2))}`);
+    // A capstone can cost several races' earnings. Even a specialist upgrade should give its audience
+    // close to half the time per yen of the best final upgrade over a full rotation of courses.
+    const maxSpread = tier === 4 ? 2.25 : 3;
+    assert.ok(Math.max(...deals) / Math.min(...deals) <= maxSpread, `tier ${tier} spread ${deals.map(v => v.toFixed(2))}`);
+  }
+});
+
+test('practice earnings per minute stay within 25% across courses for a stock or finished car', () => {
+  // Compare like finishes. The course multiplier is the same for every place, clean bonus and field.
+  for (const [profile, pace] of Object.entries(report.pace)) for (const build of ['stock', 'finished'] as const) {
+    const rates = TRACKS.map(track => practicePrizes('club', track).win * 30 * 60 / pace[build][track]!);
+    assert.ok(Math.max(...rates) <= 1.25 * Math.min(...rates), `${profile} ${build} yen/minute ${rates.map(Math.round)}`);
   }
 });
 

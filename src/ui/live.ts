@@ -9,7 +9,9 @@ import { garageInventory, type GarageNft } from '../chain/inventory';
 import { clubItem, type ClubAppearance } from '../game/catalog';
 import type { CarBuild } from '../game/car-builds';
 import { advanceRaceDeadline, assertSameRaceTerms, challengeRace, claimRacePayout, expireRace, forcedRaceInput, gameTrack, inputKeyLiteral, joinRace, newRaceId, newRaceInputKey, openRace, parseRaceList, parseRaceRecord, publishCheckpoint, checkpointOpenings, mergeRaceReveals, mergeRaceCommitments, publishInputCommitment, publishInputReveal, raceInvitation, raceRoster, recoveryInputs, settleRace, checkpointTranscriptRoot, startRace, stakeRaceItem, PUBLIC_INPUT_HISTORY_LIMIT, type RaceRecord } from '../chain/races';
-import { parseRaceProofBundle, raceProofSourceMatches, assertRaceProofSourceUnchanged, type RaceProofBundle } from '../chain/proof';
+import { pqPublicKeyHex } from '../network/stock-pq';
+import type { SettlementContext } from '../chain/settlement-review';
+import { buildStockProof, parseRaceProofBundle, raceProofSourceMatches, assertRaceProofSourceUnchanged, type RaceProofBundle } from '../chain/proof';
 import { collectCertifiedSettlement, assertSettlementWalletBinding, settlementExportOrigin, settlementExportRequest, SETTLEMENT_DESCRIPTOR_FILE, settlementVerificationCommand, settlementVerificationTrust, type SettlementVerificationTrust } from '../chain/finality';
 import { selectFinalityDirectory, supportsFinalityDirectoryExport, type SettlementDirectoryExport } from './finality-export';
 import { PROOF_BUNDLE_JSON_LIMIT, PUBLIC_REPLAY_JSON_LIMIT, encodePublicReplayJson } from '../chain/proof-limits';
@@ -24,6 +26,7 @@ import type { RaceState } from '../game/engine';
 const esc = (value: unknown) => String(value).replace(/[&<>"']/g, char => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[char]!));
 const short = (value: string) => `${value.slice(0, 8)}…${value.slice(-5)}`;
 const textValue = (id: string) => document.querySelector<HTMLInputElement>(`#${id}`)?.value.trim() ?? '';
+type InvitationKey = Pick<InputKeyPair, 'privateKey' | 'publicKeyHex'>;
 interface LiveHost {
   client: () => RaceChainClient;
   screen: HTMLElement;
@@ -48,12 +51,12 @@ export class LiveRacingPanel {
   controller: MultiplayerRaceController | null = null;
   evidence: NativeDisputeEvidence | null = null;
   spectator: RaceSpectator | null = null;
-  #snapshot: { replay: RaceReplayV1; checkpoint: SignedGameCheckpointV1 } | null = null;
+  #snapshot: { replay: RaceReplayV1; checkpoint: SignedGameCheckpointV1; pqSignatures: string[] } | null = null;
   #prepared: { commitment: GameInputCommitmentV1; reveal: GameInputRevealV1 } | null = null;
   #publicInputs: { commitments: GameInputCommitmentV1[]; reveals: GameInputRevealV1[] } = { commitments: [], reveals: [] };
   #host: LiveHost;
   #keys = new Map<string, InputKeyPair>();
-  #invitations = new Map<string, InputKeyPair>();
+  #invitations = new Map<string, InvitationKey>();
   #proof: RaceProofBundle | null = null;
   #settlementEntry = '';
   #settlementOutcome = '';
@@ -101,10 +104,10 @@ export class LiveRacingPanel {
       }
       if (target.id === 'live-proof-file' && target.files?.[0] && this.record) {
         const file = target.files[0];
-        if (file.size > PROOF_BUNDLE_JSON_LIMIT) { host.notify(`Proof JSON exceeds this release’s ${PROOF_BUNDLE_JSON_LIMIT / 1024 / 1024} MiB import bound.`); return; }
+        if (file.size > PROOF_BUNDLE_JSON_LIMIT) { host.notify(`Proof JSON exceeds this release’s ${PROOF_BUNDLE_JSON_LIMIT / 1024} KiB import bound.`); return; }
         void file.text().then(text => {
           this.#proof = parseRaceProofBundle(JSON.parse(text), this.record!); this.render();
-          host.notify('リプレイと公開フィールドを確認しました。完全な記録の結び付けと証明の検証はネイティブ実行が必要です。 / Replay and public fields checked. Complete source-record binding and proof verification still require native execution.');
+          host.notify('リプレイと署名を確認しました。台帳の確定は未確認です。 / Replay and signatures verified against the observed record. Ledger finality remains unverified.');
         }).catch(error => host.notify(japaneseError(error)));
       }
     });
@@ -127,12 +130,12 @@ export class LiveRacingPanel {
     this.#host.showDialog(`<p class="eyebrow">NEW SESSION / 集合</p><h2>BUILD YOUR GRID.</h2><p>${TRACKS[trackId]!.name} · ${maxRacers} drivers · ${esc(stake)} XOR per driver</p><label class="live-field">WHO CAN JOIN?<select id="live-access"><option value="public">PUBLIC GRID</option><option value="invite">PRIVATE INVITATION</option></select></label><p>Creating the session reserves the rules. Joining it is a separate wallet transaction that places your exact stake in escrow.</p>${this.#feeField()}<button class="primary" data-live="create">CREATE SESSION ↗</button>`);
   }
   #feeField(): string { return `<label class="live-field">MAXIMUM TRANSACTION FEE <span>XOR</span><input id="live-fee-cap" type="text" inputmode="decimal" value="${esc(this.#feeCap)}"></label><p class="fine-print">This wallet-approved fee limit is separate from your entry stake. It is a maximum, not a fee estimate.</p>`; }
-  async #submit(instruction: object, itemInstruction?: object): Promise<string> {
+  async #submit(instruction: object, itemInstruction?: object, settlement?: SettlementContext): Promise<string> {
     const cap = this.#feeCap, asset = import.meta.env.VITE_XOR_ASSET_DEFINITION;
     if (!asset) throw new Error('This release has no pinned XOR asset definition.');
     if (!/^(?:[1-9][0-9]*(?:\.[0-9]+)?|0\.[0-9]*[1-9][0-9]*)$/.test(cap)) throw new Error('Enter a positive exact maximum fee.');
     const fee = { payer: 'authority' as const, chargeLimits: [{ kind: 'nexus' as const, assetDefinitionId: asset, maxAmount: cap }] };
-    const result = itemInstruction ? await this.#host.client().submitJoinWithItem(instruction, itemInstruction, fee) : await this.#host.client().submit(instruction, fee);
+    const result = itemInstruction ? await this.#host.client().submitJoinWithItem(instruction, itemInstruction, fee) : await this.#host.client().submit(instruction, fee, settlement);
     this.#host.notify(`Endpoint reported transaction acceptance: ${short(result.hash)}. Independent finality verification is still required.`);
     return result.hash;
   }
@@ -141,17 +144,20 @@ export class LiveRacingPanel {
     if (!key) {
       try {
         const saved = sessionStorage.getItem(`sora-cars:input-key:${sessionId}`);
-        if (saved && /^[0-9a-f]{64}$/.test(saved)) { const privateKey = unhex(saved); key = { privateKey, publicKeyHex: hex(ed25519.getPublicKey(privateKey)) }; }
+        if (saved && /^[0-9a-f]{128}$/.test(saved)) {
+          const privateKey = unhex(saved.slice(0, 64)), pqSeed = unhex(saved.slice(64));
+          key = { privateKey, publicKeyHex: hex(ed25519.getPublicKey(privateKey)), pqSeed, pqKeyHex: pqPublicKeyHex(pqSeed) };
+        }
       } catch { /* Memory-only sessions still work. */ }
     }
     if (!key && create) key = newRaceInputKey();
     if (key) {
       this.#keys.set(sessionId, key);
-      try { sessionStorage.setItem(`sora-cars:input-key:${sessionId}`, hex(key.privateKey)); } catch { /* No custody key is stored here. */ }
+      try { sessionStorage.setItem(`sora-cars:input-key:${sessionId}`, hex(key.privateKey) + hex(key.pqSeed)); } catch { /* No custody key is stored here. */ }
     }
     return key ?? null;
   }
-  #invitation(sessionId: string, encoded?: string): InputKeyPair | null {
+  #invitation(sessionId: string, encoded?: string): InvitationKey | null {
     let key = this.#invitations.get(sessionId);
     if (!encoded && !key) { try { encoded = sessionStorage.getItem(`sora-cars:invite-key:${sessionId}`) ?? undefined; } catch { /* Optional persistence. */ } }
     if (encoded) {
@@ -244,7 +250,14 @@ export class LiveRacingPanel {
     japaneseInterface(this.#host.screen);
   }
   #proofTools(): string {
-    return `<section class="proof-tools"><h2>結果と証明<small class="english-subtitle" lang="en">THE FINISH LINE</small></h2><p class="fine-print">確定記録のネイティブ証明は、専用の記録室から作成できます。ローカル保存データは確定記録として扱いません。<small lang="en">Create native proofs from finalized exported records in the record office. Local gameplay saves do not establish finalized history.</small></p><div class="recovery-actions"><button class="small-button" data-live="checkpoint">RECORD CERTIFIED FINISH</button><a class="small-button" href="#/prove">証明の記録室へ<small lang="en">OPEN NATIVE PROOF WORKER →</small></a><label class="small-button upload-label">精算用エンベロープを読み込む<small lang="en">LOAD SETTLEMENT ENVELOPE ↑</small><input id="live-proof-file" type="file" accept="application/json,.json" hidden></label><button class="primary" data-live="settle" ${this.#proof && this.#host.client().canStake ? '' : 'disabled'}>SUBMIT PROOF & SETTLE ↗</button></div><p class="fine-print">記録室はこの対戦の精算ファイルを生成できません。精算には、登録・審査済みのプロファイルによる専用エンベロープのネイティブ検証が必要です。<small lang="en">The record office cannot produce settlement files for this room. Settlement requires a separate envelope verified natively under an admitted, qualified profile.</small></p>${this.#proof ? `<p class="fine-print">Loaded ${this.#proof.proof.proof_bytes.length.toLocaleString()} proof bytes. Replay and public fields checked locally. This import is pinned to the observed complete record bytes; native execution must verify the source-record binding and proof.</p>` : ''}</section>`;
+    return `<section class="proof-tools"><h2>結果と証明<small class="english-subtitle" lang="en">THE FINISH LINE</small></h2>
+      <p class="fine-print">公開記録と署名から誰でも結果を検証できます。<small lang="en">Anyone can reproduce the result from the public replay and checkpoint signatures. No wallet or proving service is required.</small></p>
+      <div class="recovery-actions"><button class="small-button" data-live="checkpoint">RECORD CERTIFIED FINISH</button>
+      <button class="small-button" data-live="build-proof">結果を検証して保存<small lang="en">VERIFY & EXPORT STOCK PROOF ↓</small></button>
+      <label class="small-button upload-label">精算ファイルを読み込む<small lang="en">LOAD STOCK PROOF ↑</small><input id="live-proof-file" type="file" accept="application/json,.json" hidden></label>
+      <button class="primary" data-live="settle" ${this.#proof && this.#host.client().canSubmitPortableSettlement ? '' : 'disabled'}>SUBMIT PROOF & SETTLE ↗</button></div>
+      <p class="fine-print">台帳の確定は別途確認が必要です。<small lang="en">Local verification uses the complete record reported by the endpoint. Ledger finality requires separate verification. Funded play requires a qualified wallet and validator release.</small></p>
+      ${this.#proof ? `<p class="fine-print">Verified ${this.#proof.proof.proof_bytes.length.toLocaleString()} bytes · terminal tick ${this.#proof.outcome.terminal_tick} · ${this.#proof.outcome.winner_slots.length ? 'winning slots ' + this.#proof.outcome.winner_slots.join(', ') : 'refund'}</p>` : ''}</section>`;
   }
   #finalityTools(): string {
     const client = this.#host.client();
@@ -321,7 +334,7 @@ export class LiveRacingPanel {
   }
   #connect(): void {
     const r = this.record!, client = this.#host.client(), slot = r.participants.findIndex(p => p.account === client.state.account), key = this.#key(r.race_id);
-    if (r.phase.kind !== 'racing' || slot < 0 || !key || key.publicKeyHex !== raceRoster(r)[slot]!.inputKeyHex) throw new Error('This browser needs the gameplay key authorized by your joined wallet.');
+    if (r.phase.kind !== 'racing' || slot < 0 || !key || key.publicKeyHex !== raceRoster(r)[slot]!.inputKeyHex || key.pqKeyHex !== r.participants[slot]!.pqKeyHex) throw new Error('This browser needs the gameplay key authorized by your joined wallet.');
     if (this.controller && this.controller.status.phase !== 'stopped') { this.#host.begin(this.controller, r.participants.map((p, i) => i === slot ? 'YOU' : short(p.account)), r.participants.map(p => p.car_id), slot); return; }
     const prefix = this.#snapshot?.replay;
     const resumed = prefix ? replayConsensusFrontier(r.network_id, r, prefix) : null;
@@ -332,10 +345,10 @@ export class LiveRacingPanel {
     const ice = iceConfiguration(parseIceServers(this.#iceText), this.#relayOnly);
     this.#publicInputs.commitments = mergeRaceCommitments(this.#publicInputs.commitments, this.controller?.session.nativeInputCommitments ?? []);
     this.#publicInputs.reveals = mergeRaceReveals(this.#publicInputs.reveals, this.controller?.session.retainedRevealedInputs ?? []);
-    const controller = new MultiplayerRaceController({ appearance: this.#host.appearance?.(), build: this.#host.build?.(), iceServers: ice.iceServers, relayOnly: this.#relayOnly, scope: { networkId: r.network_id, raceId: r.race_id, profileId: r.profile_id, activeScope: activeScope(r.source_record), participants: raceRoster(r), track: r.rules.track, epoch }, slot, privateKey: key.privateKey, input: this.#host.input, names, skins, publicFeed: r.manifest.access.kind === 'public', ...(resumed ? { resume: { replay: resumed, activeSlots: r.participants.map((_, slot) => slot), expectedTranscriptRoot: checkpointTranscriptRoot(this.#scope(), resumed) } } : {}) });
+    const controller = new MultiplayerRaceController({ appearance: this.#host.appearance?.(), build: this.#host.build?.(), iceServers: ice.iceServers, relayOnly: this.#relayOnly, scope: { networkId: r.network_id, raceId: r.race_id, profileId: r.profile_id, activeScope: activeScope(r.source_record), participants: raceRoster(r), track: r.rules.track, epoch }, slot, privateKey: key.privateKey, pqSeed: key.pqSeed, input: this.#host.input, names, skins, publicFeed: r.manifest.access.kind === 'public', ...(resumed ? { resume: { replay: resumed, activeSlots: r.participants.map((_, slot) => slot), expectedTranscriptRoot: checkpointTranscriptRoot(this.#scope(), resumed) } } : {}) });
     this.controller = controller;
     controller.onState = this.#host.state;
-    controller.onCheckpoint = checkpoint => { this.#snapshot = { replay: controller.exportNativeReplay(), checkpoint }; };
+    controller.onCheckpoint = checkpoint => { this.#snapshot = { replay: controller.exportNativeReplay(), checkpoint, pqSignatures: controller.pqSignaturesFor(checkpoint.checkpoint) }; };
     controller.onStatus = status => { this.#host.status(status.phase, status.reason); if (status.phase === 'finished') this.#host.finished(); };
     controller.onSignal = packet => { this.#signal = packet; const field = document.querySelector<HTMLTextAreaElement>('#live-signal'); if (field) field.value = packet; };
     controller.onDispute = evidence => { this.evidence = evidence; this.#host.notify('A peer dispute needs a native deadline decision. Your certified inputs and checkpoint are retained.'); };
@@ -351,9 +364,21 @@ export class LiveRacingPanel {
     if (!Number.isSafeInteger(epoch)) throw new Error('Unsupported game epoch.');
     return { networkId: r.network_id, raceId: r.race_id, profileId: r.profile_id, activeScope: activeScope(r.source_record), participants: raceRoster(r), track: r.rules.track, epoch };
   }
+  #signatures(signed: SignedGameCheckpointV1 | null): string[] | null {
+    if (!signed) return null;
+    const target = signed.checkpoint;
+    for (const peer of [this.controller, this.spectator]) {
+      try { if (peer) return peer.pqSignaturesFor(target); } catch { /* Try retained certificates. */ }
+    }
+    for (const saved of [this.#snapshot, this.evidence]) {
+      if (saved?.checkpoint && saved.pqSignatures &&
+          hex(encodeGameValueV1('GameCheckpointV1', saved.checkpoint.checkpoint)) === hex(encodeGameValueV1('GameCheckpointV1', target))) return saved.pqSignatures;
+    }
+    return null;
+  }
   #replay(): RaceReplayV1 | null {
     const replay = this.controller?.exportNativeReplay() ?? this.spectator?.exportNativeReplay() ?? this.#snapshot?.replay ?? null;
-    if (!replay || !this.record || !this.record.forced_batches.length) return replay;
+    if (!replay || !this.record || (!this.record.forced_batches.length && !this.record.certified_batches.length)) return replay;
     const tick = this.record.checkpoint?.checkpoint.tick ?? 0;
     if (replay.frames.length < tick) throw new Error('Load the complete replay through the chain-selected checkpoint.');
     const prefix = { ...replay, frames: replay.frames.slice(0, tick), dnf_events: replay.dnf_events.filter(event => event.tick < tick) };
@@ -364,10 +389,11 @@ export class LiveRacingPanel {
     const file = value as Record<string, unknown>, r = this.record!;
     if (file.version !== 1) throw new Error('Unsupported recovery file version.');
     if (kind === 'live-key-file') {
-      if (file.kind !== 'sora-cars-gameplay-key' || file.network_id !== r.network_id || file.session_id !== r.race_id || typeof file.private_key !== 'string' || !/^[0-9a-f]{64}$/.test(file.private_key)) throw new Error('Gameplay backup belongs to another network or session.');
+      if (file.kind !== 'sora-cars-gameplay-key' || file.network_id !== r.network_id || file.session_id !== r.race_id || typeof file.pq_seed !== 'string' || !/^[0-9a-f]{64}$/.test(file.pq_seed) || typeof file.private_key !== 'string' || !/^[0-9a-f]{64}$/.test(file.private_key)) throw new Error('Gameplay backup belongs to another network or session.');
+      const pqSeed = unhex(file.pq_seed), pqKeyHex = pqPublicKeyHex(pqSeed);
       const privateKey = unhex(file.private_key), publicKeyHex = hex(ed25519.getPublicKey(privateKey));
-      if (file.public_key !== publicKeyHex || !raceRoster(r).some(p => p.inputKeyHex === publicKeyHex)) throw new Error('This gameplay key is not authorized in the native roster.');
-      this.#keys.set(r.race_id, { privateKey, publicKeyHex }); this.#key(r.race_id);
+      if (file.public_key !== publicKeyHex || !raceRoster(r).some(p => p.inputKeyHex === publicKeyHex && p.pqKeyHex === pqKeyHex)) throw new Error('This gameplay key is not authorized in the native roster.');
+      this.#keys.set(r.race_id, { privateKey, publicKeyHex, pqSeed, pqKeyHex }); this.#key(r.race_id);
       this.#host.notify('Authorized gameplay key restored for this session.'); return;
     }
     if (file.kind !== 'sora-cars-public-replay' || !file.record || typeof file.record !== 'object') throw new Error('Load a SORA CARS public replay bundle.');
@@ -376,13 +402,16 @@ export class LiveRacingPanel {
     const replay = decodeRaceValueV1('RaceReplayV1', encodeRaceValueV1('RaceReplayV1', file.replay)) as RaceReplayV1;
     const checkpoint = decodeGameValueV1('SignedGameCheckpointV1', encodeGameValueV1('SignedGameCheckpointV1', file.checkpoint)) as SignedGameCheckpointV1;
     if (replay.player_count !== r.participants.length || replay.track.kind !== r.rules.track.kind) throw new Error('Replay does not match the selected game.');
-    const verifier = new RaceSpectator(this.#scope(Number(checkpoint.checkpoint.epoch)), { replay, checkpoint, activeSlots: r.participants.map((_, slot) => slot) });
+    if (!Array.isArray(file.pq_signatures) || file.pq_signatures.length !== r.participants.length) throw new Error('Missing Stock checkpoint signatures.');
+    const pqSignatures = file.pq_signatures;
+    const prefix = { ...replay, frames: replay.frames.slice(0, checkpoint.checkpoint.tick), dnf_events: replay.dnf_events.filter(event => event.tick < checkpoint.checkpoint.tick) };
+    const verifier = new RaceSpectator(this.#scope(Number(checkpoint.checkpoint.epoch)), { replay: prefix, checkpoint, pqSignatures, activeSlots: r.participants.map((_, slot) => slot) });
     verifier.close();
     const recovery = file.recovery as { commitments?: unknown[]; reveals?: unknown[] } | undefined;
     if (recovery && (!Array.isArray(recovery.commitments) || !Array.isArray(recovery.reveals) || recovery.commitments.length > PUBLIC_INPUT_HISTORY_LIMIT || recovery.reveals.length > PUBLIC_INPUT_HISTORY_LIMIT)) throw new Error('Oversized recovery evidence.');
     this.#publicInputs = { commitments: mergeRaceCommitments(this.#publicInputs.commitments, this.evidence?.commitments ?? [], this.controller?.session.nativeInputCommitments ?? [], (recovery?.commitments ?? []).map(v => decodeGameValueV1('GameInputCommitmentV1', encodeGameValueV1('GameInputCommitmentV1', v)) as GameInputCommitmentV1)), reveals: mergeRaceReveals(this.#publicInputs.reveals, this.evidence?.revealedInputs ?? [], this.controller?.session.retainedRevealedInputs ?? [], (recovery?.reveals ?? []).map(v => decodeGameValueV1('GameInputRevealV1', encodeGameValueV1('GameInputRevealV1', v)) as GameInputRevealV1)) };
-    this.#snapshot = { replay, checkpoint }; this.render();
-    this.#host.notify(`Replay at tick ${replay.frames.length} matches every original input-key signature. Ledger finality remains unauthenticated in this browser.`);
+    this.#snapshot = { replay: prefix, checkpoint, pqSignatures }; this.render();
+    this.#host.notify(`Replay at tick ${prefix.frames.length} matches every original input-key signature. Ledger finality remains unauthenticated in this browser.`);
   }
   #recoveryTools(): string {
     const r = this.record!;
@@ -400,7 +429,7 @@ export class LiveRacingPanel {
     this.spectator = spectator;
     spectator.onState = state => this.#host.state(state, state);
     spectator.onStatus = reason => this.#host.status('spectating', reason);
-    spectator.onCheckpoint = checkpoint => { this.#snapshot = { replay: spectator.exportNativeReplay(), checkpoint }; };
+    spectator.onCheckpoint = checkpoint => { this.#snapshot = { replay: spectator.exportNativeReplay(), checkpoint, pqSignatures: spectator.pqSignaturesFor(checkpoint.checkpoint) }; };
     spectator.onSnapshotRequired = () => this.#host.notify('Load a signed public replay from a racer to join this feed in progress.');
     this.#host.spectate(spectator, this.record!.participants.map(p => short(p.account)), this.record!.participants.map(p => p.car_id));
     await spectator.connect(this.#relay);
@@ -467,15 +496,27 @@ export class LiveRacingPanel {
       const link = new URL(location.href); link.hash = this.#sessionHash(id).slice(1); await navigator.clipboard.writeText(link.href);
       this.#host.notify(this.record.manifest.access.kind === 'invite' ? 'Private invitation copied. Anyone with this link can join an open slot.' : 'Session link copied.');
     }
-    else if (name === 'bundle') {
+    else if (name === 'bundle' || name === 'build-proof') {
       const replay = this.#replay(), recovery = { commitments: mergeRaceCommitments(this.#publicInputs.commitments, this.evidence?.commitments ?? [], this.controller?.session.nativeInputCommitments ?? []), reveals: mergeRaceReveals(this.#publicInputs.reveals, this.evidence?.revealedInputs ?? [], this.controller?.session.retainedRevealedInputs ?? []) };
       let historyEvidence = null, historyError: string | null = null;
       try { if (!replay) throw new Error('Public driving replay is unavailable.'); historyEvidence = collectAcceptedHistory(this.record, replay, recovery); }
       catch (error) { historyError = error instanceof Error ? error.message : String(error); }
-      this.#download({ version: 1, kind: 'sora-cars-public-replay', authentication: 'endpoint-reported-unverified', record: this.record, replay, checkpoint: this.controller?.checkpoint ?? this.#snapshot?.checkpoint ?? this.record.checkpoint, pending_frontier: this.evidence?.frontier ?? null, recovery, history_evidence: historyEvidence, history_evidence_missing: historyError }, `sora-cars-${id}-public-replay.json`);
+      const selected = this.record.checkpoint;
+      if (name === 'build-proof') {
+        if (!replay || !historyEvidence) throw new Error(historyError ?? 'Complete public history is required.');
+        const signatures = this.#signatures(selected);
+        if (!signatures) throw new Error('Load the public certificate for the selected checkpoint.');
+        this.#proof = buildStockProof(this.record.source_record, replay, historyEvidence, signatures);
+        const { proof, outcome } = this.#proof;
+        this.#download({ proof, outcome }, `sora-cars-${id}-stock.json`);
+        this.render();
+        return;
+      }
+      const checkpoint = historyEvidence && selected ? selected : this.controller?.checkpoint ?? this.#snapshot?.checkpoint ?? selected;
+      this.#download({ version: 1, kind: 'sora-cars-public-replay', authentication: 'endpoint-reported-unverified', record: this.record, replay, checkpoint, pq_signatures: this.#signatures(checkpoint), pending_frontier: this.evidence?.frontier ?? null, recovery, history_evidence: historyEvidence, history_evidence_missing: historyError }, `sora-cars-${id}-public-replay.json`);
     }
     else if (name === 'settle') {
-      if (!this.#proof) throw new Error('Load a native execution proof first.');
+      if (!this.#proof) throw new Error('Build or load a Stock settlement bundle first.');
       const loaded = this.#proof, client = this.#host.client(), generation = this.#openGeneration;
       await this.refresh();
       if (client !== this.#host.client() || generation !== this.#openGeneration || this.record?.race_id !== id) throw new Error('精算前に接続先か対戦が変更されました。 / The connection or session changed before submission.');
@@ -483,10 +524,14 @@ export class LiveRacingPanel {
       if (this.#proof !== loaded) throw new Error('精算前に証明が変更されました。 / The loaded proof changed before submission.');
       const bundle = parseRaceProofBundle(loaded, this.record!);
       const signedSource = { networkId: this.record!.network_id, sessionId: id, profileId: this.record!.profile_id, outcomeCommitment: bundle.proof.statement.outcome_commitment, sourceRevision: String(this.record!.source_record.revision), sourceRecordHex: bundle.sourceRecordHex };
-      const entry = await this.#submit(settleRace(id, bundle.proof, bundle.outcome));
+      const authority = client.state.account;
+      const current = () => client === this.#host.client() && generation === this.#openGeneration && this.record?.race_id === id;
+      const entry = await this.#submit(settleRace(id, bundle.proof, bundle.outcome), undefined, {
+        source: this.record.source_record,
+        current: () => current() && authority === client.state.account && this.#proof === loaded && !!this.record && raceProofSourceMatches(loaded, this.record),
+      });
       // Wallet approval may outlive this room. Acceptance was already reported
       // by #submit; do not attach its receipt or refresh a superseding context.
-      const current = () => client === this.#host.client() && generation === this.#openGeneration && this.record?.race_id === id;
       if (!current() || this.#proof !== loaded || !this.record || !raceProofSourceMatches(loaded, this.record)) return;
       this.#signedSettlement = Object.freeze({ ...signedSource, expectedEntryHash: entry });
       this.#verificationPins.sessionId = signedSource.sessionId; this.#verificationPins.sourceRevision = signedSource.sourceRevision;
@@ -497,7 +542,7 @@ export class LiveRacingPanel {
     }
     else if (name === 'finality-bundle') await this.#exportFinality();
     else if (name === 'finality-cancel') this.#verificationOwner?.controller.abort();
-    else if (name === 'key-export') { const key = this.#key(id); if (!key) throw new Error('No gameplay key is stored for this session.'); this.#download({ version: 1, kind: 'sora-cars-gameplay-key', network_id: this.record.network_id, session_id: id, public_key: key.publicKeyHex, private_key: hex(key.privateKey) }, `sora-cars-${id}-gameplay-key.json`); }
+    else if (name === 'key-export') { const key = this.#key(id); if (!key) throw new Error('No gameplay key is stored for this session.'); this.#download({ version: 1, kind: 'sora-cars-gameplay-key', network_id: this.record.network_id, session_id: id, public_key: key.publicKeyHex, private_key: hex(key.privateKey), pq_seed: hex(key.pqSeed) }, `sora-cars-${id}-gameplay-key.json`); }
     else if (name === 'challenge') {
       await this.refresh();
       const r = this.record!, slot = r.participants.findIndex(p => p.account === this.#host.client().state.account), key = this.#key(id);

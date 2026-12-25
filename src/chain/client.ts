@@ -1,7 +1,6 @@
 import {
   createConnectSessionPreview, registerConnectSession, createConnectAppSession,
   NetworkId,
-  CONNECT_SIGN_REQUEST_TX_FRAME_OVERHEAD_V1,
 } from '@iroha/iroha-js/connect-browser';
 import type { BrowserConnectAppSession, BrowserConnectApproval } from '@iroha/iroha-js/connect-browser';
 import {
@@ -12,8 +11,8 @@ import {
 import type { BrowserFeePayment } from '@iroha/iroha-js/transaction-codec';
 import { ToriiBrowserClient } from '@iroha/iroha-js/torii-browser';
 import type { ToriiBrowserExplorerOwnedDomainOptions } from '@iroha/iroha-js/torii-browser';
-import { buildGameInstructionV1, encodeGameValueV1, decodeGameValueV1, EXECUTION_PROOF_MAX_ENVELOPE_BYTES_V1 } from '@iroha/iroha-js/game';
-import type { GameInstructionPayloadsV1, JoinGameSessionV1 } from '@iroha/iroha-js/game';
+import { buildGameInstructionV1 } from '@iroha/iroha-js/game';
+import type { GameInstructionNameV1, GameInstructionPayloadsV1, SettleGameSessionV1 } from '@iroha/iroha-js/game';
 import {
   buildBrowserOwnedNftTransferPayloadV1, buildNftMarketInstructionV1,
   normalizeNftInventoryItemV1, normalizeNftSaleRecordV1, readOwnedNftInventoryV1, nftMarketProfileIdV1,
@@ -21,18 +20,42 @@ import {
 import type { NftInventoryV1, NftSaleRecordV1 } from '@iroha/iroha-js/nft';
 import { resolveMusicNft, reviewCatalogOffer, reviewGarageOffer, reviewMusicOffer } from './inventory';
 import { sameAccountIdentity } from './account-identity';
+import { walletFrameBytes } from './wallet-transport';
+import { prepareSettlement, requestSettlementSignature, type PreparedSettlement, type SettlementContext } from './settlement-review';
+import { confirmSettlement } from '../ui/settlement-review';
 import { japaneseMessage, japaneseError } from '../ui/language';
 import { RACE_PROFILE_ID } from '../game/environment';
-import provenance from '../game/generated/provenance.json';
+import provenance from '../game/generated/stock-profile.json';
 import type { NftCatalogConfig, GarageOffer, MusicNft, MusicOffer } from './inventory';
 
-// Release evidence is bundled with the simulator; endpoint reports cannot qualify it.
+// This client speaks portable SCR1 only. Native SCP1 requests are built by
+// scripts/lib/stock-browser.mjs or scripts/stock-settle.mjs with the current SDK.
+// Endpoint reports can expose existing sessions, never authorize a new stake.
 const RELEASE_PROOF_QUALIFIED = provenance.cryptographicQualification === true;
+// The portable Connect wallet only authorizes transactions with Ed25519. A PQ
+// checkpoint certificate cannot authorize a debit from the signer's account.
+const RELEASE_PQ_WALLET_QUALIFIED = false;
+const releaseBlocker = [
+  !RELEASE_PROOF_QUALIFIED && '実行証明の安全性審査が未完了です。 / This app’s bundled execution proof is not cryptographically qualified.',
+  !RELEASE_PQ_WALLET_QUALIFIED && 'XORを賭ける対戦には耐量子署名に対応したウォレットが必要です。 / XOR stakes require a qualified post-quantum wallet.',
+].filter(Boolean).join(' ');
+const recoveryActions = new Set<string>([
+  'CommitGameCheckpointV1', 'ChallengeGameSessionV1', 'CommitGameInputsV1', 'RevealGameInputsV1',
+  'AdvanceGameDeadlineV1', 'ExpireGameSessionV1', 'ClaimGamePayoutV1',
+]);
+
+// Round-trip the selected body through the native codec. Never forward an
+// arbitrary object to the signer after checking only its key.
+function canonicalAction<K extends GameInstructionNameV1>(kind: K, instruction: object) {
+  return buildGameInstructionV1(kind, (instruction as GameInstructionPayloadsV1)[kind]);
+}
 
 export type ChainPhase = 'unconfigured' | 'checking' | 'unavailable' | 'ready' | 'pairing' | 'connected' | 'signing' | 'submitted';
 export interface RaceCapability {
   version: number;
   enabled: boolean;
+  /** The endpoint advertised this exact portable profile once. */
+  profile_present: boolean;
   /** Endpoint-reported status of the selected profile, not local release qualification. */
   proof_qualified: boolean;
   /** Endpoint-reported transport readiness; independent of consensus proof validity. */
@@ -56,6 +79,8 @@ export interface ChainConfig {
   profileId?: string;
   /** SORA CARS application namespace used to filter the shared game platform. */
   applicationId?: string;
+  /** Immutable asset used by the session stake and the authority's settlement fee. */
+  xorAssetDefinition?: string;
   appName?: string;
   appUrl?: string;
   fetchImpl?: typeof fetch;
@@ -99,22 +124,16 @@ async function readRaceCapability(fetchImpl: typeof fetch, toriiUrl: string, net
   if (value.version !== 1 || typeof value.enabled !== 'boolean' || value.native_game_sessions !== true || !Array.isArray(value.profiles) || value.profiles.length > 64 || typeof value.network_id !== 'string') throw new Error(japaneseMessage('The node does not advertise the native game-session V1 interface.'));
   if (!network) throw new Error(japaneseMessage('This build has no release-pinned Taira network identity; signing remains disabled.'));
   if (NetworkId.parse(value.network_id).toString() !== network.toString()) throw new Error(japaneseMessage('Endpoint network identity differs from this release.'));
-  const profiles = value.profiles;
-  const descriptor = profiles.find((p: unknown) => p && typeof p === 'object' && (p as { profile_id?: unknown }).profile_id === profileId) as { qualified?: unknown } | undefined;
-  return { ...value, proof_qualified: descriptor?.qualified === true && profileId === RACE_PROFILE_ID, execution_transport_ready: value.execution_transport_ready === true } as RaceCapability;
+  const profiles = value.profiles.filter((p: unknown) => p && typeof p === 'object'
+    && !Array.isArray(p) && (p as { profile_id?: unknown }).profile_id === profileId);
+  const selected = profiles.length === 1 && profileId === RACE_PROFILE_ID;
+  return { ...value, profile_present: selected, proof_qualified: selected && profiles[0].qualified === true, execution_transport_ready: value.execution_transport_ready === true } as RaceCapability;
 }
 
-// Native V1 reserves 4 KiB above the canonical payload limit for transaction framing.
-const EXECUTION_FRAME_LIMIT = EXECUTION_PROOF_MAX_ENVELOPE_BYTES_V1 + 4096;
 const ORDINARY_FRAME_LIMIT = 64_000;
-// Torii checks its re-encoded frame before forwarding. Its 32 SID octets each carry an eight-byte length.
-const TORII_SIGNING_FRAME_OVERHEAD = 472;
 
 export async function checkWalletTransactionTransport(payloadBytes: number, fetchImpl: typeof fetch, toriiUrl: string, network: NetworkId): Promise<void> {
-  const frameBytes = payloadBytes + Math.max(CONNECT_SIGN_REQUEST_TX_FRAME_OVERHEAD_V1, TORII_SIGNING_FRAME_OVERHEAD);
-  if (!Number.isSafeInteger(payloadBytes) || payloadBytes < 1 || payloadBytes > EXECUTION_PROOF_MAX_ENVELOPE_BYTES_V1 || frameBytes > EXECUTION_FRAME_LIMIT) {
-    throw new RangeError('ウォレット取引のサイズが範囲外です。 / Wallet transaction size is outside the supported range.');
-  }
+  const frameBytes = walletFrameBytes(payloadBytes);
   if (frameBytes <= ORDINARY_FRAME_LIMIT) return;
   const capability = await readRaceCapability(fetchImpl, toriiUrl, network);
   if (!capability.enabled || !capability.execution_transport_ready) {
@@ -134,7 +153,7 @@ export class RaceChainClient {
   #registration: AbortController | null = null;
   #approval: BrowserConnectApproval | null = null;
   #generation = 0;
-  #transaction: symbol | null = null;
+  #transaction: AbortController | null = null;
   #fetch: typeof fetch;
   #network: NetworkId | null;
 
@@ -143,7 +162,7 @@ export class RaceChainClient {
     const local = ['localhost', '127.0.0.1', '[::1]'].includes(endpoint.hostname);
     if (endpoint.username || endpoint.password || (!local && endpoint.protocol !== 'https:')) throw new Error(japaneseMessage('Torii requires HTTPS outside localhost and cannot contain credentials.'));
     if (endpoint.search || endpoint.hash || endpoint.pathname !== '/') throw new Error(japaneseMessage('Torii URL must be an origin.'));
-    this.config = { ...config, toriiUrl: endpoint.origin };
+    this.config = Object.freeze({ ...config, toriiUrl: endpoint.origin });
     this.#fetch = config.fetchImpl ?? globalThis.fetch.bind(globalThis);
     this.#network = config.networkId ? NetworkId.parse(config.networkId) : null;
     this.state = { phase: this.#network ? 'unavailable' : 'unconfigured', account: null, walletUri: null, reason: this.#network ? null : japaneseMessage('A release-pinned Taira network identity is required for wallet signing.'), transactionHash: null, capability: null };
@@ -151,14 +170,29 @@ export class RaceChainClient {
 
   #update(patch: Partial<ChainState>) { Object.assign(this.state, patch); this.onState(Object.freeze({ ...this.state })); }
   get signingPublicKey(): Uint8Array | null { return this.#approval ? this.#approval.signingPublicKey.slice() : null; }
-  get canStake(): boolean { return RELEASE_PROOF_QUALIFIED && this.state.capability?.enabled === true && this.state.capability.proof_qualified === true && this.state.capability.execution_transport_ready === true && this.#network !== null && this.config.profileId === RACE_PROFILE_ID; }
+  /** Reading an existing session and its recovery actions require no new stake. */
+  get canReadSessions(): boolean {
+    return this.#network !== null && this.config.profileId === RACE_PROFILE_ID
+      && !!this.config.xorAssetDefinition && !!this.config.applicationId
+      && this.state.capability?.enabled === true && this.state.capability.profile_present === true;
+  }
+  get canStake(): boolean {
+    return RELEASE_PROOF_QUALIFIED && RELEASE_PQ_WALLET_QUALIFIED && this.canReadSessions
+      && this.state.capability?.proof_qualified === true && this.state.capability.execution_transport_ready === true;
+  }
+  get canSubmitPortableSettlement(): boolean {
+    return RELEASE_PROOF_QUALIFIED && RELEASE_PQ_WALLET_QUALIFIED && this.canReadSessions
+      && this.state.capability?.proof_qualified === true && this.state.capability.execution_transport_ready === true
+      && this.#approval !== null;
+  }
 
   async probe(): Promise<Readonly<ChainState>> {
     this.#update({ phase: 'checking', reason: null, capability: null });
     try {
       const capability = await readRaceCapability(this.#fetch, this.config.toriiUrl, this.#network, this.config.profileId);
-      const reason = !RELEASE_PROOF_QUALIFIED
-        ? 'このアプリに同梱された実行証明は暗号学的な安全性の審査が未完了です。XORを賭ける対戦は無効です。 / This app’s bundled execution proof is not cryptographically qualified. XOR stakes are disabled.'
+      const reason = releaseBlocker ? releaseBlocker
+        : !this.config.xorAssetDefinition || !this.config.applicationId
+        ? 'XOR資産とアプリIDを確認してください。 / The release must pin an XOR asset and an application.'
         : !capability.enabled || !capability.proof_qualified
         ? japaneseMessage('This release’s native execution proof profile is not qualified. XOR stakes are disabled.')
         : !capability.execution_transport_ready
@@ -198,7 +232,7 @@ export class RaceChainClient {
       this.#update({ phase: 'pairing', account: null, walletUri, reason: null });
       const waitForApproval = session.waitForApproval().then((approval) => {
         if (generation !== this.#generation) throw new Error(japaneseMessage('Wallet approval belongs to a closed session.'));
-        this.#approval = approval;
+        this.#approval = { ...approval, signingPublicKey: approval.signingPublicKey.slice() };
         this.#update({ phase: 'connected', account: approval.accountId, walletUri: null });
         return approval;
       }).catch((error: unknown) => {
@@ -214,7 +248,7 @@ export class RaceChainClient {
       // The UI may still be rendering its QR code when the wallet rejects or closes.
       void waitForApproval.catch(() => {});
       session.socket.addEventListener('close', () => {
-        if (generation === this.#generation) { ++this.#generation; this.#transaction = null; this.#approval = null; this.#session = null; this.#update({ phase: 'ready', account: null, walletUri: null, reason: japaneseMessage('Wallet session closed.') }); }
+        if (generation === this.#generation) { ++this.#generation; this.#transaction?.abort(); this.#transaction = null; this.#approval = null; this.#session = null; this.#update({ phase: 'ready', account: null, walletUri: null, reason: japaneseMessage('Wallet session closed.') }); }
       });
       return { walletUri, waitForApproval };
     } catch (error) {
@@ -228,26 +262,43 @@ export class RaceChainClient {
   disconnect(): void {
     ++this.#generation;
     this.#registration?.abort(); this.#registration = null;
-    this.#transaction = null;
+    this.#transaction?.abort(); this.#transaction = null;
     this.#session?.close('Disconnected by SORA CARS');
     this.#session = null; this.#approval = null;
     this.#update({ phase: this.#network ? 'ready' : 'unconfigured', account: null, walletUri: null });
   }
 
-  async submit(instruction: object, feePayment: BrowserFeePayment): Promise<{ hash: string; status: unknown }> {
+  async submit(instruction: object, feePayment: BrowserFeePayment, settlement?: SettlementContext): Promise<{ hash: string; status: unknown }> {
     if (!this.#session || !this.#approval || !this.#network) throw new Error(japaneseMessage('Approve the wallet connection first.'));
     const kinds = Object.keys(instruction);
-    if (kinds.length === 1 && kinds[0] === 'OpenGameSessionV1') {
-      const body = (buildGameInstructionV1('OpenGameSessionV1', decodeGameValueV1('OpenGameSessionV1', encodeGameValueV1('OpenGameSessionV1', (instruction as { OpenGameSessionV1: unknown }).OpenGameSessionV1)) as GameInstructionPayloadsV1['OpenGameSessionV1']) as { OpenGameSessionV1: { manifest: { profile_id: string } } }).OpenGameSessionV1;
+    if (kinds.length !== 1) throw new Error('Expected one game instruction.');
+    const kind = kinds[0]!;
+    const recovery = recoveryActions.has(kind);
+    if (kind === 'OpenGameSessionV1') {
+      const open = canonicalAction(kind, instruction);
+      const body = open.OpenGameSessionV1;
       if (body.manifest.profile_id !== this.config.profileId) throw new Error('対戦のプロファイルがこのリリースと一致しません。 / Session profile differs from this release.');
-    }
-    if (kinds.length === 1 && kinds[0] === 'JoinGameSessionV1') {
-      const join = buildGameInstructionV1('JoinGameSessionV1', decodeGameValueV1('JoinGameSessionV1', encodeGameValueV1('JoinGameSessionV1', (instruction as { JoinGameSessionV1: unknown }).JoinGameSessionV1)) as GameInstructionPayloadsV1['JoinGameSessionV1']) as { JoinGameSessionV1: JoinGameSessionV1 };
-      if (join.JoinGameSessionV1.resources.length) throw new Error('性能装備は認定済みの専用クラスで利用できます。 / Equipment needs a qualified class; stock entry authorizes no equipment.');
+      if (body.asset_definition !== this.config.xorAssetDefinition || body.manifest.application_id !== this.config.applicationId) throw new Error('Unexpected application or stake asset.');
+      instruction = open;
+    } else if (kind === 'JoinGameSessionV1') {
+      const join = canonicalAction(kind, instruction);
+      if (join.JoinGameSessionV1.resources.length) throw new Error('性能装備は認定済みの専用クラスで利用できます。 / Equipment needs a qualified class. Stock entry authorizes no equipment.');
+      if (join.JoinGameSessionV1.expected_asset_definition !== this.config.xorAssetDefinition) throw new Error('Unexpected stake asset.');
       instruction = join;
+    } else if (recovery || kind === 'StartGameSessionV1') {
+      instruction = canonicalAction(kind as GameInstructionNameV1, instruction);
+    } else if (kind !== 'SettleGameSessionV1') {
+      throw new Error('Unsupported game action. Use a reviewed Stock settlement for a proof.');
     }
-    const recovery = kinds.length === 1 && ['CommitGameCheckpointV1', 'ChallengeGameSessionV1', 'CommitGameInputsV1', 'RevealGameInputsV1', 'AdvanceGameDeadlineV1', 'ExpireGameSessionV1', 'ClaimGamePayoutV1'].includes(kinds[0]!);
-    if (!this.canStake && !recovery) throw new Error(this.state.reason ?? japaneseMessage('The native execution profile or transaction transport is not ready; stake and settlement signing is disabled.'));
+    if (kind === 'SettleGameSessionV1') {
+      if (!this.canSubmitPortableSettlement) throw new Error(releaseBlocker || 'Portable SCR1 settlement is unavailable. For native Stock, use Settle or Claim in the lobby.');
+      if (!settlement) throw new Error('A settlement requires its current session record and transaction review.');
+      const prepared = prepareSettlement({ ...this.config, networkId: this.#network, authority: this.#approval.accountId },
+        settlement, (instruction as { SettleGameSessionV1: SettleGameSessionV1 }).SettleGameSessionV1, feePayment);
+      return this.#signAndSubmit(prepared.payloadBytes, prepared);
+    }
+    if (!recovery && !this.canStake) throw new Error(releaseBlocker || this.state.reason || japaneseMessage('This release has not qualified live staked sessions.'));
+    if (settlement) throw new Error('Settlement review requires SettleGameSessionV1.');
     const payloadBytes = buildBrowserInstructionTransactionPayload({ networkId: this.#network, authority: this.#approval.accountId, instructions: [instruction], feePayment, creationTimeMs: Date.now(), ttlMs: 120_000 });
     return this.#signAndSubmit(payloadBytes);
   }
@@ -255,14 +306,15 @@ export class RaceChainClient {
   /** Joining and reserving the selected NFT must either both commit or both fail. */
   async submitJoinWithItem(joinInstruction: object, stakeInstruction: object, feePayment: BrowserFeePayment): Promise<{ hash: string; status: unknown }> {
     if (!this.#session || !this.#approval || !this.#network) throw new Error('ウォレットを接続してください。 / Connect your wallet first.');
-    if (!this.canStake) throw new Error(this.state.reason ?? 'このリリースでは対戦への参加を承認できません。 / Staked sessions are not ready for this release.');
+    if (!this.canStake) throw new Error(releaseBlocker || this.state.reason || 'このリリースでは対戦への参加を承認できません。 / Staked sessions are not ready for this release.');
     if (!joinInstruction || !stakeInstruction || Object.keys(joinInstruction).join() !== 'JoinGameSessionV1' || Object.keys(stakeInstruction).join() !== 'StakeGameItemV1') {
       throw new Error('参加とNFT預託の組み合わせだけを承認できます。 / Only a join followed by an NFT stake is allowed.');
     }
-    const join = buildGameInstructionV1('JoinGameSessionV1', decodeGameValueV1('JoinGameSessionV1', encodeGameValueV1('JoinGameSessionV1', (joinInstruction as { JoinGameSessionV1: unknown }).JoinGameSessionV1)) as GameInstructionPayloadsV1['JoinGameSessionV1']);
-    const stake = buildGameInstructionV1('StakeGameItemV1', decodeGameValueV1('StakeGameItemV1', encodeGameValueV1('StakeGameItemV1', (stakeInstruction as { StakeGameItemV1: unknown }).StakeGameItemV1)) as GameInstructionPayloadsV1['StakeGameItemV1']);
-    const joinBody = (join as { JoinGameSessionV1: JoinGameSessionV1 }).JoinGameSessionV1;
-    const stakeBody = (stake as { StakeGameItemV1: { session_id: string; nft_id: string; expected_manifest_commitment: string } }).StakeGameItemV1;
+    const join = canonicalAction('JoinGameSessionV1', joinInstruction);
+    const stake = canonicalAction('StakeGameItemV1', stakeInstruction);
+    const joinBody = join.JoinGameSessionV1;
+    const stakeBody = stake.StakeGameItemV1;
+    if (joinBody.expected_asset_definition !== this.config.xorAssetDefinition) throw new Error('Unexpected stake asset.');
     if (joinBody.resources.some(resource => resource.nft_id === stakeBody.nft_id)) throw new Error('一時装備と勝負品に同じNFTは使えません。 / Equipment and wagers must use different NFTs.');
     if (joinBody.resources.length) throw new Error('性能装備は認定済みの専用クラスで利用できます。 / Equipment needs a qualified class; stock entry authorizes no equipment.');
     if (joinBody.session_id !== stakeBody.session_id) throw new Error('参加先とNFT預託先の対戦が一致しません。 / Join and NFT stake must target the same session.');
@@ -276,7 +328,7 @@ export class RaceChainClient {
     return this.#signAndSubmit(payloadBytes);
   }
 
-  async #signAndSubmit(payloadBytes: Uint8Array): Promise<{ hash: string; status: unknown }> {
+  async #signAndSubmit(payloadBytes: Uint8Array, settlement?: PreparedSettlement): Promise<{ hash: string; status: unknown }> {
     if (!this.#session || !this.#approval || !this.#network) throw new Error('ウォレットを接続してください。 / Connect your wallet first.');
     if (this.#transaction !== null) throw new Error('現在の取引が完了するまでお待ちください。 / Wait for the current transaction.');
     const session = this.#session;
@@ -284,18 +336,35 @@ export class RaceChainClient {
     const generation = this.#generation;
     const signable = { networkId: this.#network, authority: approval.accountId, signingPublicKey: approval.signingPublicKey, payloadBytes, payloadHashHex: browserTransactionPayloadHashHex(payloadBytes) };
     validateBrowserInstructionTransactionSignable(signable);
-    const transaction = Symbol('wallet transaction');
+    const transaction = new AbortController();
+    const assertCurrent = () => {
+      if (transaction.signal.aborted || generation !== this.#generation || session !== this.#session || approval !== this.#approval) {
+        throw new Error(japaneseMessage('Wallet session changed during signing.'));
+      }
+      if (settlement) {
+        if (!this.canSubmitPortableSettlement || settlement.review.authority !== approval.accountId || settlement.review.payloadHash !== signable.payloadHashHex) {
+          throw new Error('Settlement approval no longer matches the signing request.');
+        }
+      }
+    };
     this.#transaction = transaction;
-    this.#update({ phase: 'signing', reason: null, transactionHash: null });
     try {
+      this.#update({ phase: 'signing', reason: null, transactionHash: null });
       await checkWalletTransactionTransport(payloadBytes.byteLength, this.#fetch, this.config.toriiUrl, this.#network);
-      if (generation !== this.#generation || session !== this.#session || approval !== this.#approval) throw new Error(japaneseMessage('Wallet session changed during signing.'));
-      const signature = await session.signTransaction(payloadBytes);
-      if (generation !== this.#generation) throw new Error(japaneseMessage('Wallet session changed during signing.'));
+      assertCurrent();
+      const signature = settlement
+        ? await requestSettlementSignature(settlement, transaction.signal, confirmSettlement, bytes => {
+          assertCurrent();
+          return session.signTransaction(bytes);
+        })
+        : await session.signTransaction(payloadBytes);
+      assertCurrent();
       const finalized = finalizeBrowserInstructionTransaction(signable, signature, approval.signingPublicKey);
-      this.#update({ phase: 'submitted', transactionHash: finalized.hashHex });
       const torii = new ToriiBrowserClient(this.config.toriiUrl, { networkId: this.#network, fetchImpl: this.#fetch });
-      const status = await torii.submitTransactionAndWait(finalized.signedTransaction, { timeoutMs: 120_000, hashHex: finalized.hashHex });
+      settlement?.assertCurrent();
+      const submitted = torii.submitTransactionAndWait(finalized.signedTransaction, { timeoutMs: 120_000, hashHex: finalized.hashHex });
+      this.#update({ phase: 'submitted', transactionHash: finalized.hashHex });
+      const status = await submitted;
       if (generation === this.#generation) this.#update({ phase: 'connected' });
       return { hash: finalized.hashHex, status };
     } catch (error) {

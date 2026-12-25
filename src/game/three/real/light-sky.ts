@@ -1,12 +1,14 @@
 import * as THREE from 'three';
 import { cloudSunlight, fillSkyLut, SKY_HOLD, SKY_LUT, type RealLightFrame, type Rgb } from './light-moods';
+import { CAPTURED_SKY } from './captured-sky';
+import { PASS_SUN } from './sunrise';
 import { CLOUD_LUT, SKY_GLSL } from './light-sky-glsl';
 
 /**
  * The real picture's sky (round 26, LIGHT): one radiance function, drawn three ways from the same numbers so what is
  * seen agrees with what lights and reflects:
  *
- * 1. a 512 HDR cube drawn straight from the radiance function (`background`, ours: three converts an equirect background
+ * 1. a 768 HDR cube drawn straight from the radiance function (`background`, ours: three converts an equirect background
  *    into a cube once per texture and never again, so a rebuilt equirect would never reach the screen): the scene's
  *    visible background and what the local cube probe (reflections.ts) captures for the sky;
  * 2. a PMREM filtered from a 256 copy of the same function without the sun's disc (the shadow-casting key already carries the sun's direct
@@ -16,12 +18,33 @@ import { CLOUD_LUT, SKY_GLSL } from './light-sky-glsl';
  *
  * Both are rebuilt only when what is seen changes by a visible step (REBUILD_STEP of the sky's own radiance, the light's
  * direction only where a clear sky shows it), and on a moving clock (Tokyo's chapter dawn) at most every REBUILD_GAP
- * seconds unless the step is large: six 512 faces, six 256 faces and a 256 PMREM, about a millisecond, spread over
+ * seconds unless the step is large: six 768 faces, six 256 faces and a 256 PMREM, spread over
  * frames during a race (`update`). Every object is kept and reused.
  */
-const CUBE = 512;
+const CUBE = 768;
 /** The environment's source cube: the PMREM keeps the 256 size the pipeline's reflections were tuned on (a quarter the filtering). */
 const ENV_CUBE = 256;
+/** A 256 KiB repeating lattice for all cloud layers. Hardware interpolation provides
+ * continuous, deterministic density between neighbouring voxels, including at the seam. */
+function cloudNoise(): THREE.Data3DTexture {
+  const side = 64;
+  const data = new Uint8Array(side ** 3);
+  let seed = 198609;
+  for (let i = 0; i < data.length; i++) {
+    seed ^= seed << 13;
+    seed ^= seed >>> 17;
+    seed ^= seed << 5;
+    data[i] = seed >>> 24;
+  }
+  const texture = new THREE.Data3DTexture(data, side, side, side);
+  texture.name = 'Cloud density lattice';
+  texture.format = THREE.RedFormat;
+  texture.minFilter = texture.magFilter = THREE.LinearFilter;
+  texture.wrapS = texture.wrapT = texture.wrapR = THREE.RepeatWrapping;
+  texture.needsUpdate = true;
+  return texture;
+}
+
 /** A visible step of the sky's radiance (relative), a large one, and the least time between rebuilds for a small one. */
 const REBUILD_STEP = 0.04, REBUILD_LARGE = 0.15, REBUILD_GAP = 0.75;
 /** The lookup's rows a spread rebuild computes per frame (about a quarter of the 2-3 ms the whole lookup takes). */
@@ -40,32 +63,53 @@ const CLOUD_SUN = 0.26;
 const CLOUD_ALBEDO = 0.85;
 /** The cloud layers' heights (m): cumulus, altocumulus, cirrus (light-sky-glsl.ts). */
 const LAYER_HEIGHTS = [1500, 4500, 10000] as const;
+
+/**
+ * The rose and gold bank in the mock-ups fills the breaks in the middle cloud layer while the sun is
+ * low. Ease it out as the sun sinks below the blue hour or climbs into day. The solid deck closes
+ * over it at the same cloud cover as the other layers (light-sky-glsl.ts, deckShare).
+ */
+function afterglowShare(frame: RealLightFrame, broken: number): number {
+  if (frame.moon || !frame.skyGain || broken <= 0) return 0;
+  const { smoothstep, degToRad } = THREE.MathUtils;
+  return smoothstep(frame.skyElevation, degToRad(-7), degToRad(-4)) * (1 - smoothstep(frame.skyElevation, degToRad(5.5), degToRad(10)))
+    * smoothstep(frame.alto, .05, .22) * (1 - smoothstep(frame.cloud, .5, .95));
+}
+
+// Air under the lit cloud layer takes the same rose and violet as the bank. The warmest rays look toward the sun.
+const HAZE_ROSE = [1.43, .84, 1.01], HAZE_VIOLET = [1.01, .90, 1.64];
+
 /**
  * The drawn-state entries: the light's direction (3), the clear sky's gain, the deck (3), the glow (3), the sun's disc,
  * its cap, the broken switch, then the altocumulus, the cirrus, the rain under the deck and the night's deck, the
  * graduated filter's hold and the altocumulus kept toward the horizon, the sunrise's grade and the rain by day's deck
- * held (pass 5).
+ * held (pass 5), then the valley (+1 Nikkō, -1 Hakone) and cloud bearing.
  */
-const STATE = 21;
-/**
- * The graduated filter (round 27 pass 3, `RealSky.hold`): from nothing at this sine of the elevation (the horizon band,
- * about 1 degree) to its whole hold at this one (about 13 degrees: the frame's upper sky), as a photographer's
- * soft-edged grad. A twilight grad also keeps the sky's colour (a deep blue-violet, not the pale grey a held-back sky
- * reads as): the whole sky's saturation raised by HOLD_SATURATION (the horizon band's orange too, which the wet road
- * mirrors) and the held sky tinted toward violet (HOLD_TINT, unit luminance), at the hold's share of SKY_HOLD.
- */
-const HOLD_FROM = 0.018, HOLD_TO = 0.22, HOLD_SATURATION = 0.35;
-const HOLD_TINT = [1.04, 0.93, 1.16].map(c => c / (0.2126 * 1.04 + 0.7152 * 0.93 + 0.0722 * 1.16));
-/**
- * The grad's warm half (pass 4): the horizon band under the held sky tinted toward orange (unit luminance), as a sunset
- * grad's tobacco edge: the set sun's band read cream-white over Aizu's straight, the mock-ups' orange.
- */
-const HOLD_BAND = 0.8, HOLD_BAND_TINT = [1.25, 0.9, 0.5].map(c => c / (0.2126 * 1.25 + 0.7152 * 0.9 + 0.0722 * 0.5));
-/**
- * A sunrise's grade over the held sky's tint (round 27 pass 5, `skyGrade`): rose and violet, less green, at unit luminance
- * (the mock-ups' pink and violet cloud; the photograph's 1.5-degree sun lit the altocumulus gold over a blue sky).
- */
-const GRADE_TINT = [1.16, 0.8, 1.22].map(c => c / (0.2126 * 1.16 + 0.7152 * 0.8 + 0.0722 * 1.22));
+const STATE = 23;
+
+/** Shift the cloud field for each route. Keep it fixed across camera changes. */
+function cloudBearing(route?: string): number {
+  switch (route) {
+    case 'kyoto-1986': return .34;
+    case 'aizu-wakamatsu-1986': return -.22;
+    case 'irohazaka-1986': return .16;
+    case 'nara-1986': return -.43;
+    default: return 0;
+  }
+}
+/** Separate the colour of a graduated filter from its change in brightness. */
+function skyTint(r: number, g: number, b: number, gain = 1) {
+  const scale = gain / (.2126 * r + .7152 * g + .0722 * b);
+  return [r * scale, g * scale, b * scale];
+}
+
+// The filter ramps up from one degree above the horizon to eighteen.
+// Preserve luminance across the warm horizon and the cooler upper sky.
+const HOLD_FROM = .018, HOLD_TO = .31, HOLD_SATURATION = -.035;
+const HOLD_TINT = skyTint(.98, 1, 1.055);
+const HOLD_BAND = .8, HOLD_BAND_TINT = skyTint(1.08, .99, .90);
+// A small lift keeps indirect light in the underside of the dawn clouds.
+const GRADE_TINT = skyTint(1, .99, 1.02, 1.079);
 /** The low layers' wind (m/s along WIND) at drift 1; the high layers' at twice it (light-sky-glsl.ts skyDrift). */
 const WIND = [0.8, 0.6] as const;
 /**
@@ -129,6 +173,12 @@ export class RealSky {
   private readonly lutHalf = new Uint16Array(SKY_LUT.width * SKY_LUT.height * 4);
   private readonly lut = new THREE.DataTexture(this.lutHalf, SKY_LUT.width, SKY_LUT.height, THREE.RGBAFormat, THREE.HalfFloatType);
   readonly uniforms = {
+    skyPhotograph: { value: null as THREE.Texture | null },
+    skyCapture: { value: 0 },
+    skyVolume: { value: cloudNoise() },
+    skyDisc: { value: new THREE.Vector3() },
+    skyBearing: { value: 0 },
+    skyValley: { value: new THREE.Vector2() },
     skyLut: { value: this.lut as THREE.Texture },
     skyLight: { value: new THREE.Vector3(0, 1, 0) },
     skyGain: { value: 0 },
@@ -146,6 +196,7 @@ export class RealSky {
     skyCloudLut: { value: null as THREE.Texture | null },
     skyCloudSun: { value: new THREE.Vector2() },
     skyThin: { value: 1 },
+    skyGlowShare: { value: 0 },
     /** The graduated filter's hold (stops; the background's draws only: the environment's light is the sky's own). */
     skyHold: { value: 0 },
     /** The hold's colour at least this share without its stops (`RealLightFrame.skyGrade`; the background's draws only). */
@@ -168,6 +219,8 @@ export class RealSky {
   private drawnDeck = 0;
   /** The grade drawn into the background cubes (`RealLightFrame.skyGrade`, the last accepted state's). */
   private drawnGrade = 0;
+  /** Afterglow at the accepted light direction. Kept fixed across the faces of a spread rebuild. */
+  private drawnGlow = 0;
   /**
    * The visible background (and the probe's sky), the one a spread rebuild draws into, and the last state's while the
    * new one fades in over it: the rebuild's cube is swapped in when it ends, with the environment filtered in the same
@@ -232,6 +285,14 @@ export class RealSky {
    * (arcade 2 by day). A sensor clips the disc to white long before that; capped, the glare stays tight round the sun.
    */
   sunCap = SUN_CAP;
+  /** On the pass the disc and rays emerge above the eastern saddle. */
+  saddle = false;
+  /** Borrowed from the world. A late HDR load invalidates the visible
+   * background and the prefiltered reflection cubemap together. */
+  capture: THREE.Texture | null = null;
+  /** The moonlit spa valley at Hakone. */
+  spa = false;
+  route?: string;
   /** Broken cloud below half cover (1), or the even blend toward the deck (0; A/B). */
   broken = 1;
   /** The race's clock (s): the clouds' drift is drawn for it. */
@@ -285,12 +346,13 @@ export class RealSky {
       name: 'Real sky cube', uniforms: this.uniforms, side: THREE.BackSide,
       vertexShader: 'varying vec3 vDir; void main(){ vDir = position; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.); }',
       fragmentShader: `${SKY_GLSL}
+${CAPTURED_SKY}
 varying vec3 vDir;
 uniform float skyHold, skyGrade, skyDeck;
 void main() {
   vec3 dir = normalize(vDir), c = realSky(dir);
   // The graduated filter (the background's draws only): the sky held back above the horizon band, its colour kept.
-  // Its colour over the whole sky (the horizon band's orange too, which the wet road mirrors), the violet with the hold.
+  // The upper sky stays cool. The low orange band is visible in the road's reflection too.
   float g = smoothstep(${HOLD_FROM.toFixed(3)}, ${HOLD_TO.toFixed(3)}, dir.y), share = max(clamp(skyHold / ${SKY_HOLD.toFixed(3)}, 0., 1.), skyGrade);
   float y = dot(c, vec3(.2126, .7152, .0722));
   c = max(mix(vec3(y), c, 1. + ${HOLD_SATURATION.toFixed(3)} * share), 0.) * mix(vec3(1.), vec3(${HOLD_TINT.map(c => c.toFixed(4)).join(', ')}), g * share)
@@ -299,7 +361,8 @@ void main() {
   // The band toward the set sun held too (HOLD_BAND stops), so it reads orange rather than cream under the street's exposure.
   float sunward = (1. - g) * share * step(-.02, dir.y) * max(dot(normalize(dir.xz + 1e-5), normalize(skyLight.xz + 1e-5)), 0.);
   // A raining deck by day held as a grey grad (skyDeck), its bright band low kept.
-  gl_FragColor = vec4(c * exp2(-(skyHold + skyDeck) * g - ${HOLD_BAND.toFixed(3)} * sunward), 1.);
+  c *= exp2(-(skyHold + skyDeck) * g - ${HOLD_BAND.toFixed(3)} * sunward);
+  gl_FragColor = vec4(skyExposure(dir,c), 1.);
 }`,
       depthTest: false, depthWrite: false, blending: THREE.NoBlending, toneMapped: false, fog: false,
     });
@@ -363,6 +426,12 @@ void main() {
    * filter and the swap.
    */
   update(frame: RealLightFrame, light: THREE.Vector3, sunVisible: number, force = false, now = performance.now() / 1000): boolean {
+    const capture = this.saddle || this.spa ? this.capture : null;
+    if (this.uniforms.skyPhotograph.value !== capture) {
+      this.uniforms.skyPhotograph.value = capture;
+      this.uniforms.skyCapture.value = capture ? 1 : 0;
+      force = true;
+    }
     if (this.build && !force) { this.advanceLookup(); return true; }
     // Cloud to drift: broken cloud under an open sky (a closed deck's slow banks are left still: the rain's night, the
     // dearest frame, pays nothing for them).
@@ -378,6 +447,8 @@ void main() {
     n[10] = frame.skyGain * sunVisible * (1 - frame.cloud); n[11] = this.sunCap; n[12] = this.broken;
     n[13] = frame.alto; n[14] = frame.cirrus; n[15] = frame.rain; n[16] = frame.night;
     n[17] = Math.max(this.hold, 0); n[18] = frame.altoHorizon; n[19] = frame.skyGrade; n[20] = Math.max(this.deck, 0);
+    n[21] = Number(this.saddle) - Number(this.spa);
+    n[22] = cloudBearing(this.route);
     // (A whole draw still queued takes the newer state whole too.)
     const atOnce = force || this.immediate || !this.environmentTarget || Number.isFinite(this.whole);
     let others = atOnce || this.drawn[11] !== n[11] || this.drawn[12] !== n[12] ? Infinity : 0, held = 0;
@@ -400,11 +471,15 @@ void main() {
     if (holdOnly) { this.drawn[17] = n[17]!; this.drawn[19] = n[19]!; this.drawn[20] = n[20]!; } else this.drawn.set(n);
     this.lastBuild = now; this.drawnHold = n[17]!; this.drawnGrade = n[19]!; this.drawnDeck = n[20]!;
     const elevation = Math.asin(THREE.MathUtils.clamp(light.y, -1, 1));
+    this.drawnGlow = afterglowShare(frame, this.broken);
     // The scatter lookup only where a clear sky or the sun shows it.
     const lookup = !holdOnly && shown && !(Math.abs(elevation - this.lutElevation) < .009);
     // The drawing's uniforms (only the cubes read them: the sky on screen is the drawn cube until the swap).
     const u = this.uniforms;
     u.skyLight.value.copy(light).normalize();
+    u.skyDisc.value.copy(this.saddle ? PASS_SUN : u.skyLight.value);
+    u.skyBearing.value = n[22]!;
+    u.skyValley.value.set(Number(this.saddle), Number(this.spa));
     u.skyGain.value = shown ? frame.skyGain : 0;
     u.skyCloud.value = frame.cloud;
     u.skyBroken.value = this.broken > 0 ? 1 : 0;
@@ -612,8 +687,20 @@ void main() {
     const clear = Number.isFinite(this.lutElevation) ? 1 - frame.cloud : 0, glow = (1 + frame.cloud) * (1 - .5 * frame.night);
     // Toward the set sun the haze takes the held band's orange (HOLD_BAND_TINT), as the sky behind it.
     const band = toward ? Math.max(THREE.MathUtils.clamp(frame.skyHold / SKY_HOLD, 0, 1), frame.skyGrade) : 0;
-    return [0, 1, 2].map(c => ((d[i + c]! + d[up + c]!) * .5 * frame.skyGain * clear + frame.overcast[c]! * frame.cloud / 3 * 1.1
-      + frame.cityGlow[c]! * glow) * (1 + (HOLD_BAND_TINT[c]! - 1) * band)) as unknown as Rgb;
+    const air: [number, number, number] = [0, 0, 0];
+    for (let c = 0; c < 3; c++) {
+      air[c] = ((d[i + c]! + d[up + c]!) * .5 * frame.skyGain * clear + frame.overcast[c]! * frame.cloud / 3 * 1.1
+        + frame.cityGlow[c]! * glow) * (1 + (HOLD_BAND_TINT[c]! - 1) * band);
+    }
+    // As the sun comes up, the scatter lookup includes the bright aureole behind the bank. Scattering that
+    // full light again through the mist turned the far end of the road yellow and hid the skyline.
+    const light = afterglowShare(frame, this.broken) * THREE.MathUtils.smoothstep(frame.skyElevation, -.04, .01);
+    if (!light) return air;
+    const y = .2126 * air[0] + .7152 * air[1] + .0722 * air[2];
+    const tint = toward ? HAZE_ROSE : HAZE_VIOLET;
+    const level = y / (1 + y * (toward ? 1.8 : 2.6));
+    for (let c = 0; c < 3; c++) air[c] = THREE.MathUtils.lerp(air[c]!, tint[c]! * level, .84 * light);
+    return air;
   }
 
   /** Runs `draw` into the sky's own targets, leaving the renderer's target, clear, scissor and tone map as they were. */
@@ -633,6 +720,10 @@ void main() {
 
   /** The graduated filter's hold, grade and deck as drawn into the background (`visible`), or none (the environment). */
   private grads(visible: boolean): void {
+    // Include more of the low cloud bank in the pass reflection.
+    // Keep neutral skylight in the diffuse fill below the shop eaves.
+    const reflected = this.uniforms.skyValley.value.x > 0 ? .38 : .18;
+    this.uniforms.skyGlowShare.value = this.drawnGlow * (visible ? 1 : reflected);
     this.uniforms.skyHold.value = visible ? this.drawnHold : 0;
     this.uniforms.skyGrade.value = visible ? this.drawnGrade : 0;
     this.uniforms.skyDeck.value = visible ? this.drawnDeck : 0;
@@ -721,6 +812,7 @@ void main() {
 
   dispose(): void {
     this.renderer.domElement.removeEventListener?.('webglcontextrestored', this.restored);
+    this.uniforms.skyVolume.value.dispose();
     this.lut.dispose(); this.cloudLut.dispose(); for (const cube of this.cubes) cube.dispose(); this.environmentSource.dispose(); this.environmentTarget?.dispose();
     for (const target of this.filteredTargets) target?.dispose();
     this.fadeMesh.geometry.dispose(); (this.fadeMesh.material as THREE.Material).dispose();

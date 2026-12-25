@@ -105,8 +105,15 @@ class TraceContext {
   }
 }
 
-export function compileAudioSource(source: string): typeof GameAudio {
-  const dependencies: Record<string, unknown> = { './music-score': score, './music-synth': synth, './story-place-themes': places };
+// For the historical renderer, execute the exact synth source bound to
+// the export too. Only the manifest-verified fixture is passed here.
+export function compileAudioSource(source: string, historicalSynth?: string): typeof GameAudio {
+  let instruments = synth;
+  if (historicalSynth) {
+    const code = stripTypeScriptTypes(historicalSynth).replace(/^export /gm, '');
+    instruments = new Function(code + '\nreturn { DRUM_SENDS, drumKit, MusicEffects, patchSends, playVoice, saturation };')();
+  }
+  const dependencies: Record<string, unknown> = { './music-score': score, './music-synth': instruments, './story-place-themes': places };
   const javascript = stripTypeScriptTypes(source).replace(/^import \{([^}]+)\} from '([^']+)';$/gm,
     (_match, bindings: string, module: string) => {
       assert.ok(Object.hasOwn(dependencies, module), `Unqualified renderer dependency ${module}`);

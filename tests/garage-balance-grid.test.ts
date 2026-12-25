@@ -3,14 +3,18 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { DRIVER_SKILLS, NEUTRAL_STYLE } from '../src/game/drive/ai';
 import { driverStyle } from '../src/game/drive/drivers';
+import { arcadeDriveRace, localArcadeCourse } from '../src/game/drive/setup';
 import { GRID_LANES, PLAYER_SLOT, PRACTICE_NAMES, PRACTICE_SKILLS, garageRace } from '../src/game/garage-grid';
+import { practiceProbeSeed } from '../src/game/input-probe';
 import { CREW, RIVALS, CHAPTERS, chapterPosition, storyGrid } from '../src/game/story';
-import { PRACTICE_FIELDS, fieldRivals, newGarage, rivalBuild, storyRivals, tuneFor } from '../src/game/garage-tech';
+import { PRACTICE_FIELDS, STARTING_FUNDS, buildValue, fieldRivals, newGarage, practicePrizes, raceAward, rivalBuild, storyRivals, tuneFor } from '../src/game/garage-tech';
 import { pitBriefing } from '../src/game/story-pit';
 import { STOCK_TUNE } from '../src/game/tuned-engine';
 import { DriveStatus } from '../src/game/drive/race';
-import { cleanRun, laneShift, packSetup, raceSeed, storyGarage, watching, type GarageRun } from './helpers/garage-drivers';
-import { packGrid } from './helpers/garage-balance';
+import { watchingPlayer } from '../src/game/garage-feedback';
+import { cleanRun, laneShift, packSetup, raceSeed, storyGarage, type GarageRun } from './helpers/garage-drivers';
+import { packGrid, QUICK_PLAN } from './helpers/garage-balance';
+import { measurePractice, measureProgression } from './helpers/garage-practice';
 
 // The balance report is only worth its limits if the harness races what a player meets. Until December 2026 it raced
 // every rival with the neutral racecraft style and the same mistake dice in every race, while the game gave each its
@@ -20,6 +24,24 @@ import { packGrid } from './helpers/garage-balance';
 const arcade = CHAPTERS.filter(chapter => chapter.trackId !== undefined);
 const tuned = tuneFor(rivalBuild('power', 180000));
 
+test('stock and tuned cars share the 1986 road in every local field and Arcade chapter', () => {
+  for (const trackId of [0, 1, 2]) {
+    const road = localArcadeCourse(trackId);
+    assert.equal(road.periodWidths, true);
+    assert.ok(road.halfWidth.some(w => w !== road.halfWidth[0]));
+    for (const equal of [true, false]) {
+      for (const field of PRACTICE_FIELDS) {
+        const grid = garageRace({ field: field.id }, equal, tuned);
+        assert.equal(arcadeDriveRace(trackId, grid.tunes).course, road);
+      }
+      for (const chapter of arcade.filter(c => c.trackId === trackId)) {
+        const grid = garageRace({ story: chapterPosition(chapter.id) }, equal, tuned);
+        assert.equal(arcadeDriveRace(trackId, grid.tunes).course, road);
+      }
+    }
+  }
+});
+
 test('practice and story races put the right drivers and cars on the grid', () => {
   // main.ts needs a browser, so only its wiring is read: the grid from garageRace with the EQUAL CARS switch and the
   // garage's tune, and every part of the race (names, slot, rivals, cars, AI drivers) taken from that grid.
@@ -27,10 +49,26 @@ test('practice and story races put the right drivers and cars on the grid', () =
   assert.match(main, /const grid = imported \? null : garageRace\(storyRun !== null \? \{ story: storyRun \} : \{ field: raceField! \}, garageSave\.stock, garageTune\(garageSave\)\);/,
     'main.ts starts its practice and story races from garageRace');
   for (const use of ['raceNames = grid ? [...grid.names]', 'playerSlot = grid ? grid.playerSlot', 'raceRivals = grid ? [...grid.rivals]', 'const tunes = grid ? [...grid.tunes]',
-    'new DriveAI(grid ? grid.drivers : garageDrivers(raceNames, []), Math.floor(Math.random() * 0x100000000))',
-    // A fast-forward to the flag stops the clean-run bookkeeping for good (the harness's `watching`).
+    // A fresh seed for every race. Only the browser benchmark sets one, and only in practice (checked below).
+    'const seed = !imported && storyRun === null ? practiceProbeSeed() : undefined;',
+    'new DriveAI(grid ? grid.drivers : garageDrivers(raceNames, []), seed ?? Math.floor(Math.random() * 0x100000000))',
+    // A fast-forward to the flag stops the clean-run bookkeeping for good (the shared `watchingPlayer`).
     "while (tickDue(accumulated) && view === 'race' && !wreckFinish)"]) {
     assert.ok(main.includes(use), `main.ts races the grid it built: ${use}`);
+  }
+  // Outside an automated browser the benchmark's seed is ignored, so a player's race always rolls its own dice.
+  const probed = globalThis as { __soraInputProbe?: unknown };
+  const navigatorWas = Object.getOwnPropertyDescriptor(globalThis, 'navigator');
+  try {
+    assert.equal(practiceProbeSeed(), undefined);
+    probed.__soraInputProbe = Object.assign([], { practiceSeed: 7 });
+    for (const [webdriver, seed] of [[false, undefined], [true, 7]] as const) {
+      Object.defineProperty(globalThis, 'navigator', { configurable: true, value: { webdriver } });
+      assert.equal(practiceProbeSeed(), seed, `webdriver ${webdriver}`);
+    }
+  } finally {
+    delete probed.__soraInputProbe;
+    if (navigatorWas) Object.defineProperty(globalThis, 'navigator', navigatorWas); else Reflect.deleteProperty(globalThis, 'navigator');
   }
   // Practice: the crew, YOU in slot 6 and the guest; the field's rivals at their skills in their cars, each driver as
   // its named self.
@@ -117,13 +155,77 @@ test('every harness race rolls its own AI dice, and the same race rolls the same
   assert.equal(seeds.size, 3 * 3 * 32, 'a different seed for every track, slot and run');
 });
 
-test('the harness pays the clean-run bonus by the game’s rule', () => {
-  const run = (impacts: number, offroad: number) => ({ ticks: 0, wrecked: false, damage: 0, impacts, offroad, place: 1, field: [], places: [] }) satisfies GarageRun;
+test('the story harness pays the clean-run bonus by the game’s rule', () => {
+  const run = (impacts: number, offroad: number) => ({ ticks: 0, finished: true, wrecked: false, damage: 0, impacts, offroad, place: 1, field: [], places: [] }) satisfies GarageRun;
   assert.deepEqual([cleanRun(run(0, 0)), cleanRun(run(0, 30)), cleanRun(run(0, 31)), cleanRun(run(1, 0))], [true, true, false, false]);
   // It counts the ticks main.ts's race loop counts, judged before each step: while racing (the step the clock runs out
   // on included), then 90 ticks after a wreck and 60 after the flag, a fractional finish time counted as the game does.
   const car = (status: DriveStatus, at = 0) => ({ status, wreckTick: status === DriveStatus.Wrecked ? at : -1, finishTime: status === DriveStatus.Finished ? at : 0 });
-  assert.deepEqual([watching(car(DriveStatus.Racing), 5400), watching(car(DriveStatus.TimedOut), 5400)], [true, false]);
-  assert.deepEqual([89, 90].map(after => watching(car(DriveStatus.Wrecked, 100), 100 + after)), [true, false]);
-  assert.deepEqual([59, 59.5, 60].map(after => watching(car(DriveStatus.Finished, 100.25), 100.25 + after)), [true, true, false]);
+  assert.deepEqual([watchingPlayer(car(DriveStatus.Racing), 5400), watchingPlayer(car(DriveStatus.TimedOut), 5400)], [true, false]);
+  assert.deepEqual([89, 90].map(after => watchingPlayer(car(DriveStatus.Wrecked, 100), 100 + after)), [true, false]);
+  assert.deepEqual([59, 59.5, 60].map(after => watchingPlayer(car(DriveStatus.Finished, 100.25), 100.25 + after)), [true, true, false]);
+});
+
+test('practice comparisons cover every fork, match local steering to the driver and exclude unfinished prizes', async () => {
+  const unique = new Set<string>();
+  const rows = await measurePractice({ ...QUICK_PLAN, fields: [0, 1, 2] }, async jobs => jobs.map(job => {
+    assert.ok(job.kind === 'pack');
+    assert.equal(job.slot, PLAYER_SLOT);
+    assert.equal(job.playerSteering, job.profile === 'regular');
+    assert.equal(job.measureSectors, true);
+    if (job.field === 'club') assert.ok(buildValue(job.parts) <= STARTING_FUNDS);
+    else if (job.profile === 'pro' && job.seed === 0) {
+      assert.equal(job.parts.length, 16);
+      unique.add(JSON.stringify(tuneFor(job.parts)));
+    }
+    // One perfect finish, one partial bonus, and a DNF that must earn no sectors or prize.
+    // Give the old all-or-nothing rule the opposite answer in both finished races.
+    return { ticks: 100, finished: job.seed !== 2, wrecked: job.seed === 2, damage: 0, impacts: job.seed === 0 ? 1 : 0,
+      cleanSectors: job.seed === 1 ? 1 : 4, place: 1, field: Array(8).fill(100), places: [] };
+  }));
+  assert.equal(unique.size, 16);
+  for (const trackId of [0, 1, 2]) {
+    const track = rows.filter(r => r.trackId === trackId);
+    assert.equal(track.filter(r => r.profile === 'pro').length, 16);
+    for (const row of track) {
+      assert.deepEqual([row.races, row.wins, row.podiums], [3, 2, 2]);
+      assert.deepEqual([row.sectorsPerRace, row.withBonus, row.perfect], [1.67, 2, 1]);
+      const prize = practicePrizes(row.field, trackId);
+      const partial = raceAward(newGarage(), { place: 1, cars: 8, field: row.field, trackId, finished: true, clean: false, cleanSectors: 1 });
+      assert.equal(row.yenPerRace, Math.round((prize.win + prize.clean + partial.total) / 3));
+    }
+  }
+});
+
+test('progression carries cash and promotions between visits, and gives nothing for a ranked DNF', async () => {
+  const rows = await measureProgression(QUICK_PLAN, async jobs => jobs.map(job => {
+    assert.ok(job.kind === 'pack' && job.playerSteering && job.measureSectors);
+    const index = job.seed % 100;
+    assert.equal(job.field, ['club', 'club', 'touge', 'championship'][index] ?? 'legends');
+    if (index === 0) assert.ok(buildValue(job.parts) <= STARTING_FUNDS);
+    if (index === 11) assert.ok(buildValue(job.parts) > STARTING_FUNDS);
+    return { ticks: 100, finished: index > 0, wrecked: index === 0, damage: 0, impacts: 0,
+      cleanSectors: 2, place: index === 5 || index === 6 ? 8 : 1, field: Array(8).fill(100), places: [] };
+  }));
+  assert.equal(rows.length, 6);
+  for (const row of rows) {
+    assert.deepEqual([row.races, row.podiums, row.wins, row.last, row.longest, row.legends], [12, 9, 9, 2, 2, 4]);
+    const expected = PRACTICE_FIELDS.reduce((sum, field) => {
+      const { win, clean } = practicePrizes(field.id, row.trackId);
+      return sum + (field.id === 'legends' ? 6 * win + 2 * win / 4 + 8 * clean / 2 : win + clean / 2);
+    }, 0);
+    assert.equal(row.earned, expected);
+  }
+});
+
+test('a driver can revisit a lower field and return on a podium without unlocking it again', async () => {
+  const fields = ['club', 'touge', 'championship', 'touge', 'touge', 'championship', 'legends', 'legends'];
+  const rows = await measureProgression(QUICK_PLAN, async jobs => jobs.map(job => {
+    assert.ok(job.kind === 'pack');
+    const i = job.seed % 100;
+    assert.equal(job.field, fields[i] ?? 'legends');
+    return { ticks: 100, finished: i !== 6, wrecked: i === 6, damage: 0, impacts: 0, cleanSectors: 1,
+      place: [1, 2, 8, 4, 3, 1, 8][i] ?? 1, field: Array(8).fill(100), places: [] };
+  }), true);
+  for (const row of rows) assert.equal(row.legends, 6);
 });

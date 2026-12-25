@@ -1,3 +1,6 @@
+import { fixturePqKey } from './helpers/peer-pq';
+import { stockFixture } from './helpers/stock-proof';
+import { stockRecordDigest, unpackStock } from '../src/chain/stock-wire';
 import { admissionCommitment, certificateContext, certificateScope, keyBytes, outcomeCommitment, prepareRaceTranscript } from '../src/chain/certificates.ts';
 import { settlementResult } from '../src/chain/history';
 import { currentGameFixtures, currentGameProofFixtures } from '../scripts/lib/current-game-fixtures.mjs';
@@ -8,11 +11,10 @@ import { readFileSync } from 'node:fs';
 import { ed25519 } from '@noble/curves/ed25519';
 import { encodeGameCertificateFrameV1, formatGameCommitmentLiteralV1 } from '@iroha/iroha-js/game-certificates';
 import { gameHashLiteralV1, encodeGameValueV1, decodeGameValueV1 } from '@iroha/iroha-js/game';
-import type { ExecutionProofEnvelopeV1, GameOutcomeV1, GameSessionRecordV1 } from '@iroha/iroha-js/game';
-import { encodeRaceValueV1, decodeRaceFrameV1, raceInputPayloadV1 } from '@iroha/iroha-js/race';
-import type { RaceReplayV1, RaceProverRequestV1, RaceProofPayloadV1 } from '@iroha/iroha-js/race';
+import { encodeRaceValueV1, decodeRaceValueV1, raceInputPayloadV1 } from '@iroha/iroha-js/race';
+import type { RaceReplayV1 } from '@iroha/iroha-js/race';
 import { RaceChainClient } from '../src/chain/client';
-import { assertSameRaceTerms, joinRace, raceInvitation, parseRaceRecord, nativeTrack, raceContext, raceOutcome, parsePayoutClaims, claimRacePayout } from '../src/chain/races';
+import { assertSameRaceTerms, joinRace, stockAdmissionData, raceInvitation, parseRaceRecord, nativeTrack, raceContext, raceOutcome, parsePayoutClaims, claimRacePayout } from '../src/chain/races';
 import type { RaceRecord } from '../src/chain/races';
 import { buildRaceProverRequest, nativeRaceResult, parseRaceProofBundle, raceProofSourceMatches, assertRaceProofSourceUnchanged } from '../src/chain/proof';
 import { createRace } from '../src/game/engine';
@@ -77,22 +79,31 @@ test('endpoint readiness matches the exact profile without qualifying the local 
   const old = make({ version: 1, enabled: true, network_id: networkId, proof_qualified: true }); await old.probe(); assert.equal(old.canStake, false);
 });
 
-test('private admission signs the typed session, manifest, wallet, input key and application data', () => {
+test('private admission signs the typed session, manifest, wallet, both gameplay keys and car', () => {
   const join = byName('JoinGameSessionV1'), wallet = byName('GameAdmissionBodyV1').participants[0].account;
   const inviteKey = new Uint8Array(32).fill(9), publicHex = join.input_key.slice(6).toLowerCase();
-  const signature = raceInvitation(networkId, join.session_id, join.expected_manifest_commitment, wallet, publicHex, 0, inviteKey);
-  const body = { manifest: join.expected_manifest_commitment, wallet, input_key: keyBytes(join.input_key), application_data: Uint8Array.of(0), resources: [] };
+  const keys = { publicKeyHex: publicHex, pqKeyHex: fixturePqKey(0) };
+  const applicationData = stockAdmissionData(0, keys.pqKeyHex);
+  assert.equal(applicationData.length, 1953);
+  assert.equal(Buffer.from(applicationData.slice(1)).toString('hex'), keys.pqKeyHex);
+  const signature = raceInvitation(networkId, join.session_id, join.expected_manifest_commitment, wallet, keys, 0, inviteKey);
+  const body = { manifest: join.expected_manifest_commitment, wallet, input_key: keyBytes(join.input_key), application_data: Uint8Array.from(applicationData), resources: [] };
   const verify = (context = certificateContext(networkId, join.session_id), value = body) => ed25519.verify(Buffer.from(signature, 'hex'), encodeGameCertificateFrameV1(context, 106, value), ed25519.getPublicKey(inviteKey), { zip215: false });
   assert.equal(verify(), true);
-  assert.equal(verify(undefined, { ...body, application_data: Uint8Array.of(1) }), false);
+  assert.equal(verify(undefined, { ...body, application_data: Uint8Array.from(stockAdmissionData(1, keys.pqKeyHex)) }), false);
+  assert.equal(verify(undefined, { ...body, application_data: Uint8Array.from(stockAdmissionData(0, fixturePqKey(1))) }), false);
+  assert.equal(verify(undefined, { ...body, application_data: Uint8Array.of(0) }), false);
   assert.equal(verify(undefined, { ...body, manifest: commitment(42) }), false);
   assert.equal(verify(certificateContext(networkId, hash(43))), false);
   const terms = { race_id: join.session_id, manifest_commitment: join.expected_manifest_commitment, asset_definition: join.expected_asset_definition, stake: join.expected_stake };
-  const instruction = joinRace(terms, publicHex, 0, signature) as { JoinGameSessionV1: object };
+  const instruction = joinRace(terms, keys, 0, signature) as { JoinGameSessionV1: object };
   assert.ok(instruction.JoinGameSessionV1);
   assert.deepEqual(decodeGameValueV1('JoinGameSessionV1', encodeGameValueV1('JoinGameSessionV1', instruction.JoinGameSessionV1)), instruction.JoinGameSessionV1);
-  assert.throws(() => joinRace(terms, publicHex, 6), /skin/);
-  assert.deepEqual(instruction.JoinGameSessionV1, { ...join, application_data: [0], resources: [], invitation: signature });
+  assert.throws(() => joinRace(terms, keys, 6), /skin/);
+  for (const pqKeyHex of ['', '00'.repeat(1952), keys.pqKeyHex.slice(2), keys.pqKeyHex.toUpperCase()]) {
+    assert.throws(() => joinRace(terms, { ...keys, pqKeyHex }, 0), /ML-DSA-65/);
+  }
+  assert.deepEqual(instruction.JoinGameSessionV1, { ...join, application_data: applicationData, resources: [], invitation: signature });
 });
 
 test('public technical-win replay keeps its unfinished sole survivor', () => {
@@ -103,33 +114,40 @@ test('public technical-win replay keeps its unfinished sole survivor', () => {
   assert.ok(result.standings.every(car => car.finish_tick === null));
 });
 
-test('fresh native proof retains the complete source, accepted history and economic outcome', () => {
+test('obsolete native STARK records and proof envelopes cannot enter the Stock verifier', () => {
   const native = currentGameProofFixtures();
   const row = (name: string) => {
     const value = native.vectors.find(v => v.name === name);
     assert.ok(value, `required genuine native row ${name}`);
-    return value;
+    return value.value;
   };
-  const source = row('RaceProverRequestV1').value as RaceProverRequestV1;
-  const raw = structuredClone(row('GameSessionRecordV1').value) as GameSessionRecordV1;
-  const proof = row('ExecutionProofEnvelopeV1').value as ExecutionProofEnvelopeV1;
-  const outcome = row('GameOutcomeV1').value as GameOutcomeV1;
-  const payload = decodeRaceFrameV1('RaceProofPayloadV1', Uint8Array.from(proof.proof_bytes)) as RaceProofPayloadV1;
-  const { replay, history_evidence: evidence, observation_height: observationHeight } = source;
-  assert.equal(raw.profile_id, profileId, 'fresh native proof must match the compiled frontend profile');
-  assert.equal(raw.network_id, native.network_id);
+  const { record } = stockFixture();
+  const proof = row('ExecutionProofEnvelopeV1'), outcome = row('GameOutcomeV1');
+  assert.notEqual(proof.profile_id, profileId);
+  assert.throws(() => parseRaceRecord(row('GameSessionRecordV1')), /profile/);
+  assert.throws(() => parseRaceProofBundle({ proof, outcome }, record), /Stock payload size|different profile/);
+  assert.throws(() => parseRaceProofBundle(proof, record), /settlement bundle/);
+});
+
+test('Stock proof retains the complete source, accepted history and terminal awards', () => {
+  const { source: raw, proof, outcome, replay, evidence, signatures } = stockFixture();
+  const observationHeight = 100;
+  assert.equal(raw.profile_id, profileId);
   const state = simulateNativeReplay(replay), result = nativeRaceResult(state);
-  assert.equal(state.tick, 6); assert.equal(raw.next_tick, 12);
-  assert.deepEqual(result.winners, []);
-  assert.ok(result.standings.every(car => car.finish_tick === null && car.dnf_tick === 6));
-  assert.equal(evidence.transcript.batches.length, 2);
-  assert.deepEqual(evidence.transcript.batches[1]!.inputs, [[], []], 'postterminal removed slots remain explicit');
+  assert.equal(state.tick, 6); assert.equal(raw.next_tick, 18);
+  assert.deepEqual(result.winners, [0]);
+  assert.deepEqual(result.standings.map(car => car.dnf_tick), [null, 6]);
+  assert.deepEqual(raw.participants.map(p => p.dnf_at_tick), [12, 6]);
+  assert.equal(evidence.transcript.batches.length, 3);
+  assert.deepEqual(evidence.transcript.batches[2]!.inputs, [[], []], 'postterminal removed slots remain explicit');
   const economic = settlementResult(result, raw.next_tick, evidence.transcript);
-  assert.equal(economic.physical_terminal_tick, 6); assert.equal(economic.accepted_through_tick, 12);
+  assert.equal(economic.physical_terminal_tick, 6); assert.equal(economic.accepted_through_tick, 18);
   assert.deepEqual(raceOutcome(economic), outcome);
-  assert.deepEqual(payload.history_evidence, evidence);
-  assert.equal(payload.accepted_through_tick, raw.next_tick);
-  const record: RaceRecord = parseRaceRecord(raw, native.network_id, raw.session_id);
+  const record: RaceRecord = parseRaceRecord(raw, raw.network_id, raw.session_id);
+  const digest = stockRecordDigest(encodeGameValueV1('GameSessionRecordV1', raw));
+  assert.equal(Buffer.from(digest).toString('hex').toUpperCase(), proof.statement.source_record_binding.bytes);
+  const payload = unpackStock(record, Uint8Array.from(proof.proof_bytes), digest);
+  assert.deepEqual(payload, { replay, evidence, signatures });
   const context = raceContext(record);
   assert.equal(outcomeCommitment(context, outcome), proof.statement.outcome_commitment);
   assert.equal(prepareRaceTranscript(context, evidence.transcript, raw.next_tick, raw.participants.length).acceptedRoot(), proof.statement.transcript_root);
@@ -148,7 +166,7 @@ test('fresh native proof retains the complete source, accepted history and econo
   assert.throws(() => parseRaceRecord({ ...raw, terminal_at_height: 151 }), /Terminal height/);
   assert.throws(() => parseRaceRecord({ ...raw, phase: { kind: 'settled', value: null }, terminal_at_height: null }), /Terminal height/);
   assert.equal(parseRaceRecord({ ...raw, phase: { kind: 'settled', value: null }, terminal_at_height: '151', result: outcome, verification_id: hash(33) }).terminal_at_height, '151');
-  const replacement = { ...raw, participants: raw.participants.map((p, i) => ({ ...p, application_data: [i + 1] })) };
+  const replacement = { ...raw, participants: raw.participants.map((p, i) => ({ ...p, application_data: stockAdmissionData(i + 1, fixturePqKey(i)) })) };
   replacement.admission_commitment = admissionCommitment(raw.network_id, raw.session_id, { version: 1, participants: replacement.participants.map(({ account, input_key, application_data }) => ({ account, input_key, application_data })), wagers: [], resources: [] });
   assert.throws(() => assertSameRaceTerms(record, parseRaceRecord(replacement)), /Immutable session terms/);
   assert.doesNotThrow(() => assertSameRaceTerms(record, { ...record, participants: record.participants.map(p => ({ ...p, dnf_at_tick: 60 })) }));
@@ -158,7 +176,8 @@ test('fresh native proof retains the complete source, accepted history and econo
   assert.equal(request.source_record.liability, raw.liability);
   assert.equal(String(request.observation_height), String(observationHeight));
   assert.equal(request.source_record.session_id, raw.session_id); assert.equal(request.source_record.manifest_commitment, raw.manifest_commitment);
-  assert.equal(Buffer.from(encodeRaceValueV1('RaceProverRequestV1', request)).toString('hex').toUpperCase(), row('RaceProverRequestV1').encoded_hex);
+  const requestBytes = encodeRaceValueV1('RaceProverRequestV1', request);
+  assert.deepEqual(encodeRaceValueV1('RaceProverRequestV1', decodeRaceValueV1('RaceProverRequestV1', requestBytes)), requestBytes);
   const rewritten = structuredClone(record.source_record);
   rewritten.checkpoint!.checkpoint.transcript_root = commitment(31);
   assert.throws(() => buildRaceProverRequest(rewritten, replay, observationHeight, evidence), /rewrites/);
@@ -195,16 +214,21 @@ test('fresh native proof retains the complete source, accepted history and econo
     const changed = structuredClone(record.source_record); edit(changed);
     const current = parseRaceRecord(changed);
     assert.equal(raceProofSourceMatches(loaded, current), false);
+    assert.throws(() => parseRaceProofBundle({ proof, outcome }, current), /Stale Stock/);
     assert.throws(() => assertRaceProofSourceUnchanged(loaded, current), /complete session record changed/);
     assert.deepEqual(current.admission_commitment, record.admission_commitment);
     assert.deepEqual(current.manifest_commitment, record.manifest_commitment);
     assert.deepEqual(current.dispute_commitment, record.dispute_commitment);
   }
   assert.deepEqual(record.source_record, sourceBefore, 'source pinning does not mutate the endpoint record');
-  // Deliberately corrupted derivative, never genuine-proof evidence: browser
-  // structure checks cannot authenticate the claimed native record binding.
   const otherBinding = { ...proof, statement: { ...proof.statement, source_record_binding: { bytes: '0100000000000000'.repeat(6) } } };
-  assert.equal(parseRaceProofBundle(otherBinding, record).sourceRecordHex, loaded.sourceRecordHex);
+  assert.throws(() => parseRaceProofBundle({ proof: otherBinding, outcome }, record), /Stale Stock/);
+  assert.throws(() => parseRaceProofBundle({ proof, outcome: { ...outcome, winner_slots: [] } }, record), /awards/);
+  const settled = { ...raw, phase: { kind: 'settled', value: null }, terminal_at_height: '151', verification_id: hash(33) };
+  const lateRefund = raceOutcome({ ...economic, winners: [], standings: economic.standings.map(car => ({ ...car, dnf_tick: car.dnf_tick ?? 12 })) });
+  assert.throws(() => parseRaceRecord({ ...settled, result: lateRefund }), /consensus removal times/);
+  const staleResult = raceOutcome({ ...economic, accepted_through_tick: 12 });
+  assert.throws(() => parseRaceRecord({ ...settled, result: staleResult }), /frontier differs/);
 });
 
 test('RaceV1 outcomes exclude forfeits from finish and distance awards', () => {

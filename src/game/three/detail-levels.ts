@@ -59,6 +59,12 @@ export function detailLevels(geometry: THREE.BufferGeometry): readonly DetailLev
   return levelsOf.get(geometry)?.levels;
 }
 
+/** Read the packed ranges during preparation without replacing the source
+ * index still in use by the shadow and damage bakers. */
+export function detailIndex(geometry: THREE.BufferGeometry): THREE.BufferAttribute | null {
+  return levelsOf.get(geometry)?.pendingIndex ?? geometry.index;
+}
+
 /**
  * Append simplified levels to `geometry`'s index buffer (once; later calls return the same answer). The draw range
  * is set to the full mesh, so a mesh without `selectDetailByScreen` draws exactly what it drew before. False when the
@@ -115,6 +121,27 @@ export async function addDetailLevels(geometry: THREE.BufferGeometry, options: {
 
 const bounds = new THREE.Sphere(), eye = new THREE.Vector3(), buffer = new THREE.Vector2();
 
+/** A locally refined surface keeps the source vertices first. Reuse the
+ * existing index ranges for every wider view, with the estimated extra
+ * error of reverting to the old surface. Neither source buffer changes. */
+export function prependDetailLevel(source: THREE.BufferGeometry, refined: THREE.BufferGeometry, error: number) {
+  const prior = levelsOf.get(source);
+  const old = prior?.pendingIndex ?? source.index!;
+  const close = refined.index!;
+  const Index = refined.getAttribute('position').count<=65536 ? Uint16Array : Uint32Array;
+  const indices = new Index(close.count+old.count);
+  indices.set(close.array);
+  indices.set(old.array,close.count);
+  const packed = new THREE.BufferAttribute(indices,1);
+  refined.setIndex(packed);
+  refined.setDrawRange(0,close.count);
+  sourceCounts.set(packed,close.count);
+  const ranges = prior?.levels ?? [{ start:0, count:old.count, error:0 }];
+  const levels = [{ start:0, count:close.count, error:0 },
+    ...ranges.map(level => ({start:level.start+close.count,count:level.count,error:level.error+error}))];
+  levelsOf.set(refined,{levels:Object.freeze(levels)});
+}
+
 function detailForDraw(geometry: THREE.BufferGeometry) {
   const detail = levelsOf.get(geometry);
   if (detail?.pendingIndex) {
@@ -138,7 +165,9 @@ export function levelForView(levels: readonly DetailLevel[], object: THREE.Mesh,
   bounds.copy(sphere).applyMatrix4(object.matrixWorld);
   eye.setFromMatrixPosition(camera.matrixWorld);
   const distance = Math.max(eye.distanceTo(bounds.center) - bounds.radius, perspective.near);
-  const pixelsPerUnit = height * perspective.zoom / (2 * Math.tan(THREE.MathUtils.degToRad(perspective.fov) / 2) * distance)
+  // CubeCamera uses a negative FOV to orient each face. A negative
+  // pixel error would accept even the coarsest model directly at the lens.
+  const pixelsPerUnit = height * perspective.zoom / (2 * Math.tan(THREE.MathUtils.degToRad(Math.abs(perspective.fov)) / 2) * distance)
     * object.matrixWorld.getMaxScaleOnAxis();
   let chosen = full;
   // Indexed (round 27, FRAME second pass): for-of over the frozen list made an iterator a draw, 8 KB a frame at the hero.

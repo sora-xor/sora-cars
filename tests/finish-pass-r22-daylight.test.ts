@@ -75,9 +75,10 @@ test('round twenty-two: the world builds the rail as before and drives only the 
   const world = await source('game/three/world.ts');
   // The posts and the beam are built on one steel material, as they were.
   assert.match(world, /const railMaterial = new THREE\.MeshStandardMaterial\(\{ color: '#727b80', roughness: 0\.55, metalness: 0\.65 \}\);/);
-  assert.match(world, /this\.posts = new THREE\.InstancedMesh\(new THREE\.BoxGeometry\(0\.12, 0\.85, 0\.13\), railMaterial, 200\);/);
+  assert.match(world, /this\.posts = new THREE\.InstancedMesh\(new THREE\.BoxGeometry\(0\.12, 0\.85, 0\.13\), railMaterial, 208\);/);
   assert.match(world, /this\.rails = new THREE\.InstancedMesh\(guardrailGeometry\(\), railMaterial, 200\);/);
   assert.match(world, /this\.railBeam = new THREE\.MeshStandardMaterial\(\{ \.\.\.RAIL_STEEL \}\);/);
+  assert.match(world, /this\.railBeam\.emissive\.setHex\(iroha \? 0xb4a59a : 0\)/, 'the silver finish resets on leaving Irohazaka');
   // On by default; 0 is the A/B value. Set where the light is, from the golden hours and the sunrise.
   assert.match(world, /\n  railDay = 1;\n/);
   assert.match(world, /setRailBeam\(this\.rails, this\.posts\.material as THREE\.Material, this\.railBeam, this\.railDay \* railDayShare\(golden, sunrise\)\);/);

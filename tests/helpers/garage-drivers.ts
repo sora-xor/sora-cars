@@ -3,6 +3,8 @@ import {
   type FieldId, type GarageSave, type PartAudience, type TechNode,
 } from '../../src/game/garage-tech';
 import { CONTROL } from '../../src/game/rules';
+import { watchingPlayer } from '../../src/game/garage-feedback';
+import { PracticeSectors } from '../../src/game/practice-sectors';
 import { GRID_LANES, garageRace, type GarageRace } from '../../src/game/garage-grid';
 import { CHAPTERS, chapterPosition, storyObjectiveMet } from '../../src/game/story';
 import { nextPick } from '../../src/game/story-pit';
@@ -176,12 +178,15 @@ function driver(profile: DriverProfile, slot: number, seed: number, ai: DriveAI)
 export interface GarageRun {
   /** Race time in ticks. A wreck or a timeout counts as the time limit plus the distance left at stock top speed. */
   readonly ticks: number;
+  readonly finished: boolean;
   readonly wrecked: boolean;
   readonly damage: number;
-  /** Rail, car and sign hits above 4 m/s of delta-v, as the clean-run bonus counts them. */
+  /** Rail, car and sign hits above 4 m/s of delta-v, as the story clean bonus counts them. */
   readonly impacts: number;
   /** Ticks more than 6 m off the road's centre line while the game watches the race (pack races only). */
   readonly offroad?: number;
+  /** Sectors driven cleanly, recorded only by the practice comparison. */
+  readonly cleanSectors?: number;
   readonly place: number;
   /** Every car's race time and place, by slot: final only when the race ran to the end. */
   readonly field: readonly number[];
@@ -193,7 +198,7 @@ function raceTicks(race: DriveRace, slot: number): number {
 }
 function finish(race: DriveRace, slot: number, impacts: number): GarageRun {
   const car = race.cars[slot]!, places = race.ranking();
-  return { ticks: raceTicks(race, slot), wrecked: car.status === DriveStatus.Wrecked, damage: car.damage.total, impacts,
+  return { ticks: raceTicks(race, slot), finished: car.status === DriveStatus.Finished, wrecked: car.status === DriveStatus.Wrecked, damage: car.damage.total, impacts,
     place: places[slot]!, field: race.cars.map(other => raceTicks(race, other.slot)), places };
 }
 
@@ -234,38 +239,31 @@ export function packSetup(trackId: number, profile: DriverProfile, seed: number,
   const own: DriverSkill = { ...DRIVER_SKILLS[profile === 'rookie' || profile === 'regular' ? 'club' : profile], lane: GRID_LANES[slot]! + laneShift(seed) };
   return { slot, tunes: grid.tunes, drivers: grid.drivers.map((driver, index) => index === slot ? own : driver), aiSeed: raceSeed(trackId, slot, seed) };
 }
-/** Ticks after a wreck, and after the flag, for which the game keeps watching the player's race before the rest of the
- * field is run to the flag at once (main.ts): impacts and time off the road count only while it watches. */
-const WATCH_AFTER_WRECK = 90, WATCH_AFTER_FLAG = 60;
-/** Whether the game's race loop (main.ts) steps the next tick with the clean-run bookkeeping (`trackPlayer`), judged as
- * it judges it, before the step: the player still racing, or less than 90 ticks after a wreck or 60 after the flag. The
- * step on which the clock runs out is watched too: the game counts it before it sees that the race is over. */
-export const watching = (car: { readonly status: DriveStatus; readonly wreckTick: number; readonly finishTime: number }, tick: number): boolean =>
-  car.status === DriveStatus.Racing || car.status === DriveStatus.Wrecked && tick - car.wreckTick < WATCH_AFTER_WRECK
-  || car.status === DriveStatus.Finished && tick - car.finishTime < WATCH_AFTER_FLAG;
-/** Off the road, as the clean-run rule counts it: more than 6 m from the road's centre line (main.ts `trackPlayer`). */
-const OFFROAD_METRES = 6;
-
 /** An eight-car garage race on `grid`: a practice field or story chapter as the game builds it, the test car in the
  * grid's player slot. It runs until the test car is done, unless `full` asks for every car's finish (for a place that
- * holds: a wrecked car drops behind every car still running). */
-export function packRace(trackId: number, profile: DriverProfile, seed: number, grid: GarageRace, full = false): GarageRun {
+ * holds: a wrecked car drops behind every car still running). Only the player steering comparison
+ * opts into the local player slot. Keep the reference runs on the same controls as the other cars. */
+export function packRace(trackId: number, profile: DriverProfile, seed: number, grid: GarageRace, full = false, playerSteering = false, measureSectors = false): GarageRun {
   const { slot, tunes, drivers, aiSeed } = packSetup(trackId, profile, seed, grid);
-  const race = arcadeDriveRace(trackId, tunes);
+  const race = arcadeDriveRace(trackId, tunes, undefined, playerSteering ? slot : undefined);
   const ai = new DriveAI(drivers, aiSeed);
   const drive = driver(profile, slot, seed, ai);
+  const sectors = measureSectors ? new PracticeSectors() : undefined;
   let impacts = 0, offroad = 0;
   while (!race.done && (full || race.cars[slot]!.status === DriveStatus.Racing)) {
-    const watched = watching(race.cars[slot]!, race.tick);
+    const watched = watchingPlayer(race.cars[slot]!, race.tick);
+    // Include the tick that crosses the finish, excluding post-flag collisions.
+    const recordSector = sectors && race.cars[slot]!.status === DriveStatus.Racing;
     race.step(race.cars.map(car => car.slot === slot ? drive(race) : ai.control(race, car.slot)));
     if (!watched) continue;
     const me = race.cars[slot]!;
+    if (recordSector) sectors.recordDrive(race, slot);
     impacts += race.events.filter(event => event.slot === slot && (event.kind === 'wall' || event.kind === 'car' || event.kind === 'prop') && event.strength > 4).length;
-    if (me.status !== DriveStatus.Finished && Math.abs(me.d) > OFFROAD_METRES) offroad++;
+    if (me.status !== DriveStatus.Finished && me.offroad) offroad++;
   }
-  return { ...finish(race, slot, impacts), offroad };
+  return { ...finish(race, slot, impacts), offroad, ...(sectors && { cleanSectors: sectors.clean }) };
 }
-/** The clean-run bonus's rule (main.ts): no impacts, and at most a second off the road. */
+/** The story clean bonus's rule (main.ts): no impacts, and at most a second off the road. */
 export const cleanRun = (run: GarageRun): boolean => run.impacts === 0 && (run.offroad ?? 0) <= 30;
 
 /** A part's prerequisites, taking the first option wherever a fork must be owned. */
@@ -301,7 +299,7 @@ export const storyGarage = (chapter: number, equalCars: boolean, tune: CarTune):
 export function storyRace(chapter: number, profile: DriverProfile, tune: CarTune, seed = 0, equalCars = false): { run: GarageRun; cleared: boolean } {
   const index = chapterPosition(chapter);
   const run = packRace(CHAPTERS[index]!.trackId!, profile, seed, storyGarage(chapter, equalCars, tune), true);
-  return { run, cleared: storyObjectiveMet(index, run.place, run.places[7]) };
+  return { run, cleared: run.finished && storyObjectiveMet(index, run.place, run.places[7]) };
 }
 
 /** How a player spends at each pre-race garage: the crew's picks, nothing at all,
@@ -327,9 +325,9 @@ export function storyCampaign(profile: DriverProfile, seed: number, policy: Spen
     while (!cleared && races < limit) {
       save = shop(save, chapter.trackId, policy);
       const run = packRace(chapter.trackId, profile, seed * 1000 + chapter.id * 20 + races, storyGarage(chapter.id, save.stock, garageTune(save)), true);
-      cleared = storyObjectiveMet(index, run.place, run.places[7]);
+      cleared = run.finished && storyObjectiveMet(index, run.place, run.places[7]);
       if (!races) leads.push(Math.min(run.field[5]!, run.field[7]!) - run.ticks);
-      save = applyAward(save, raceAward(save, { place: run.place, cars: 8, field: null, chapter: chapter.id, objective: cleared, clean: cleanRun(run) }), chapter.id);
+      save = applyAward(save, raceAward(save, { place: run.place, finished: run.finished, cars: 8, field: null, chapter: chapter.id, objective: cleared, clean: cleanRun(run) }), chapter.id);
       races++;
     }
     tries.push(cleared ? races : limit + 1);

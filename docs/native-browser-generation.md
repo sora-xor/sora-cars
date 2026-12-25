@@ -1,8 +1,16 @@
 # Native browser artifact regeneration
 
-Stock and Touring browser kernels and reference fixtures must come from the current pinned native CLI, with its embedded complete verifier source inventory matching the selected checkout. Hand-editing hashes does not update the compiled relation or establish provenance. Each computation has its own exports covering three tracks and every 2–8-player grid; they do not qualify a proof, fund a session or deploy anything.
+## Stock settlement identity
 
-The application SDK dependency and parity tests use `../iroha-sora-cars-native`. Both Stock and Touring source checks accept an explicitly absolute `SORA_CARS_IROHA_ROOT` override through [native-source-root.mjs](../scripts/lib/native-source-root.mjs); there is no fallback to the maintained `../iroha` checkout. The generation command requires the root explicitly, along with an independently recorded CLI digest.
+The live browser reads the Stock settlement profile from [stock-profile.json](../src/game/generated/stock-profile.json). The [profile generator](../scripts/stock-profile.mjs) commits to the Stock replay verifier, the selected integer simulation source and the road tables. SHA3-384 binds the source inventory. The first 32 bytes with the Iroha hash marker identify the profile in the registry. The full commitment binds the [settlement verification](game-terminal-history.md).
+
+Run `node scripts/stock-profile.mjs` to check the generated file. After reviewing a verifier change, regenerate with `node scripts/stock-profile.mjs --write` and rerun the browser and native tests. Generation leaves cryptographic qualification disabled. The profile identifier inside the physics export describes the source of those kernels. It cannot select a live settlement verifier.
+
+## Physics kernels and reference fixtures
+
+Stock and Touring browser kernels and reference fixtures come from the pinned native CLI. Each computation has its own exports covering three tracks and every 2–8-player grid. Producing these files confers no authority to fund a session or deploy a verifier.
+
+The application uses the pinned SDK in `vendor/iroha`. Stock and Touring source checks accept an absolute `SORA_CARS_IROHA_ROOT` override through [native-source-root.mjs](../scripts/lib/native-source-root.mjs). The generation command requires the root explicitly, along with an independently recorded CLI digest.
 
 Keep the native computation source inventory and selected executable frozen for one export/install invocation. Create the evidence parent first and choose a new, nonexistent attempt directory under this application's `output`. The generator refuses to reuse successful or failed attempts.
 
@@ -18,7 +26,7 @@ This stages the exact outputs of `iroha --machine app execution export-kernels -
 
 Before installation, validation requires fixed prefix 9, all 21 uniquely ordered track/player grids, complete control/layout counts (five fixed values per car: acceleration, steering, boost, removal and the bend coefficient under the car), each track's real road (a bend coefficient per 5 m station from 100 m before the line to the finish, rails at 6.52 m), 8,100 inputs for each eight-player reference, valid bounded controls, initial and terminal snapshots, full terminal standings, and matching compiled source/rules identities. Each JSON export has a finite byte limit. Exact browser arithmetic/reference parity remains a separate test gate after installation.
 
-Stock's verifier inventory includes the generic execution-STARK engine and the native adapter's complete history, certificate and record-binding sources. It conservatively retains earlier source pins; those pins do not select an alternate proof backend. The engine's security target does not qualify the composed record-binding, certificate, admission and settlement protocol.
+The CLI export inventory includes the generic execution-STARK engine and the native adapter's history, certificate and record-binding sources. Those pins describe the provenance of the physics fixtures. Stock settlement independently verifies the public replay and the original roster's checkpoint signatures.
 
 For a coordinated source freeze, add `--install` using another fresh evidence directory. This repeats both native exports and validation, then installs only these three files:
 

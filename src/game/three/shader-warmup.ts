@@ -1,5 +1,91 @@
 import * as THREE from 'three';
 
+/**
+ * Linking a program doesn't create every Metal pipeline. The vertex format,
+ * attachment and sample count are known together on the first draw. Use a
+ * pixel inside the impending clear, with the actual camera, lights and target.
+ * Called once after preparation, with shadow updates disabled by the pass.
+ */
+export function warmSurfaceDraws(renderer: THREE.WebGLRenderer, scene: THREE.Scene, camera: THREE.Camera,
+  roots: readonly THREE.Object3D[]) {
+  const target = renderer.getRenderTarget();
+  if (!target || !roots.length) return;
+  const preview = new THREE.Scene();
+  preview.matrixWorldAutoUpdate = false;
+  preview.fog = scene.fog;
+  preview.environment = scene.environment;
+  preview.environmentIntensity = scene.environmentIntensity;
+  preview.environmentRotation.copy(scene.environmentRotation);
+  scene.traverseVisible(node => {
+    if ((node as THREE.Light).isLight) preview.children.push(node);
+  });
+  const surfaces = new StreamPrograms();
+  const meshes = new Set<THREE.Mesh>();
+  for (const root of roots) for (const node of surfaces.collect(root)) {
+    const mesh = node as THREE.Mesh;
+    if (mesh.isMesh && mesh.geometry.attributes.position?.count && mesh.layers.test(camera.layers)) meshes.add(mesh);
+  }
+  if (!meshes.size) return;
+  const face = renderer.getActiveCubeFace(), mip = renderer.getActiveMipmapLevel();
+  const previous = target.scissor.clone(), clipped = target.scissorTest;
+  const restore: (() => void)[] = [];
+  try {
+    for (const mesh of meshes) {
+      // Borrow the original skeletons and instance buffers without reparenting
+      // anything or pulling hidden children into this view a second time.
+      const { visible, frustumCulled, children } = mesh;
+      restore.push(() => { mesh.visible = visible; mesh.frustumCulled = frustumCulled; mesh.children = children; });
+      mesh.visible = true;
+      mesh.frustumCulled = false;
+      mesh.children = [];
+      preview.children.push(mesh);
+    }
+    target.scissor.set(clipped ? previous.x : 0, clipped ? previous.y : 0, 1, 1);
+    target.scissorTest = true;
+    renderer.setRenderTarget(target, face, mip);
+    renderer.render(preview, camera);
+  } finally {
+    for (const reset of restore) reset();
+    target.scissor.copy(previous);
+    target.scissorTest = clipped;
+    renderer.setRenderTarget(target, face, mip);
+  }
+}
+
+/** Three r186 uploads vertex attributes in projectObject, before looking for
+ * visible materials. Project geometry-only proxies during loading. This uses
+ * the renderer's normal buffers and dispose events, never changes the real
+ * meshes, and issues no draw, clear, texture bind or shadow-map refresh.
+ * Index buffers stay with the first VAO binding. */
+export function warmBlockVertices(renderer: THREE.WebGLRenderer, block: THREE.Group,
+  rows: readonly THREE.BufferGeometry[]) {
+  const geometries = new Set(rows);
+  block.traverse(object => {
+    const mesh = object as THREE.Mesh;
+    if (mesh.isMesh && !mesh.userData.sharedGeometry && mesh.geometry.attributes.position)
+      geometries.add(mesh.geometry);
+  });
+  if (!geometries.size) return;
+  const scene = new THREE.Scene(), camera = new THREE.Camera();
+  const hidden = new THREE.MeshBasicMaterial();
+  hidden.visible = false;
+  for (const geometry of geometries) {
+    const proxy = new THREE.Mesh(geometry, hidden);
+    proxy.frustumCulled = false;
+    scene.add(proxy);
+  }
+  const clear = renderer.autoClear, shadows = renderer.shadowMap.enabled, sort = renderer.sortObjects;
+  try {
+    renderer.autoClear = renderer.shadowMap.enabled = renderer.sortObjects = false;
+    renderer.render(scene, camera);
+  } finally {
+    renderer.autoClear = clear;
+    renderer.shadowMap.enabled = shadows;
+    renderer.sortObjects = sort;
+    hidden.dispose();
+  }
+}
+
 /** Three r186 exposes completion per program, including multiple variants of one material. */
 export interface ReadyShaderProgram { readonly usedTimes?: number; isReady(): boolean }
 
@@ -76,14 +162,24 @@ interface ShadowSurface {
   readonly surface: SurfaceMaterial;
 }
 
+// WebGLPrograms in r186 keys USE_BATCHING_COLOR on the presence of the
+// batch colour texture, even in the depth pass. A plain parked body and
+// a tinted one can have the same vertex attributes and material.
+function drawKind(mesh: THREE.Mesh): string {
+  const instances = mesh as THREE.InstancedMesh;
+  if (instances.isInstancedMesh) return instances.instanceColor ? 'tinted' : 'instances';
+  const batch = mesh as unknown as THREE.BatchedMesh & { _colorsTexture: THREE.Texture | null };
+  if (batch.isBatchedMesh) return batch._colorsTexture !== null ? 'tintedBatch' : 'batch';
+  return 'plain';
+}
+
 /** Everything about a shadow surface that selects its depth program. */
 function programKey(shadow: ShadowSurface): string {
   const { mesh, surface } = shadow, attributes = Object.keys(mesh.geometry.attributes).sort().join('+');
   const channel = (texture: THREE.Texture | null | undefined) => texture ? texture.channel : -1;
   return [shadow.custom?.uuid ?? 'plain', shadow.side, shadow.alphaTest, channel(surface.map), channel(surface.alphaMap),
     surface.displacementMap && surface.displacementScale !== 0 ? channel(surface.displacementMap) : -1, !!surface.wireframe,
-    !!(mesh as THREE.InstancedMesh).isInstancedMesh, !!(mesh as THREE.InstancedMesh).instanceColor,
-    !!(mesh as unknown as THREE.BatchedMesh).isBatchedMesh, !!(mesh as THREE.SkinnedMesh).isSkinnedMesh, attributes].join('|');
+    drawKind(mesh), !!(mesh as THREE.SkinnedMesh).isSkinnedMesh, attributes].join('|');
 }
 
 /**
@@ -110,7 +206,7 @@ function dress(material: THREE.Material, shadow: ShadowSurface): THREE.Material 
  * it for each draw) appears once per batch, so each of its programs compiles in a batch of its own. Casters the
  * camera never draws count too: the tree batch's hidden sources stand for the hazard trees cloned from them later.
  */
-export function shadowCasterBatches(scene: THREE.Object3D): (() => THREE.Object3D[])[] {
+export function shadowCasterBatches(scene: THREE.Object3D, warmed?: Set<string>): (() => THREE.Object3D[])[] {
   const surfaces = new Map<string, ShadowSurface>();
   scene.traverse(object => {
     const mesh = object as THREE.Mesh;
@@ -120,6 +216,8 @@ export function shadowCasterBatches(scene: THREE.Object3D): (() => THREE.Object3
       const shadow: ShadowSurface = { mesh, surface, custom: mesh.customDepthMaterial,
         side: surface.shadowSide ?? SHADOW_SIDE[surface.side], alphaTest: surface.alphaToCoverage ? 0.5 : surface.alphaTest };
       const key = programKey(shadow);
+      if (warmed?.has(key)) continue;
+      warmed?.add(key);
       if (!surfaces.has(key)) surfaces.set(key, shadow);
     }
   });
@@ -231,5 +329,38 @@ export function compileFor(renderer: THREE.WebGLRenderer, scene: THREE.Scene, ca
     return renderer.compileAsync(group, camera, scene).then(() => undefined);
   } finally {
     scene.fog = fog;
+  }
+}
+
+
+/** The same shop and tree templates turn up in many successive streaming
+ * windows. Track their program variants per course and spotlight layout,
+ * without retaining the chunks or their geometry after eviction. */
+export class StreamPrograms {
+  readonly depth = new Set<string>();
+  private readonly known = new WeakMap<THREE.Material, Set<string>>();
+
+  collect(group: THREE.Object3D): THREE.Object3D[] {
+    const draws: THREE.Object3D[] = [];
+    group.traverse(object => {
+      const mesh = object as THREE.Mesh;
+      const geometry = mesh.geometry;
+      if (!mesh.material || !geometry) return;
+      if (Array.isArray(mesh.material) || !mesh.isMesh || (mesh as THREE.SkinnedMesh).isSkinnedMesh ||
+          Object.keys(geometry.morphAttributes).length) {
+        draws.push(mesh);
+        return;
+      }
+      const material = mesh.material;
+      let variants = this.known.get(material);
+      if (!variants) this.known.set(material, variants = new Set());
+      const attrs = geometry.attributes;
+      const key = [material.version,drawKind(mesh),attrs.color?.itemSize ?? 0,!!attrs.tangent,
+        !!attrs.uv,!!attrs.uv1,!!attrs.uv2,!!attrs.uv3].join('/');
+      if (variants.has(key)) return;
+      variants.add(key);
+      draws.push(mesh);
+    });
+    return draws;
   }
 }

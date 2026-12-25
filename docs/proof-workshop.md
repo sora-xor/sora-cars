@@ -1,5 +1,9 @@
 # SORA CARS proof workshop
 
+> For first-release Stock settlement, see [public replay](stock-replay.md).
+> This page describes a separate experimental or archival workflow. Its
+> outputs cannot be used as Stock settlement envelopes.
+
 Visual thesis: a violet CRT workbench in the SORA garage, with pixel cars and luminous arithmetic moving through one large diagram.
 
 Content plan: Japanese title and English subtitle; seven-stage interactive diagram; one focused explanation and hands-on control per stage; native implementation and verification limits below; source papers and a return-to-racing action. No wallet is needed.

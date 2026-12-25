@@ -1,3 +1,5 @@
+import { verifyPqSignature } from '../src/network/stock-pq.ts';
+import { fixturePqKey, fixturePqSeed } from '../tests/helpers/peer-pq.ts';
 import { checkpointSigningFrame, frontierSigningFrame, inputDigest, inputSigningFrame } from '../src/chain/certificates.ts';
 const commitmentLiteral = value => 'game384:' + value.toString(16).padStart(2, '0').toUpperCase().repeat(48);
 const certificateFrame = (network, kind, body) => { if (kind === 'checkpoint') return checkpointSigningFrame(network, body); if (kind === 'commitment-set') return frontierSigningFrame(network, body); throw new Error('Unknown signed certificate purpose'); };
@@ -22,12 +24,12 @@ const output = resolve(root, process.env.SORA_CARS_TEST_OUTPUT ?? 'output/browse
 const sourceFiles = [
   'scripts/test-frontier-recovery.mjs', 'scripts/lib/browser-launch.mjs', 'src/chain/certificates.ts', 'src/chain/history.ts', 'src/network/controller.ts', 'src/network/session.ts',
   'src/network/mesh.ts', 'src/network/replay.ts', 'src/chain/races.ts',
-  'src/game/generated/race-v1-kernels.json', 'src/ui/scene-preparation.ts', 'tests/mesh-harness.html', 'tests/mesh-harness.ts',
+  'src/game/generated/race-v1-kernels.json', 'src/game/generated/stock-profile.json', 'src/network/stock-pq.ts', 'tests/helpers/peer-pq.ts', 'src/ui/scene-preparation.ts', 'tests/mesh-harness.html', 'tests/mesh-harness.ts',
 ];
 const sha256 = value => createHash('sha256').update(value).digest('hex');
 const sourcePins = () => Object.fromEntries(sourceFiles.map(path => [path, sha256(readFileSync(resolve(root, path)))]));
 const sourcesBefore = sourcePins();
-const nativeProfile = JSON.parse(readFileSync(resolve(root, 'src/game/generated/race-v1-kernels.json'), 'utf8')).profile_id;
+const nativeProfile = JSON.parse(readFileSync(resolve(root, 'src/game/generated/stock-profile.json'), 'utf8')).profileId;
 const keys = [61, 62].map(value => new Uint8Array(32).fill(value));
 const hex = value => Buffer.from(value).toString('hex');
 const networkId = NetworkId.fromBytes(new Uint8Array(32).fill(3)).toString();
@@ -37,11 +39,9 @@ const makeScope = scenario => ({
   profileId: gameHashLiteralV1(Buffer.from(nativeProfile, 'hex')), activeScope: { manifest: commitmentLiteral(75), admission: commitmentLiteral(77) },
   track: { kind: 'neon_tokyo', value: null }, epoch: 0,
   participants: keys.map((key, slot) => ({
-    slot, account: `nonspendable-frontier-browser-fixture-${slot}`, inputKeyHex: hex(ed25519.getPublicKey(key)),
+    slot, account: `nonspendable-frontier-browser-fixture-${slot}`, pqKeyHex: fixturePqKey(slot), inputKeyHex: hex(ed25519.getPublicKey(key)),
   })),
 });
-// The SDK's typed JSON decoder renders u64 epochs as canonical decimal strings.
-const canonicalEpoch = ({ epoch, ...body }) => ({ epoch: String(epoch), ...body });
 const verify = (domain, body, signatures) => {
   assert.deepEqual(signatures.map(signature => signature.slot), [0, 1]);
   const message = certificateFrame(networkId, domain, body);
@@ -74,7 +74,7 @@ const report = {
   passed: false, startedAt, origin, output, headed, nativeProfile, sourcesBefore,
   scope: {
     actualChromium: true, actualWebRTC: true, manualSignedSignaling: true,
-    inputKeys: 'Two fixed Ed25519 test-only keys; no custody or wallet keys.',
+    inputKeys: 'Two fixed Ed25519 and ML-DSA-65 test-only keys; no custody or wallet keys.',
     accounts: 'Explicit synthetic nonspendable labels; no authenticated ledger roster.',
     nativeInstructionJsonShapeAndRetainedFields: 'An assertion in each completed scenario; not claimed for a failed or pending scenario.',
     nativeCodecRoundtrip: false, nativeConsensusExecution: false, proofVerification: false,
@@ -133,9 +133,9 @@ try {
         }
         await step(`${scenario} slot ${slot}: navigate harness`, () => page.goto(`${origin}/tests/mesh-harness.html`, { timeout: 15_000 }));
         await step(`${scenario} slot ${slot}: wait harness initialization`, () => page.waitForFunction(() => typeof globalThis.makeRaceController === 'function', undefined, { polling: 100, timeout: 15_000 }), 17_000);
-        await step(`${scenario} slot ${slot}: initialize controller`, () => page.evaluate(({ scope, slot, key, scenario }) => {
+        await step(`${scenario} slot ${slot}: initialize controller`, () => page.evaluate(({ scope, slot, key, pqSeed, scenario }) => {
           const controller = globalThis.makeRaceController({
-            scope, slot, privateKey: Uint8Array.from(key), input: () => slot === 0 ? 9 : 5, peerTimeoutMs: 5000,
+            scope, slot, privateKey: Uint8Array.from(key), pqSeed: Uint8Array.from(pqSeed), input: () => slot === 0 ? 9 : 5, peerTimeoutMs: 5000,
           });
           Object.assign(globalThis, { controller, dispute: null, withheld: [], sent: [], checkpoints: [], stateEvents: [], timeline: [], faultErrors: [] });
           controller.onStatus = status => globalThis.timeline.push({ at: performance.now(), ...status });
@@ -157,7 +157,7 @@ try {
                 .catch(error => { globalThis.faultErrors.push(String(error)); });
             } else send(packet);
           };
-        }, { scope, slot, key: [...keys[slot]], scenario }));
+        }, { scope, slot, pqSeed: [...fixturePqSeed(slot)], key: [...keys[slot]], scenario }));
       }
       // Prepare the actual scene while controllers are idle. Cold asset/shader
       // work must not masquerade as a peer withholding its first input batch.
@@ -212,15 +212,16 @@ try {
       assert.ok(honest.state.cars.every(car => !car.dnf), 'the browser must not impose a forfeit');
       assert.deepEqual(evidence.checkpoint, honest.checkpoint);
       verify('checkpoint', evidence.checkpoint.checkpoint, evidence.checkpoint.signatures);
-      assert.deepEqual(evidence.instructions.map(instruction => Object.keys(instruction)[0]), ['ChallengeGameSessionV1', 'CommitGameCheckpointV1']);
-      const recovery = evidence.instructions[1].CommitGameCheckpointV1;
-      assert.equal(recovery.session_id, scope.raceId);
-      assert.deepEqual(recovery.checkpoint, { checkpoint: canonicalEpoch(evidence.checkpoint.checkpoint), signatures: evidence.checkpoint.signatures });
+      const frame = checkpointSigningFrame(scope.networkId, evidence.checkpoint.checkpoint);
+      assert.equal(evidence.pqSignatures.length, keys.length);
+      evidence.pqSignatures.forEach((signature, slot) => assert.ok(verifyPqSignature(signature, frame, scope.participants[slot].pqKeyHex)));
+      assert.deepEqual(evidence.instructions.map(instruction => Object.keys(instruction)[0]), ['ChallengeGameSessionV1'], 'checkpoint publication requires a fresh ledger record');
+      assert.equal(evidence.instructions[0].ChallengeGameSessionV1.session_id, scope.raceId);
       let reconstructed;
       if (scenario === 'conflicting-frontier') {
         assert.equal(honest.state.tick, 0); assert.equal(honest.replay.frames.length, 0);
         assert.deepEqual(evidence.checkpoint, honest.checkpoints[0], 'the all-party genesis checkpoint remains recoverable');
-        assert.equal(evidence.frontier, null); assert.equal(recovery.frontier, null);
+        assert.equal(evidence.frontier, null);
         assert.equal(evidence.revealedInput, null, 'honest controls remain undisclosed after conflicting frontier signatures');
         assert.equal(honest.sent.filter(packet => packet.kind === 'reveal').length, 0);
         assert.ok(evidence.signedPackets.some(packet => packet.slot === 1 && packet.signature === injected[0].transmitted.signature));
@@ -234,11 +235,11 @@ try {
         verify('commitment-set', body, signatures);
         assert.equal(body.start_tick, 12);
         assert.equal(body.parent_transcript_root, evidence.checkpoint.checkpoint.transcript_root);
-        assert.deepEqual(recovery.frontier, canonicalEpoch(evidence.frontier), 'generic native JSON recovery carries the entire valid signed frontier');
-        assert.equal(evidence.commitments.length, 2); assert.equal(evidence.revealedInputs.length, 2);
-        assert.deepEqual(evidence.revealedInputs.map(reveal => reveal.slot), [0, 1]);
-        assert.deepEqual(evidence.revealedInput, evidence.revealedInputs[0]);
-        for (const reveal of evidence.revealedInputs) {
+        const revealed = evidence.revealedInputs.filter(reveal => reveal.start_tick === evidence.frontier.start_tick);
+        assert.equal(evidence.commitments.length, 2); assert.equal(revealed.length, 2);
+        assert.deepEqual(revealed.map(reveal => reveal.slot), [0, 1]);
+        assert.deepEqual(evidence.revealedInput, revealed[0]);
+        for (const reveal of revealed) {
           const { signature, ...commitment } = evidence.commitments[reveal.slot];
           assert.equal(reveal.start_tick, 12); assert.equal(reveal.payload.length, 12);
           assert.equal(commitment.commitment, body.commitments[reveal.slot]);
@@ -251,7 +252,7 @@ try {
           const state = simulateNativeReplay(replay), before = copyRace(state);
           for (let tick = 0; tick < 6; tick++) stepRace(state, reveals.map(reveal => reveal.payload[tick * 2] | reveal.payload[tick * 2 + 1] << 8));
           return { before, state };
-        }, { replay: honest.replay, reveals: evidence.revealedInputs }));
+        }, { replay: honest.replay, reveals: revealed }));
         assert.deepEqual(reconstructed.before, honest.state);
         assert.deepEqual(reconstructed.state, snapshots[1].state, 'retained public controls reconstruct the privately certified next state');
         await writeJson(`${scenario}-reconstruction.json`, reconstructed);
@@ -265,7 +266,7 @@ try {
         predictionRolledBack: true, browserImposedForfeits: 0,
         exportedFrontier: evidence.frontier === null ? null : { startTick: evidence.frontier.start_tick, signatureCount: evidence.frontier.signatures.length },
         retainedRevealCount: evidence.revealedInputs.length,
-        checkpointSignaturesValidated: true, nativeInstructionJsonPreservesEvidence: true,
+        checkpointSignaturesValidated: true, mlDsaCertificatesVerified: true, challengeOnlyUntilFreshLedgerRead: true,
         preparedDetailedScenes: readiness.length, coldSceneStartupPerformanceQualified: false,
         reconstructionMatchesWithholder: Boolean(reconstructed),
         evidenceFile: `${scenario}-evidence.json`, screenshots: [0, 1].map(slot => `${scenario}-slot-${slot}.png`),

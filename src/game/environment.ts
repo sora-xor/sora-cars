@@ -1,3 +1,4 @@
+import profile from './generated/stock-profile.json';
 import generated from './generated/race-v1-kernels.json';
 import { gameHashLiteralV1 } from '@iroha/iroha-js/game';
 import { RULES, TRACKS } from './rules';
@@ -32,8 +33,8 @@ interface NativeRuntimeIdentity {
 const native = generated as unknown as NativeRuntimeIdentity;
 /** Exported by the current compiled native relation, never supplied by a replay or relay. */
 export const RACE_RULES_HASH = native.rules_hash;
-if (!/^[0-9a-f]{64}$/.test(native.profile_id)) throw new Error('Invalid native compiled profile identity');
-export const RACE_PROFILE_ID = gameHashLiteralV1(Uint8Array.from(native.profile_id.match(/../g)!, byte => Number.parseInt(byte, 16)));
+if (!/^[0-9a-f]{64}$/.test(profile.profileId)) throw new Error('Invalid native compiled profile identity');
+export const RACE_PROFILE_ID = gameHashLiteralV1(Uint8Array.from(profile.profileId.match(/../g)!, byte => Number.parseInt(byte, 16)));
 if (native.fixed_prefix !== 9 || native.environment?.length !== TRACKS.length
   || typeof RACE_RULES_HASH !== 'string' || typeof RACE_PROFILE_ID !== 'string') throw new Error('Generate the current native RaceV1 environment before starting SORA CARS.');
 const kinds: readonly TrackObjectKind[] = ['tree', 'sign', 'oil'];

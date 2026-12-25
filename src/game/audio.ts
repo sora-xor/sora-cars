@@ -2,7 +2,7 @@ import { makeScore, type MusicScore, type ScoreNote } from './music-score';
 import { storyScore, storySong } from './story-place-themes';
 import type { CutsceneMusicCue, MusicArrangement, MusicTransition } from './music-cues';
 import type { SynthPatch } from './music-themes';
-import { DRUM_SENDS, drumKit, MusicEffects, patchSends, playVoice, saturation } from './music-synth';
+import { DRUM_SENDS, drumKit, LiveVoiceControls, MusicEffects, patchSends, playVoice, saturation } from './music-synth';
 
 export interface DriveDetail {
   /** RaceV1 six-bit controls; omitted controls infer throttle from acceleration. */
@@ -306,6 +306,7 @@ export class GameAudio {
   #bus: AudioNode[] = [];
   #fx: MusicEffects | null = null;
   #kit: Map<number, AudioBuffer> | null = null;
+  #controls?: LiveVoiceControls;
   #openHat: GainNode | null = null;
   /** Diagnostics: called with every score note as the transport schedules it. */
   onNote: ((note: ScoreNote, time: number) => void) | null = null;
@@ -334,7 +335,10 @@ export class GameAudio {
     this.#drive = new DriveSynth(ctx, this.#noise, this.#effects);
     if (!this.#silent) this.#replaceLayer();
     this.#start = ctx.currentTime + 0.08;
-    if (ctx instanceof AudioContext) this.#timer = setInterval(() => this.#schedule(), 30);
+    if (ctx instanceof AudioContext) {
+      this.#controls = new LiveVoiceControls(ctx);
+      this.#timer = setInterval(() => this.#schedule(), 30);
+    }
     this.#updateGains();
   }
   async unlock(): Promise<void> {
@@ -564,7 +568,7 @@ export class GameAudio {
     this.onNote?.(note, time);
     if (note.channel === 9) { this.#drum(note.pitch, time, note.velocity / 127, layer); return; }
     const patch = score.patches?.[note.channel] ?? DEFAULT_PATCHES[note.channel]!;
-    playVoice(this.context!, layer.stems[note.channel]!, patch, note.pitch, time, note.duration * beat, note.velocity / 127, note.beat * 31 + note.pitch);
+    playVoice(this.context!, layer.stems[note.channel]!, patch, note.pitch, time, note.duration * beat, note.velocity / 127, note.beat * 31 + note.pitch, this.#controls);
   }
   #tone(pitch: number, time: number, duration: number, volume: number, type: OscillatorType, out: AudioNode): void {
     const ctx = this.context!, osc = ctx.createOscillator(), gain = ctx.createGain();
@@ -579,17 +583,26 @@ export class GameAudio {
     const ctx = this.context!, buffer = this.#kit?.get(pitch);
     if (!buffer) return;
     const [reverb, gated, pan, level] = DRUM_SENDS[pitch] ?? [.1, 0, 0, .4];
-    const source = ctx.createBufferSource(), gain = ctx.createGain(), position = ctx.createStereoPanner(), nodes: AudioNode[] = [source, gain, position];
+    const controls = this.#controls, source = ctx.createBufferSource();
+    const gain = controls?.gain() ?? ctx.createGain(), position = controls?.pan() ?? ctx.createStereoPanner();
+    const nodes: AudioNode[] = [source, gain, position];
     source.buffer = buffer; gain.gain.value = level * velocity ** 1.3; position.pan.value = pan;
     source.connect(gain).connect(position).connect(layer.stems[4]!);
     for (const [amount, target] of [[reverb, layer.drumVerb], [gated, layer.drumGate]] as const) {
       if (!amount) continue;
-      const send = ctx.createGain(); send.gain.value = amount; position.connect(send).connect(target); nodes.push(send);
+      const send = controls?.gain() ?? ctx.createGain(); send.gain.value = amount; position.connect(send).connect(target); nodes.push(send);
     }
     // A closed hat chokes the ringing open hat, as on a drum machine.
     if (pitch === 42 && this.#openHat) this.#openHat.gain.setTargetAtTime(0, time, .008);
     if (pitch === 46) this.#openHat = gain;
-    source.start(time); source.onended = () => nodes.forEach(node => node.disconnect());
+    source.start(time);
+    source.onended = () => {
+      if (controls) source.onended = null;
+      nodes.forEach(node => node.disconnect());
+      // A later closed hat must never choke a recycled gain on a new voice.
+      if (controls && this.#openHat === gain) this.#openHat = null;
+      controls?.release(nodes);
+    };
   }
   dispose(): void {
     if (this.#timer) clearInterval(this.#timer);
@@ -599,6 +612,6 @@ export class GameAudio {
     this.#fx?.dispose(); this.#fx = null; this.#mix?.disconnect(); this.#bus.forEach(node => node.disconnect()); this.#bus = [];
     this.#music?.disconnect(); this.#effects?.disconnect(); this.#master?.disconnect();
     if (this.context instanceof AudioContext) void this.context.close();
-    this.context = null; this.#racing = false;
+    this.context = null; this.#racing = false; this.#controls = undefined; this.#openHat = null;
   }
 }

@@ -1,3 +1,5 @@
+import { verifyPqSignature } from '../src/network/stock-pq.ts';
+import { fixturePqKey, fixturePqSeed } from '../tests/helpers/peer-pq.ts';
 import { checkpointSigningFrame, frontierSigningFrame, inputDigest, inputSigningFrame } from '../src/chain/certificates.ts';
 const commitmentLiteral = value => 'game384:' + value.toString(16).padStart(2, '0').toUpperCase().repeat(48);
 const certificateFrame = (network, kind, body) => { if (kind === 'checkpoint') return checkpointSigningFrame(network, body); if (kind === 'commitment-set') return frontierSigningFrame(network, body); throw new Error('Unknown signed certificate purpose'); };
@@ -39,12 +41,12 @@ const sha256 = value => createHash('sha256').update(value).digest('hex');
 const hex = bytes => Buffer.from(bytes).toString('hex');
 const slots = Array.from({ length: 8 }, (_, slot) => slot);
 const keys = slots.map(slot => new Uint8Array(32).fill(slot + 1));
-const nativeProfile = JSON.parse(readFileSync(resolve(root, 'src/game/generated/race-v1-kernels.json'), 'utf8')).profile_id;
+const nativeProfile = JSON.parse(readFileSync(resolve(root, 'src/game/generated/stock-profile.json'), 'utf8')).profileId;
 const scope = {
   networkId: NetworkId.fromBytes(new Uint8Array(32).fill(3)).toString(),
   raceId: raceHashLiteralV1(new Uint8Array(32).fill(1)), profileId: gameHashLiteralV1(Buffer.from(nativeProfile, 'hex')),
   activeScope: { manifest: commitmentLiteral(5), admission: commitmentLiteral(7) }, track: { kind: 'neon_tokyo', value: null }, epoch: 0,
-  participants: keys.map((key, slot) => ({ slot, account: `nonspendable-eight-peer-fixture-${slot}`, inputKeyHex: hex(ed25519.getPublicKey(key)) })),
+  participants: keys.map((key, slot) => ({ slot, account: `nonspendable-eight-peer-fixture-${slot}`, pqKeyHex: fixturePqKey(slot), inputKeyHex: hex(ed25519.getPublicKey(key)) })),
 };
 // This same function is sent to each page. Its argument is the next predicted
 // simulation tick, never the number of capture callbacks while peers connect.
@@ -77,7 +79,7 @@ const sdkResolution = {
 };
 const sourceFiles = () => [
   ...treeFiles(resolve(root, 'src')), ...treeFiles(resolve(sdkRoot, 'src')), ...treeFiles(resolve(sdkRoot, 'dist')),
-  ...['scripts/test-mesh.mjs', 'scripts/lib/browser-launch.mjs', 'tests/mesh-harness.ts', 'tests/mesh-harness.html', 'package.json', 'package-lock.json', 'vite.config.ts'].map(path => resolve(root, path)),
+  ...['scripts/test-mesh.mjs', 'scripts/lib/browser-launch.mjs', 'tests/helpers/peer-pq.ts', 'tests/mesh-harness.ts', 'tests/mesh-harness.html', 'package.json', 'package-lock.json', 'vite.config.ts'].map(path => resolve(root, path)),
   sdkPackagePath, ...Object.values(sdkEntries), ...Object.values(sdkResolution.browserEntries),
 ].sort();
 const sourcePins = () => Object.fromEntries([...new Set(sourceFiles())].map(path => {
@@ -94,7 +96,7 @@ const report = {
   launchRequested: { channel, options: launchOptions, platform: process.platform },
   launchDiagnostics: [], scenePreparation: { mode: 'sequential', observations: [] },
   scope: {
-    accounts: 'Eight synthetic nonspendable labels with fixed Ed25519 test-only gameplay keys.',
+    accounts: 'Eight synthetic nonspendable labels with fixed Ed25519 and ML-DSA-65 test-only gameplay keys.',
     intendedBrowserContexts: 8, intendedBrowserProcesses: 8, intendedWebRTCLinks: 28, nativeGeneratedPhysics: true, productionRenderer: true,
     ledgerRosterAuthenticated: false, nftOwnershipVerified: false, nativeProofVerified: false,
     nativeHostBindingQualified: false, nativeCodecParityQualified: false,
@@ -202,7 +204,7 @@ try {
     page.on('requestfailed', request => report.httpFailures.push({ slot, url: request.url(), failure: request.failure() }));
     await step(`slot ${slot}: navigate`, () => page.goto(`${endpoint.origin}/tests/mesh-harness.html`, { timeout: 15_000 }));
     await step(`slot ${slot}: initialize harness`, () => page.waitForFunction(() => typeof globalThis.makeRaceController === 'function', undefined, { timeout: 15_000 }), 17_000);
-    await step(`slot ${slot}: construct idle controller`, () => page.evaluate(async ({ scope, slot, key, fullDuration, targetTick, controlSource }) => {
+    await step(`slot ${slot}: construct idle controller`, () => page.evaluate(async ({ scope, slot, key, pqSeed, fullDuration, targetTick, controlSource }) => {
       const { CLUB_ITEMS } = await import('/src/game/catalog.ts');
       const { readSceneReadiness } = await import('/src/ui/scene-preparation.ts');
       const { stateRoot, checkpointTranscriptRoot } = await import('/src/chain/races.ts');
@@ -211,7 +213,7 @@ try {
       const control = (0, eval)(`(${controlSource})`);
       const appearance = { skin: CLUB_ITEMS[slot % 6].sku, upgrade: slot % 2 ? 'club-aero-86' : 'club-neon-pulse' };
       Object.assign(globalThis, { raceErrors: [], protocolErrors: [], checkpoints: [], targetSnapshot: null, readSceneReadiness });
-      const controller = globalThis.makeRaceController({ scope, slot, appearance, privateKey: Uint8Array.from(key), input: () => control(controller.predictedState.tick, slot, fullDuration), peerTimeoutMs: 60_000 });
+      const controller = globalThis.makeRaceController({ scope, slot, appearance, privateKey: Uint8Array.from(key), pqSeed: Uint8Array.from(pqSeed), input: () => control(controller.predictedState.tick, slot, fullDuration), peerTimeoutMs: 60_000 });
       controller.onDispute = evidence => globalThis.raceErrors.push(evidence.reason);
       controller.onStatus = status => { if (status.reason.startsWith('Rejected peer packet:')) globalThis.protocolErrors.push(status); };
       const onTransportEvent = controller.transport.onEvent;
@@ -220,18 +222,18 @@ try {
         globalThis.checkpoints.push(checkpoint);
         if (checkpoint.checkpoint.tick === targetTick) {
           const replay = controller.exportNativeReplay(), result = controller.state, reconstructed = simulateNativeReplay(replay);
-          globalThis.targetSnapshot = { checkpoint, replay, result, reconstructed, appearances: controller.appearances,
+          globalThis.targetSnapshot = { checkpoint, pqSignatures: controller.pqSignaturesFor(checkpoint.checkpoint), replay, result, reconstructed, appearances: controller.appearances,
             replayRoot: checkpointTranscriptRoot(scope, replay), stateRoot: stateRoot(scope, reconstructed), terminal: raceFinished(reconstructed) };
         }
       };
       globalThis.controller = controller;
-    }, { scope, slot, key: [...keys[slot]], fullDuration, targetTick, controlSource: scenarioControl.toString() }));
+    }, { scope, slot, pqSeed: [...fixturePqSeed(slot)], key: [...keys[slot]], fullDuration, targetTick, controlSource: scenarioControl.toString() }));
     // Prepare this real scene before creating the next one. Earlier scenes
     // remain live and keep rendering; only cold shader preparation is staged.
     const observation = { slot, startedAt: new Date().toISOString() };
     let preparationFailure;
     try {
-      observation.result = await step(`slot ${slot}: prepare actual pixel-art scene`, async () => {
+      observation.result = await step(`slot ${slot}: prepare actual race scene`, async () => {
         await page.waitForFunction(() => globalThis.readSceneReadiness(document.querySelector('#mesh-race')).status !== 'loading', undefined, { polling: 100, timeout: 90_000 });
         return page.evaluate(async () => {
           for (let frame = 0; frame < 4; frame++) await new Promise(resolve => requestAnimationFrame(resolve));
@@ -252,7 +254,7 @@ try {
     const ready = observation.result;
     readiness.push(ready);
     assert.equal(ready.status, 'ready'); assert.equal(ready.phase, 'idle'); assert.equal(ready.tick, 0);
-    assert.equal(ready.dataset.renderStyle, 'pixel-art', 'exercise the current production pixel-art renderer');
+    assert.equal(ready.dataset.renderStyle, 'real', 'exercise the default race renderer');
   }
   assert.equal(readiness.length, 8);
   await writeJson('readiness.json', readiness);
@@ -289,6 +291,10 @@ try {
     assert.deepEqual([...snapshot.status.connectedSlots].sort((a, b) => a - b), slots.filter(other => other !== slot));
     assert.equal(snapshot.result.tick, targetTick); assert.equal(snapshot.replay.player_count, 8);
     assert.deepEqual(snapshot.replay.dnf_events, []); assert.equal(snapshot.replay.frames.length, targetTick);
+    assert.equal(snapshot.pqSignatures.length, slots.length);
+    assert.deepEqual(snapshot.pqSignatures, snapshots[0].pqSignatures);
+    const frame = checkpointSigningFrame(scope.networkId, snapshot.checkpoint.checkpoint);
+    for (const slot of slots) assert.ok(verifyPqSignature(snapshot.pqSignatures[slot], frame, scope.participants[slot].pqKeyHex));
     assert.deepEqual(snapshot.checkpoint, snapshots[0].checkpoint); assert.deepEqual(snapshot.replay, snapshots[0].replay);
     assert.deepEqual(snapshot.result, snapshots[0].result); assert.deepEqual(snapshot.reconstructed, snapshot.result);
     assert.deepEqual(snapshot.appearances, beforeStart[0].appearances);
@@ -319,7 +325,7 @@ try {
   const lateProtocol = await Promise.all(pages.map(page => page.evaluate(() => ({ errors: globalThis.raceErrors, protocolErrors: globalThis.protocolErrors }))));
   report.protocolErrors = lateProtocol;
   for (const value of lateProtocol) { assert.deepEqual(value.errors, []); assert.deepEqual(value.protocolErrors, []); }
-  report.completed = { contexts: 8, browserProcesses: 1 + peerBrowsers.length, webrtcLinks: 28, certifiedTick: targetTick, eightSignaturesPerCheckpoint: true, identicalReconstructedState: true, authenticatedCosmeticChoices: true, identicalTerminalState: fullDuration, verifiedInputScenario: fullDuration ? `Simulation-tick boost and drift, then braking from tick 360 through the exact ${RULES.maxTicks}-tick limit.` : 'Simulation-tick throttle, boost and drift through a certified prefix.' };
+  report.completed = { contexts: 8, browserProcesses: 1 + peerBrowsers.length, webrtcLinks: 28, certifiedTick: targetTick, eightSignaturesPerCheckpoint: true, targetMlDsaSignaturesVerified: true, identicalReconstructedState: true, authenticatedCosmeticChoices: true, identicalTerminalState: fullDuration, verifiedInputScenario: fullDuration ? `Simulation-tick boost and drift, then braking from tick 360 through the exact ${RULES.maxTicks}-tick limit.` : 'Simulation-tick throttle, boost and drift through a certified prefix.' };
 } catch (error) {
   failure = error; report.error = { message: error.message, code: error.code, stack: error.stack };
   report.failureSnapshots = await Promise.all(pages.map((page, slot) => step(`slot ${slot}: failure snapshot`, () => page.evaluate(() => ({ status: globalThis.controller?.status, appearances: globalThis.controller?.appearances, errors: globalThis.raceErrors, protocolErrors: globalThis.protocolErrors, dataset: { ...document.querySelector('#mesh-race')?.dataset }, renderStats: globalThis.getMeshRenderStats?.() })), 5000).then(state => ({ slot, state }), error => ({ slot, error: String(error) }))));

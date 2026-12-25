@@ -42,9 +42,34 @@ function canvas(strokes: string[] = []): HTMLCanvasElement {
 const stub = globalThis as unknown as { __raceWorldStub?: unknown };
 
 const { RaceRenderer } = await import('../src/game/renderer');
+const { projectCarRoundel } = await import('../src/game/car-roundel');
+const { LIVERIES } = await import('../src/game/rules');
 const { createRace } = await import('../src/game/engine');
 const { setDrawablePictures, setPicture } = await import('../src/game/three/graphics');
 const rainy = { rain: 1, wind: 0, objects: [] };
+
+test('the Canvas fallback shares one SORA stamp across the hatch, wheel caps and projected panels', () => {
+  const renderer = new RaceRenderer(canvas()), ctx = renderer.ctx;
+  const stamps: CanvasImageSource[] = [], transforms: number[][] = [];
+  ctx.drawImage = image => { stamps.push(image); };
+  renderer.drawCar(0, 0, 36, LIVERIES[0]!);
+  assert.equal(stamps.length, 0, 'tiny opponents keep their silhouette');
+  renderer.drawCar(0, 0, 140, LIVERIES[0]!);
+  assert.equal(stamps.length, 1, 'one rear-glass decal');
+  renderer.drawShowroom(0, 1);
+  assert.equal(stamps.length, 3, 'both visible caps');
+
+  ctx.transform = (...matrix) => { transforms.push(matrix); };
+  const centre = { x: 80, y: 40 }, right = { x: 92, y: 44 };
+  projectCarRoundel(ctx, centre, right, { x: 80, y: 41 });
+  projectCarRoundel(ctx, centre, right, { x: 80, y: 28 });
+  projectCarRoundel(ctx, centre, right, null);
+  assert.equal(transforms.length, 0, 'edge on, rear facing and clipped panels skip the stamp');
+  projectCarRoundel(ctx, centre, right, { x: 78, y: 46 });
+  assert.deepEqual(transforms, [[12, 4, -2, 6, 80, 40]]);
+  assert.equal(stamps.length, 4);
+  assert.equal(new Set(stamps).size, 1);
+});
 
 test('round 26 review3 #11: the 2D compatibility renderer draws its rain when WebGL failed before the probe', () => {
   try {
@@ -68,6 +93,25 @@ test('round 26 review3 #11: over a real-picture 3D world the 2D rain stays off (
     renderer.draw(createRace(0, 4), { playerSlot: 0, names: [], skins: [], environment: rainy, hud: false }, 1);
     assert.ok(strokes.length > 0, 'the pixel and clean worlds keep their 2D rain');
   } finally { setPicture('pixel'); setDrawablePictures(null); stub.__raceWorldStub = undefined; }
+});
+
+test('Real HUD reuses its gradient across corners and frames while sizing each readout independently', () => {
+  try {
+    stub.__raceWorldStub = { renderArcade: () => ({}) };
+    const element = canvas(), renderer = new RaceRenderer(element);
+    element.dataset.renderStyle = 'real';
+    const sizes: number[][] = [];
+    let gradients = 0;
+    renderer.ctx.createRadialGradient = () => { gradients++; return { addColorStop() {} }; };
+    renderer.ctx.scale = (x, y) => { sizes.push([x, y]); };
+    const state = createRace(0, 4);
+    const options = { playerSlot: 0, names: [], skins: [], storySummer: true, hud: true };
+    renderer.draw(state, options, 1);
+    renderer.width = 320;
+    renderer.draw(state, options, 2);
+    assert.equal(gradients, 1);
+    assert.deepEqual(sizes, [[164, 148], [216, 117], [156, 97], [140, 120], [94, 63]]);
+  } finally { stub.__raceWorldStub = undefined; }
 });
 
 test('round 26 review3 #9: the race canvas is sized again for the picture\'s pixel cap when it changes', () => {

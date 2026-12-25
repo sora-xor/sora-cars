@@ -23,6 +23,7 @@ const skills = [DRIVER_SKILLS.ace, DRIVER_SKILLS.pro, DRIVER_SKILLS.pro, DRIVER_
   .map((skill, slot) => ({ ...skill, corner: Math.min(0.99, skill.corner * scale), brake: Math.min(0.97, skill.brake * scale), lane: [0, 0.4, -0.4, 0.8, -0.2, -0.8, 0.2, 0.6][slot]! }));
 const PLAYER = 3, player = process.env.PLAYER as 'rookie' | 'regular' | undefined, seed = Number(process.env.SEED ?? 1);
 if (player !== undefined && !(player in HUMAN_STYLES)) throw new Error('PLAYER must be rookie or regular');
+const steeringSlot = player ? PLAYER : undefined;
 
 function run(label: string, race: DriveRace, street: boolean, target?: number): void {
   const ai = new DriveAI(skills), started = performance.now();
@@ -54,10 +55,10 @@ function run(label: string, race: DriveRace, street: boolean, target?: number): 
 
 for (const track of TRACKS) {
   if (only.length && !only.includes(`arcade-${track.id}`)) continue;
-  run(`arcade-${track.id} ${track.name}`, arcadeDriveRace(track.id, Array(8).fill(STOCK_TUNE)), false);
+  run(`arcade-${track.id} ${track.name}`, arcadeDriveRace(track.id, Array(8).fill(STOCK_TUNE), undefined, steeringSlot), false);
 }
 for (const route of STREET_ASSET_MANIFEST) {
   if (only.length && !only.includes(route.id)) continue;
   const bundle = JSON.parse(readFileSync(`public/${route.bundlePath}`, 'utf8'));
-  run(route.id, streetDriveRace(bundle.track, bundle.objects, 8), true, route.musicDurationSeconds);
+  run(route.id, streetDriveRace(bundle.track, bundle.objects, 8, undefined, undefined, steeringSlot), true, route.musicDurationSeconds);
 }

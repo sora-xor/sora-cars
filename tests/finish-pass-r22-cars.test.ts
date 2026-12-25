@@ -254,6 +254,9 @@ test('round twenty-two review: glazing over another car is recorded, tinted and 
   assert.ok(maskGlsl.includes('outCar = vec4(float(candidate) / 255., 2. / 255., 3. / 255., carGlassOver > .5 ? 0. : 1.);'));
   // A cell's own car is never its own glazing.
   assert.ok(maskGlsl.includes('if (moverMax[i].w < .5 || i + 1 == own) continue;'));
+  // From the driver's seat the source box starts at zero. A mirror and
+  // pillar enclosing a patch of road must not turn that patch into glass.
+  assert.ok(maskGlsl.includes('if (enter > 0. && enter < distance - .05 && enter < nearest)'));
   for (const glsl of [paint, lines]) {
     assert.ok(glsl.includes(`return over <= ${MAX_MOVERS} ? over : 0;`));
   }

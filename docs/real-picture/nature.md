@@ -4,6 +4,36 @@ The real picture (`?picture=real`) is a photorealistic world with pixel-art cars
 water are drawn from photographs generated for it (Codex `image_gen`, recorded in `docs/art-prompts/r26-nature.json`).
 The pixel and clean pictures are untouched: every change is behind `isRealPicture()` or inside `src/game/three/real/`.
 
+## Cedar canopy and forest floor
+
+In Real mode, `nature.woodland` controls variation in the bark, damp patches
+near the base and the colour difference between older and newer needles.
+Set it to 0 or 1 with `window.__soraReal.configure('nature', { woodland: 1 })`.
+The roots and canopy shape stay in place at either setting. Only the closest
+cedar mesh includes individual buttress roots. They use a separate seed so
+that a change in detail preserves branch positions.
+
+The Yasukawa riverbank planting follows the sampled terrain. Each additional
+shrub and grass cluster passes the road clearance check. Gaps between the
+groups leave views across the Daiya. These groups are shared course scenery.
+
+### Cedars in motion
+
+On Sakura Pass, look across the rooftops at 68% of the course, then
+along the cedar row at 82%. The two lower ridges carry a row of treetops
+spaced in metres along each crest. The profile fades to its mean height
+as the individual trees shrink below a pixel. Low morning light reaches
+the tips, and the forest underneath remains in the shade. The summit
+retains its own snow line.
+
+Closer to the road, each branch ends in a tapering spray. Smaller fans
+merge first as the camera moves away, leaving larger forks visible
+against the sky. The shader accounts for the wider span of a tilted
+spray when filtering these gaps. Shadows use the same cutout. The
+middle and far tree meshes share the exact outer branches, so only
+the trunk and inner mass of needles simplify at that transition.
+These changes reuse the existing batches and textures.
+
 ## Street trees (`real/nature-trees.ts`)
 
 1986 Tokyo planted ginkgo (イチョウ, the kerb rows), keyaki (ケヤキ, the avenues), plane (スズカケ) and Yoshino cherry.
@@ -542,7 +572,7 @@ them, and the far half of Irohazaka 0:0.45 stays sparser than the mock-up.
 the player to 32 m ahead, up to ten leaves a cell, each a deterministic function of the cell, its slot and an 11 s
 round, kept by the crowns over the cell (a wood .5 a side, else .3) and the stretch's fall; it starts 2.5-7.5 m up,
 sways, drifts and tumbles about its own axis, lit by the key (MeshStandard, both faces, the underside a little
-brighter), and rests flat on the road for .7 s, shrinking, or stops at the verge. None within 1.8 m of the camera, fading
+brighter), and rests flat on the road for .7 s, shrinking, or stops at the verge. None within 2.4 m of the camera (1.8 m until round 28), fading
 in to twice that (the cabin camera's face stays clear). Thrown: a car from 10 m behind the player to 30 m ahead (its speed from its progress over time, so time-based) above
 15 m/s with its outer wheels on a drift deep enough (`leafFall * leafDrift` at least .36) throws three leaves every .12 s
 up and back on a dragged arc; they settle within 1.9 s. It reads only the cars' progress and lateral offset; nothing

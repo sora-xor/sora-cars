@@ -1,12 +1,24 @@
 import * as THREE from 'three';
 import { ManagedTextureLoader } from '../asset-texture-loader';
-import { hashInts, poseAt, seeded, type PeriodCityLayout, type PeriodDistrict, type PeriodLocals, type PeriodSide } from './layout';
+import { hashInts, poseAt, seeded, type PeriodApproach, type PeriodCityLayout, type PeriodDistrict, type PeriodLocals, type PeriodSide } from './layout';
 import { cityNight } from './materials';
 import { isRealPicture } from '../graphics';
 import { realLight } from '../real/light-state';
 import { realCity } from '../real/city';
+import type { KerbBed } from '../real/nature-trees';
+import { approachAt } from './fixtures';
+import { RIVER_DECKS } from './river-decks';
+import { KASUGA_BEND } from './kasuga-hollow';
 import { streetCrossings } from './street';
-import { SPRITE_CELL, SPRITE_COLUMNS, SPRITE_LADDER1_ROW_COUNT, SPRITE_LADDER_ROWS, SPRITE_LADDER_UNITS, SPRITE_LAYOUT, SPRITE_PIXELS_PER_METRE, SPRITE_ROWS, ladderRow, spriteLadderLayout, spriteRow,
+import { PavementCrowd, pedestrianHeight } from '../real/pavement-crowd';
+import { KIMONO_BOLTS, kimonoHeight } from './rainwear';
+import type { SikaHerd } from './shika';
+import { fitFootsteps } from './footsteps';
+import { wardrobeDye, StreetWalkers } from './walkers';
+import type { PassingCar } from './pedestrian-wind';
+import { PavementPassing } from './passing';
+import { galleryGuests } from './tsutsuji';
+import { SPRITE_BASELINE, SPRITE_CELL, SPRITE_COLUMNS, SPRITE_LADDER1_ROW_COUNT, SPRITE_LADDER_ROWS, SPRITE_LADDER_UNITS, SPRITE_LAYOUT, SPRITE_PIXELS_PER_METRE, SPRITE_ROWS, SPRITE_STANCE, ladderRow, spriteLadderLayout, spriteRow,
   type SpriteLadderLayout } from './street-sprites';
 
 /**
@@ -71,6 +83,9 @@ export function thinCrowd<T extends { p: number; side: PeriodSide; row: number }
 }
 /** A sprite cell's height in the world. */
 const CELL_HEIGHT = SPRITE_CELL.height / SPRITE_PIXELS_PER_METRE;
+const SOLE = (SPRITE_CELL.height - SPRITE_BASELINE - 1) / SPRITE_CELL.height;
+/** The flag and wrist occupy the top 32 texels, above the spectator's head. */
+const WRIST = 1 - 32 / SPRITE_CELL.height;
 
 /**
  * How the crowd is drawn and cast (round 21). Every field at 0 gives the round-20 picture: the shipped atlas sampled
@@ -159,6 +174,10 @@ const CROWDS: Partial<Record<PeriodDistrict, Crowd>> = {
   pond: { density: .12, cats: .1, cast: [['tourist', 3], ['obaachan', 2], ['old-man', 2]] },
 };
 const FANS: Cast = [['fan', 5], ['crew', 3], ['youth', 2], ['denim', 2], ['schoolgirl', 2], ['schoolboy', 1]];
+const SPECTATORS = ['crew', 'schoolgirl', 'tourist', 'denim', 'schoolboy', 'housewife', 'youth'] as const;
+// People who have stepped out of a nearby inn to watch. Use the same local
+// wardrobe as the promenade, including its own rainy-day rows.
+const INN_GUESTS: Cast = [['yukata-woman', 4], ['yukata-man', 3], ['trench', 2], ['salaryman', 2], ['obaachan', 1]];
 /** Friends who walk together. */
 const COMPANIONS: Readonly<Record<string, readonly string[]>> = {
   schoolgirl: ['schoolgirl', 'schoolgirl', 'sukeban'], schoolboy: ['schoolboy', 'schoolgirl'], youth: ['denim', 'youth'], denim: ['youth'],
@@ -214,6 +233,7 @@ const CYCLED: ReadonlySet<PeriodDistrict> = new Set(['kanda', 'residential', 'of
 const ACT = { stand: 0, walk: 1, sway: 2, sit: 0, prowl: 1, curl: 2, graze: 2, bow: 3, lie: 4 } as const;
 /** The guard rail (world.ts): 0.6 m beyond the road edge, its top 0.84 m up, 0.66 m above the pavement's height there. */
 const RAIL = { e: .6, lift: .66 } as const;
+const GUEST_SHADOW = [.3, .23] as const;
 const DEER_SHADOW = [.32, .75] as const, MONKEY_SHADOW = [.22, .2] as const;
 
 function pick(cast: Cast, random: () => number): string {
@@ -228,6 +248,8 @@ interface Figure {
   /** Where a walker is along its pacing (0-2), and where its animation is in its cycle (0-1). */ phase: number; step: number;
   /** Walkers: +1 or -1 along the road. Everyone else: yaw from the road's heading. */
   facing: number;
+  /** A walker half-turned to the companion on their right or left, measured on the outbound walk. */
+  turn?: number;
   /** Walkers pace `span` metres at `speed`. */ span: number; speed: number;
   /** The same walker under an open umbrella, for wet roads (-1 none). */ wet: number;
   /** The road wetness at which the umbrella opens (UMBRELLA_WETNESS unless given). */ wetAt?: number;
@@ -235,8 +257,86 @@ interface Figure {
   /** Animation cycles per second. */ rate: number;
   /** Ground shadow: half-width and half-length in metres. */ shadow: readonly [number, number];
   /** Metres above the pavement, for a monkey on the guard rail (no shadow). */ lift?: number;
+  /** A stationary animal standing on the hillside instead of the pavement. */ groundY?: number;
 }
 interface Rider { p: number; side: PeriodSide; e: number; dir: 1 | -1; speed: number; phase: number; row: number; scale: number }
+
+const SCHOOLGIRL = ladderRow('schoolgirl'), SUKEBAN = ladderRow('sukeban'), SCHOOLBOY = ladderRow('schoolboy');
+const KIMONOS = new Set(['yukata-woman', 'umbrella-yukata-woman'].map(ladderRow));
+const sailor = (row: number) => row === SCHOOLGIRL || row === SUKEBAN;
+
+/** Stage groups once, after the route, companions and rain gear have been picked.
+ * A separate stream leaves the kerb, walking paths and neighbouring groups untouched. */
+function stagePavement(list: Figure[], from: number, end: number, k: number, side: PeriodSide): void {
+  const random = seeded(hashInts(198604, side, k));
+  let previous: Figure | undefined;
+  for (let i = from; i < end; i++) {
+    const person = list[i]!;
+    if (person.side !== side || SPRITE_LADDER_ROWS[person.row]!.layout !== 'walker') {
+      previous = undefined;
+      continue;
+    }
+    const friend = previous;
+    previous = person;
+    // A school trip may bring several classes together. Spring still sees navy serge
+    // alongside pale sailor blouses. Keep the sailor collar and scarf in school colours.
+    if (sailor(person.row)) person.tint = random() < .54 ? 0 : 1 + Math.floor(random() * 3);
+    if (!friend) continue;
+    const along = person.p - friend.p, across = side * (person.e - friend.e);
+    if (person.span && person.phase === friend.phase && person.speed === friend.speed) {
+      if (sailor(person.row) && sailor(friend.row)) {
+        if (person.row === friend.row && random() < .48) {
+          person.row = ladderRow('schoolboy');
+          if (person.wet >= 0) person.wet = ladderRow('umbrella-schoolboy');
+          person.tint = 0;
+        } else if (!!person.tint === !!friend.tint) {
+          person.tint = friend.tint ? 0 : 1 + Math.floor(random() * 3);
+        }
+      }
+      // Side by side, sharing a pace without marching in lockstep. Turn only a
+      // few degrees off the path, switching sides when the pair doubles back.
+      const toward = Math.sign(across) * person.facing;
+      person.step += .28 * (random() - .5);
+      friend.turn = toward * (.035 + .12 * random());
+      person.turn = -toward * (.035 + .12 * random());
+      if (Math.abs(person.scale - friend.scale) < .028)
+        person.scale = friend.scale + (friend.scale < .99 ? 1 : -1) * (.035 + .029 * random());
+      // Two boys in the same black tunic read as one figure drawn twice. Send some with a girl from their
+      // class, and set the rest further apart in height and out of step.
+      if (person.row === SCHOOLBOY && friend.row === SCHOOLBOY) {
+        if (random() < .6) {
+          person.row = SCHOOLGIRL;
+          if (person.wet >= 0) person.wet = ladderRow('umbrella-schoolgirl');
+          person.tint = random() < .54 ? 0 : 1 + Math.floor(random() * 3);
+        } else {
+          person.scale = friend.scale + (friend.scale < .99 ? 1 : -1) * (.062 + .02 * random());
+          person.step += .17;
+        }
+      }
+    } else if (!person.span && !friend.span && Math.abs(along) < 3.3 && Math.abs(across) < .72) {
+      // Paused in front of the glass, or waiting for the cars at the rail.
+      // Keep the road in view at the kerb and leave space for flag bearers.
+      const window = Math.min(person.e, friend.e) > 2;
+      if (!window && random() < .48) continue;
+      const toward = Math.atan2(across, along);
+      const outward = (window ? side : -side) * Math.PI / 2;
+      const opening = window ? .26 : .6;
+      const ease = (yaw: number) => yaw + Math.atan2(Math.sin(outward - yaw), Math.cos(outward - yaw)) * (opening + .22 * (random() - .5));
+      friend.facing = ease(toward);
+      person.facing = ease(toward + Math.PI);
+      previous = undefined;
+    }
+  }
+  // Hand the kimonos out in turn, as the suits' cloths are: the first on a pavement never wears what the first of the
+  // next seven stations does (48 m), nor what the first across the road does.
+  let robes = side > 0 ? 4 : 0;
+  for (let i = from; i < end; i++) {
+    const person = list[i]!;
+    if (!KIMONOS.has(person.row) || person.side !== side) continue;
+    const drawn = pedestrianHeight(person.row) / 1.71;
+    person.scale = kimonoHeight(person.scale * drawn, mod(3 * k + robes++, KIMONO_BOLTS.length)) / drawn;
+  }
+}
 
 const mod = (value: number, length: number) => ((value % length) + length) % length;
 const riderCache = new WeakMap<PeriodCityLayout, readonly Rider[]>();
@@ -301,13 +401,18 @@ function animals(local: PeriodLocals, district: PeriodDistrict, k: number, side:
 }
 
 /** A soft round shadow for the sprites' feet. */
-function shadowTexture(): THREE.DataTexture {
+function shadowTexture(real: boolean): THREE.DataTexture {
   const size = 32, data = new Uint8Array(size * size * 4);
   for (let y = 0; y < size; y++) for (let x = 0; x < size; x++) {
     const r = Math.hypot((x + .5) / size * 2 - 1, (y + .5) / size * 2 - 1);
-    data[(y * size + x) * 4 + 3] = Math.round(Math.max(0, 1 - r * r) ** 1.4 * 255);
+    // Concentrate the contact shade under the feet. The wider penumbra
+    // still reaches the pavement on the open side of a step.
+    const fade = Math.max(0, 1 - r * r);
+    const alpha = real ? .58 * fade ** 3 + .42 * fade ** 12 : fade ** 1.4;
+    data[(y * size + x) * 4 + 3] = Math.round(alpha * 255);
   }
   const texture = new THREE.DataTexture(data, size, size);
+  if (real) texture.minFilter = texture.magFilter = THREE.LinearFilter;
   texture.needsUpdate = true; texture.name = 'SORA crowd shadow';
   return texture;
 }
@@ -326,10 +431,12 @@ function uploadInstances(attribute: THREE.InstancedBufferAttribute, first: numbe
 
 /** Round 27 (CARS, third pass): the share of a level's span (log2) over which a figure's size blends into the next level's. */
 export const WHOLE_BLEND = .15;
+// Keep distant silhouettes readable. Once a figure is large enough for individual
+// limbs to resolve, its height should follow perspective all the way past the car.
+const DISTANT_CELLS = 12, NEAR_CELLS = 24;
 /**
- * Round 27: a crisp figure's height in art cells in the real picture (the people shader's whole-texel branch, mirrored for
- * tests): `cells` its true height in cells, `bias` the level choice's offset (log2), `mode` 2 its level's size, 3 blended
- * near a change of level.
+ * A crisp figure's height in art cells (the people shader's whole-texel branch, mirrored for tests).
+ * Mode 2 locks to a level. Mode 3 blends between distant levels and uses projected size up close.
  */
 export function wholeFigureCells(levels: readonly number[], cells: number, bias: number, mode: number): number {
   const misses = levels.map(size => Math.abs(Math.log2(size / Math.max(cells, .001)) - bias));
@@ -339,13 +446,18 @@ export function wholeFigureCells(levels: readonly number[], cells: number, bias:
   let other = -1;
   for (let k = 0; k < levels.length; k++) if (k !== level && (other < 0 || misses[k]! < misses[other]!)) other = k;
   const t = THREE.MathUtils.smoothstep(misses[other]! - misses[level]!, 0, WHOLE_BLEND);
-  return THREE.MathUtils.lerp(.5 * (levels[level]! + levels[other]!), levels[level]!, t);
+  const distant = THREE.MathUtils.lerp(.5 * (levels[level]! + levels[other]!), levels[level]!, t);
+  return THREE.MathUtils.lerp(distant, cells, THREE.MathUtils.smoothstep(cells, DISTANT_CELLS, NEAR_CELLS));
 }
 
 /** The sprite crowd for a course; `update` re-places it around the player each frame. */
 export class PeriodPeople {
   readonly mesh: THREE.InstancedMesh;
   readonly shadows: THREE.InstancedMesh;
+  readonly spectators: PavementCrowd | null;
+  readonly walkers: StreetWalkers | null;
+  herd?: SikaHerd;
+  private readonly passing: PavementPassing | null;
   private readonly cellA: THREE.InstancedBufferAttribute;
   private readonly cellB: THREE.InstancedBufferAttribute;
   private readonly time = { value: 0 };
@@ -361,10 +473,7 @@ export class PeriodPeople {
   private readonly canopy = { value: 0 };
   /** Scene pixels to an art cell (0: no art grid), and the render target's size. */
   private readonly art = { value: new THREE.Vector3(0, 1, 1) };
-  /**
-   * Round 27 (CARS): 1 in the real picture's car layer: a crisp figure is drawn at its ladder level's own size, one texel
-   * to an art cell exactly (up to 19% larger or smaller than it stands), its foot on the grid, so it reads as pixel art.
-   */
+  /** The real picture's wholeTexels mode for the current draw, or zero outside that pass. */
   private readonly whole = { value: 0 };
   private readonly bufferSize = new THREE.Vector2();
   private readonly atlas: THREE.Texture;
@@ -387,8 +496,10 @@ export class PeriodPeople {
   /** Round 27, the real picture: the hour, rain and scale the cached stations were thinned for (LIGHT's, in quarters), or null. */
   private thin: { night: number; rain: number; scale: number } | null = null;
   private layout: PeriodCityLayout | null = null;
+  private balcony: ReturnType<typeof galleryGuests> = [];
   private firstStation = 0;
   private figureCount = 0;
+  private beds: readonly KerbBed[] = [];
   private readonly nearbyRiders: Rider[] = [];
   private riderWindowProgress = Infinity;
   private riderWindowTime = 0;
@@ -397,8 +508,6 @@ export class PeriodPeople {
   private readonly rotation = new THREE.Quaternion();
   private readonly scale = new THREE.Vector3();
   private readonly axis = new THREE.Vector3(0, 1, 0);
-  private readonly identity = new THREE.Quaternion();
-  private readonly one = new THREE.Vector3(1, 1, 1);
   private readonly suited: ReadonlySet<number> = new Set(SUITED.map(ladderRow));
   private readonly paintedRows: readonly (number | undefined)[] = SPRITE_LADDER_ROWS.map(row => PAINTED[row.name] === undefined ? undefined : ladderRow(PAINTED[row.name]!));
 
@@ -408,7 +517,9 @@ export class PeriodPeople {
    * (public/assets/r22/people/street-people-ladder-v2-a.png and -b.png, scripts/build-street-sprites-r22.ts). With a
    * ladder the round's look is on, and the atlas (or the other ladder) loads only if `configure` asks for it.
    */
-  constructor(private readonly atlasUrl?: string, ladderUrl?: string, ladder2Urls?: readonly string[]) {
+  constructor(private readonly atlasUrl?: string, ladderUrl?: string, ladder2Urls?: readonly string[], supporterFlag?: THREE.Texture) {
+    this.walkers = isRealPicture() ? new StreetWalkers(CAPACITY, supporterFlag) : null;
+    this.passing = this.walkers ? new PavementPassing(CAPACITY) : null;
     this.look = ladder2Urls?.length ? { ...PEOPLE_LOOK } : ladderUrl ? { ...PEOPLE_LOOK, ladder: 1 } : { ...PEOPLE_LOOK_OFF, crowd: PEOPLE_LOOK.crowd };
     this.atlas = new THREE.Texture();
     this.atlas.colorSpace = THREE.SRGBColorSpace; this.atlas.magFilter = THREE.NearestFilter; this.atlas.minFilter = THREE.LinearMipmapLinearFilter;
@@ -428,11 +539,21 @@ export class PeriodPeople {
         layout: spriteLadderLayout(2), ready: null, failed: false },
     };
     this.syncLook();
-    const quad = new THREE.PlaneGeometry(1, 1); quad.translate(0, .5, 0);
+    // A seam at the wrist lets the flag swing while the body stays planted.
+    const quad = new THREE.PlaneGeometry(1, 1, 1, 2); quad.translate(0, .5, 0);
+    for (const i of [2, 3]) {
+      quad.getAttribute('position').setY(i, WRIST);
+      quad.getAttribute('uv').setY(i, WRIST);
+    }
     this.cellA = new THREE.InstancedBufferAttribute(new Float32Array(CAPACITY * 4), 4);
     this.cellB = new THREE.InstancedBufferAttribute(new Float32Array(CAPACITY * 4), 4);
     for (const attribute of [this.cellA, this.cellB]) attribute.setUsage(THREE.DynamicDrawUsage);
     quad.setAttribute('spriteA', this.cellA); quad.setAttribute('spriteB', this.cellB);
+    this.spectators = this.walkers ? new PavementCrowd(CAPACITY, this.cellA, this.cellB) : null;
+    if (this.walkers && this.spectators) {
+      quad.setAttribute('spriteCovered', this.walkers.covered);
+      quad.setAttribute('portrait', this.spectators.poses);
+    }
     const material = this.material = new THREE.MeshStandardMaterial({ map: this.atlas, alphaTest: .5, roughness: 1, metalness: 0 });
     material.name = 'period-city-street-sprites';
     // The ladder reaches the shader only as uniforms: applyLadder lists its textures in material.userData.warmTextures so
@@ -453,6 +574,8 @@ export class PeriodPeople {
       shader.vertexShader = shader.vertexShader
         .replace('void main() {', /* glsl */ `uniform float spriteTime; uniform vec4 spriteLook; uniform vec3 spriteArt;${whole ? ' uniform float spriteWhole;' : ''}
 attribute vec4 spriteA; attribute vec4 spriteB;
+const float cheerStance[8] = float[8](${SPRITE_STANCE.cheer.map(x => x.toFixed(1)).join(', ')});
+const float signalStance[6] = float[6](${SPRITE_STANCE.signal.map(x => x.toFixed(1)).join(', ')});
 // The ladder: the frame's cell (texel origin and size) at the level chosen for the figure's size on screen; the row,
 // +1 or -1 for a mirrored profile, the frame's width in cells and the figure's height in art cells; 1 for a person.
 flat out vec4 vSpriteCell; flat out vec4 vSpriteInfo; flat out float vSpritePerson; flat out float vSpriteTexture; out vec2 vSpriteUv;
@@ -478,10 +601,24 @@ void main() {`)
           float view = front > .707 ? 0. : front < -.707 ? 1. : 2.;
           float t = spriteTime * spriteB.y + spriteA.w, f4 = floor(fract(t) * 4.), f2 = floor(fract(t) * 2.);
           float sheet = spriteA.y, action = spriteA.z, column = 0., wide = 1., profile = view > 1.5 ? 1. : 0.;
+          float stance = 0., wave = 0.;
           if (sheet < ${L.cheer - .5}) column = action > .5 ? (view < .5 ? 1. : view < 1.5 ? 6. : 11.) + f4 : view < .5 ? 0. : view < 1.5 ? 5. : 10.;
-          else if (sheet < ${L.squat - .5}) { column = view < .5 ? f4 * 2. : (view < 1.5 ? 8. : 12.) + f2 * 2.; wide = 2.; }
+          else if (sheet < ${L.squat - .5}) {
+            // The drawings use different hands. Pick a pose once per fan, keeping
+            // the same arm raised from behind. Only the flag moves with the clock.
+            float pose = floor(fract(spriteA.w) * 4.);
+            column = view < .5 ? pose * 2. : view < 1.5 ? (pose == 2. ? 8. : 10.) : 12.;
+            wide = 2.;
+            stance = cheerStance[int(column * .5)];
+            float swing = sin(6.2831853 * t) * (.75 + .25 * sin(2.0943951 * t));
+            wave = 10. * swing * max(0., (position.y - ${WRIST}) / (1. - ${WRIST}));
+          }
           else if (sheet < ${L.signal - .5}) column = view < .5 ? 0. : view < 1.5 ? 2. : 1.;
-          else if (sheet < ${L.cat - .5}) { column = (view < .5 ? 0. : view < 1.5 ? 4. : 8.) + f2 * 2.; wide = 2.; }
+          else if (sheet < ${L.cat - .5}) {
+            column = (view < .5 ? 0. : view < 1.5 ? 4. : 8.) + f2 * 2.;
+            wide = 2.;
+            stance = signalStance[int(column * .5)];
+          }
           else if (sheet < ${L.rider - .5}) {
             if (action > 1.5) { column = 7.; profile = 1.; }
             else column = action > .5 ? (view < .5 ? 5. : view < 1.5 ? 6. : 3. + f2) : view < .5 ? 0. : view < 1.5 ? 1. : 2.;
@@ -499,7 +636,8 @@ void main() {`)
           float u = mirrored > .5 ? 1. - uv.x : uv.x;
           float height = spriteB.z, width = height * wide * ${(SPRITE_CELL.width / SPRITE_CELL.height).toFixed(4)};
           vec3 side = vec3(right.x, 0., right.y);
-          transformed = side * position.x * width + vec3(0., position.y * height, 0.);
+          float shift = (wave - stance) * (mirrored > .5 ? -1. : 1.) * height / ${SPRITE_CELL.height}.;
+          transformed = side * (position.x * width + shift) + vec3(0., (position.y - ${SOLE}) * height, 0.);
           if (sheet < .5 && action > 1.5) transformed += side * sin(spriteTime * 1.9 + spriteA.w * 6.283) * .08 * position.y * height;
           vMapUv = vec2((column + u * wide) / ${SPRITE_COLUMNS}., 1. - (spriteA.x + 1. - uv.y) / ${SPRITE_ROWS.length}.);
           // The ladder level whose cell is nearest the figure's height in art cells (scene pixels without an art grid).
@@ -513,10 +651,10 @@ void main() {`)
             if (miss < least) { least = miss; level = k; }
           }
           vec4 at = spriteLevels[level]; vec3 blocks = spriteBlocks[level];${whole ? `
-          // Round 27: whole texels (the real picture's car layer): the figure at its level's size, a texel to a cell.
-          // Third pass (spriteWhole 3): near the change to the next level the size blends between the two levels' sizes
-          // (WHOLE_BLEND of a level's span), so an approaching figure never grows by a level in one frame.
-          if (spriteWhole > 1.5 && spriteLook.x > .5 && spriteArt.x > 0. && cells > 0.) {
+          // Blend the small, distant figures across level changes. Up close the ladder
+          // chooses the artwork only, so a change of level cannot jerk the head up.
+          if (spriteWhole > 1.5 && spriteLook.x > .5 && spriteArt.x > 0. && cells > 0.
+              && (spriteWhole < 2.5 || cells < ${NEAR_CELLS}.)) {
             float wholeSize = at.w;
             if (spriteWhole > 2.5) {
               float other = 1e9, otherSize = at.w;
@@ -526,6 +664,7 @@ void main() {`)
                 if (miss < other) { other = miss; otherSize = spriteLevels[k].w; }
               }
               wholeSize = mix(.5 * (at.w + otherSize), at.w, smoothstep(0., ${WHOLE_BLEND}, other - least));
+              wholeSize = mix(wholeSize, cells, smoothstep(${DISTANT_CELLS}., ${NEAR_CELLS}., cells));
             }
             transformed *= wholeSize / cells;
           }` : ''}
@@ -536,6 +675,9 @@ void main() {`)
           vSpritePerson = sheet < ${L.cat - .5} || abs(sheet - ${L.rider}.) < .5 ? 1. : 0.;
           float dress = floor(spriteB.w + .5), shops = floor(dress / 8.), turn = mod(shops, 64.) / 64. * 6.2831853;
           vSpriteDress = vec4(mod(dress, 8.), dot(vec2(cos(turn), sin(turn)), right), mod(floor(shops / 64.), 4.) / 3., floor(dress / 2048.));
+          // The distant cards already carry the three colours that
+          // distinguish otherwise identical cuts in the 3D wardrobe.
+          if (vSpriteDress.x >= 5.) vSpriteDress.x = 0.;
           vSpriteUv = vec2(u, 1. - uv.y);
         }`)
         // The foot on the art grid: the figure's texels then fall on the same cells from frame to frame.
@@ -544,6 +686,9 @@ void main() {`)
           vec2 pixel = (spriteFoot.xy / spriteFoot.w * .5 + .5) * spriteArt.yz;
           gl_Position.xy += (floor(pixel / spriteArt.x + .5) * spriteArt.x - pixel) / (spriteArt.yz * .5) * gl_Position.w;
         }`);
+      if (whole && this.walkers) shader.vertexShader = shader.vertexShader
+        .replace('void main() {', 'attribute float spriteCovered; attribute vec4 portrait;\nvoid main() {')
+        .replace('#include <project_vertex>', 'if (spriteCovered > .5 || portrait.x >= 0.) transformed = vec3(0.);\n#include <project_vertex>');
       shader.fragmentShader = shader.fragmentShader
         .replace('void main() {', /* glsl */ `uniform float spriteNight; uniform sampler2D spriteLadderA; uniform sampler2D spriteLadderB; uniform vec3 spritePalette;
 uniform vec4 spriteLook; uniform vec4 spriteShade; uniform vec3 spriteArt; uniform float spriteShop; uniform float spriteCanopy;
@@ -639,7 +784,7 @@ ${THREE.ShaderChunk.map_fragment.replace('texture2D( map, vMapUv )', 'texture2D(
   }
 #include <opaque_fragment>`);
     };
-    material.customProgramCacheKey = () => isRealPicture() ? 'period-city-street-sprites-v9-whole' : 'period-city-street-sprites-v9';
+    material.customProgramCacheKey = () => isRealPicture() ? this.walkers ? 'period-city-street-sprites-v13-dyes' : 'period-city-street-sprites-v10-whole' : 'period-city-street-sprites-v10';
     this.mesh = new THREE.InstancedMesh(quad, material, CAPACITY);
     this.mesh.name = 'SORA street people (1986 sprites)';
     // The real picture draws the inhabitants as pixel-art cells with the cars (real/car-layer.ts), not in its world pass.
@@ -656,9 +801,11 @@ ${THREE.ShaderChunk.map_fragment.replace('texture2D( map, vMapUv )', 'texture2D(
       else { renderer.getDrawingBufferSize(this.bufferSize); this.art.value.set(this.art.value.x, this.bufferSize.x, this.bufferSize.y); }
     };
     const ground = new THREE.PlaneGeometry(2, 2); ground.rotateX(-Math.PI / 2);
-    const shade = new THREE.MeshBasicMaterial({ map: shadowTexture(), color: 0x000000, transparent: true, opacity: .38, depthWrite: false,
+    const real = isRealPicture();
+    const shade = new THREE.MeshBasicMaterial({ map: shadowTexture(real), color: 0x000000, transparent: true, opacity: real ? .74 : .38, depthWrite: false,
       polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -4 });
     shade.name = 'period-city-street-sprite-shadows';
+    if (this.walkers) fitFootsteps(ground, shade, this.walkers.feet);
     this.shadows = new THREE.InstancedMesh(ground, shade, CAPACITY);
     this.shadows.name = 'SORA street people shadows';
     this.shadows.count = 0; this.shadows.frustumCulled = false;
@@ -730,7 +877,10 @@ ${THREE.ShaderChunk.map_fragment.replace('texture2D( map, vMapUv )', 'texture2D(
   options(): PeopleLook { return { ...this.look }; }
 
   /** Settles once the image the look draws from has loaded or failed (the race waits for it before warming up). */
-  ready(): Promise<void> { return this.look.crisp < .5 ? this.loadAtlas() : this.loadLadder(this.look.ladder >= 1.5 ? 2 : 1); }
+  ready(): Promise<void> {
+    const sprites = this.look.crisp < .5 ? this.loadAtlas() : this.loadLadder(this.look.ladder >= 1.5 ? 2 : 1);
+    return this.spectators ? Promise.all([sprites, this.spectators.ready, this.walkers?.ready]).then(() => undefined) : sprites;
+  }
 
   /**
    * Change the look live; resolves once the image the new look draws from has loaded. PEOPLE_LOOK_OFF is the round-20
@@ -757,9 +907,8 @@ ${THREE.ShaderChunk.map_fragment.replace('texture2D( map, vMapUv )', 'texture2D(
   /** Scene pixels to an art cell while the pixel-art pass draws the race (0 otherwise): sprites then sample by art cell. */
   setArtCell(pixels: number): void { this.art.value.x = Math.max(0, pixels); }
   /**
-   * Round 27 (CARS): whole texels in the real picture (2: each figure at its ladder level's size, a texel to a cell; 3, the
-   * third pass: blended between two levels' sizes near a change of level, wholeFigureCells); 0 leaves the figures as
-   * round 26 drew them.
+   * Whole texels in the real picture. 3 keeps distant figures crisp and nearby ones at
+   * projected size (wholeFigureCells), 2 locks every size, 1 snaps feet only, 0 disables both.
    */
   wholeTexels = 3;
 
@@ -772,7 +921,10 @@ ${THREE.ShaderChunk.map_fragment.replace('texture2D( map, vMapUv )', 'texture2D(
   }
 
   clear(): void {
-    this.cache.clear(); this.layout = null; this.figureCount = 0;
+    this.walkers?.clear();
+    this.herd?.clear();
+    if (this.spectators) this.spectators.mesh.count = 0;
+    this.cache.clear(); this.layout = null; this.figureCount = 0; this.balcony = [];
     this.nearbyRiders.length = 0; this.riderWindowProgress = Infinity;
     this.mesh.count = this.shadows.count = 0;
   }
@@ -805,13 +957,18 @@ ${THREE.ShaderChunk.map_fragment.replace('texture2D( map, vMapUv )', 'texture2D(
     const cached = this.cache.get(k); if (cached) return cached;
     const list: Figure[] = [];
     const crossing = streetCrossings(layout).find(c => c >= k * STATION - 3 && c < (k + 1) * STATION - 3);
-    const start = layout.course.circuit ? 0 : layout.course.poses[0]!.p;
+    // An open course may include a run-up behind the grid (100 m at
+    // Nikkō). Keep the Real crowd straddling the line the cars cross.
+    const first = layout.course.poses[0]!.p;
+    const start = layout.course.circuit ? 0 : isRealPicture() ? Math.max(0, first) : first;
     const fans = layout.street.raceCrowds !== false && PeriodPeople.apart(layout, k * STATION + STATION / 2, start) < START_CROWD;
-    const person: readonly [number, number] = [.3, .2];
+    const person: readonly [number, number] = isRealPicture() ? [.48, .39] : [.3, .2];
     /** Where each side's people start in the list, for dressing them once they are all cast. */
     const sides: [number, PeriodSide, PeriodDistrict][] = [];
     for (const side of [-1, 1] as PeriodSide[]) {
-      const p = k * STATION, district = layout.districtAt(p, side), crowd = CROWDS[district], local = layout.localsAt(p);
+      const p = k * STATION, district = layout.districtAt(p, side), local = layout.localsAt(p);
+      const quay = district === 'quay' && fans && isRealPicture() ? layout.street.quaySpectators : undefined;
+      const crowd = quay ? CROWDS.harbour : CROWDS[district];
       if (local) list.push(...animals(local, district, k, side));
       if (!crowd) continue;
       sides.push([list.length, side, district]);
@@ -844,17 +1001,30 @@ ${THREE.ShaderChunk.map_fragment.replace('texture2D( map, vMapUv )', 'texture2D(
         for (let i = 0, n = 3 + Math.floor(random() * 4); i < n; i++) {
           const cheer = layout.street.raceCrowds !== false && random() < .18;
           list.push(stander(cheer ? 'fan-cheer' : wear(pick(cast, random)), crossing - .4 + random() * 4.8, 1 + random() * .55, roadward(.5),
-            cheer ? { rate: 1.6 } : {}));
+            cheer ? { rate: .8 } : {}));
         }
         if ((hashInts(Math.round(crossing), 9) >>> 0) % 3 === 0 && side === ((hashInts(Math.round(crossing), 10) >>> 0) % 2 ? 1 : -1))
           list.push(stander('police-signal', crossing - 2.2, 1, roadward(.2), { rate: .45 }));
         continue;
       }
       if (fans) {
-        // Fans two deep along the kerb either side of the start, most of them waving SORA's flag.
+        // Keep the original cheering cast. Spread the 3D fans within their
+        // station so a raised arm has room to swing past a neighbour.
+        const illustrated = isRealPicture(), seed = hashInts(k, side, 1986) >>> 0;
+        const guests = illustrated && r22 && district === 'onsen' ? seeded(hashInts(k, side, 4136)) : null;
         for (let i = 0, n = 2 + Math.floor(random() * 2); i < n; i++) {
-          const look = pick(FANS, random), cheer = look === 'fan' || random() < .3;
-          list.push(stander(cheer ? 'fan-cheer' : look, p + random() * STATION, 1 + random() * .6, roadward(.6), cheer ? { rate: 1.4 + random() * .5 } : {}));
+          const look = pick(FANS, random), fan = look === 'fan' || random() < .3;
+          const at = p + random() * STATION, e = 1 + random() * .6, facing = roadward(.6);
+          // Draw the original flag's tempo before casting guests. Neither
+          // the neighbours nor their steps should move when an inn is open.
+          const rate = fan ? .7 + random() * .25 : .8;
+          const guest = guests && guests() < .38 ? pick(INN_GUESTS, guests) : null;
+          const waving = fan && !guest;
+          const row = guest ?? (illustrated ? SPECTATORS[(seed + i) % SPECTATORS.length]! : look);
+          const position = illustrated ? p + (i + .5) * STATION / n + (at - p - STATION / 2) * .14 : at;
+          // Watch the incoming cars. Keep the flag high and off the carriageway.
+          const yaw = illustrated && waving ? facing - side * .49 : facing;
+          list.push(stander(waving ? 'fan-cheer' : row, position, quay ? 1 + (e - 1) * .45 : e, yaw, waving ? { rate } : {}));
         }
         continue;
       }
@@ -947,6 +1117,7 @@ ${THREE.ShaderChunk.map_fragment.replace('texture2D( map, vMapUv )', 'texture2D(
     // wear the same, nor do the first suits of five stations running (30 m of pavement).
     sides.forEach(([from, side, district], i) => {
       const end = sides[i + 1]?.[0] ?? list.length; let suits = side > 0 ? 3 : 0;
+      if (this.walkers && this.look.crowd >= 1.5) stagePavement(list, from, end, k, side);
       for (let n = from; n < end; n++) {
         const figure = list[n]!; figure.glow = SHOP_GLOW[district] ?? 0;
         if (this.suited.has(figure.row)) figure.tint = mod(2 * k + suits++, CLOTHS);
@@ -955,17 +1126,94 @@ ${THREE.ShaderChunk.map_fragment.replace('texture2D( map, vMapUv )', 'texture2D(
     if (this.cache.size > 4000) this.cache.clear();
     // Round 27, the real picture: a rainy evening's pavements (realCrowdShare), the start's fans as they are.
     const shown = this.thin && !fans ? thinCrowd(list, k, side => realCrowdShare(layout.districtAt(k * STATION, side), this.thin!.night, this.thin!.rain, this.thin!.scale)) : list;
-    this.cache.set(k, shown);
-    return shown;
+    if (isRealPicture() && k === Math.floor(KASUGA_BEND / STATION) && layout.localsAt(KASUGA_BEND)?.kind === 'deer') {
+      // Stagger the herd up the meadow. Both the feet and their shadows
+      // follow the slope, which drops several metres below the drive.
+      for (const [p, e, stag, facing] of [[3737, 5.3, true, -1.03], [3740, 6.2, false, -.8], [3742.1, 6.5, false, -.7]] as const) {
+        const at = poseAt(layout.course, p);
+        const groundY = layout.vegetationGroundHeightAt(at.x + Math.cos(at.heading) * (at.width + e), at.z - Math.sin(at.heading) * (at.width + e));
+        if (groundY == null || !Number.isFinite(groundY)) continue;
+        shown.push({ p, e, side: 1, facing, groundY, row: spriteRow(stag ? 'deer-stag' : 'deer'), wet: -1,
+          action: stag ? ACT.stand : ACT.graze, phase: 0, step: e % 1, scale: stag ? 1.14 : 1,
+          span: 0, speed: 0, rate: .45, shadow: DEER_SHADOW });
+      }
+    }
+    // The viewing platforms have their own fixed cast. Keep each group on
+    // the planks and use the same animated umbrella rows as the town.
+    if (layout.street.riverside === 'hakone' && !layout.street.hakone1986 && layout.street.raceCrowds !== false) {
+      for (const p of RIVER_DECKS) {
+        if (Math.floor(p / STATION) !== k) continue;
+        const side = p < -17 ? 1 : -1, random = seeded(hashInts(p, 4135));
+        const clothes = ['yukata-woman', 'salaryman', 'denim', 'youth', 'office-lady', 'trench', 'yukata-man'];
+        const count = 2 + Math.floor(random() * 2);
+        for (let i = 0; i < count; i++) {
+          const name = clothes[Math.floor(random() * clothes.length)]!;
+          shown.push({
+            p: p + (i - (count - 1) / 2) * 1.54, side, e: 1.38 + random() * .25,
+            row: ladderRow(name), wet: ladderRow(UMBRELLAS_R22[name]!), wetAt: .35 + random() * .23,
+            action: ACT.stand, phase: 0, step: random(), scale: .94 + random() * .13,
+            facing: -side * Math.PI / 2 + random() * .77 - .39, tint: Math.floor(random() * CLOTHS),
+            span: 0, speed: 0, rate: 0, glow: 2, shadow: person,
+          });
+        }
+      }
+    }
+    // Keep the whole walk clear, including the far end when people turn back.
+    const drives: readonly PeriodApproach[] = layout.street.hakone1986 || layout.street.nikkoStations
+      ? [...layout.landmarks, ...layout.street.approaches ?? []] : layout.railApproaches;
+    const quay = fans && isRealPicture() ? layout.street.quaySpectators : undefined;
+    const onWalk = drives.length || quay ? shown.filter(f => {
+      if (quay && layout.districtAt(k * STATION, f.side) === 'quay'
+        && !quay.some(zone => zone.side === f.side && f.p >= zone.from && f.p < zone.to)) return false;
+      return !approachAt(drives, f.p + f.span * f.facing / 2, f.side, f.span / 2 + 1.15);
+    }) : shown;
+    this.cache.set(k, onWalk);
+    return onWalk;
+  }
+
+  /** Only the planting strips the scenery pool has placed can displace the crowd. */
+  setKerbBeds(beds: readonly KerbBed[]): void {
+    if (this.beds.length || beds.length) this.figureCount = 0;
+    this.beds = beds;
   }
 
   /** Write sprite `n`: its foot at lateral `e` off the course pose `at`, `lift` above the pavement, its frame data and its shadow. */
   private put(n: number, at: { x: number; y: number; z: number; heading: number; width: number }, side: PeriodSide, e: number, yaw: number,
-    row: number, action: number, phase: number, rate: number, scale: number, shadow: readonly [number, number], lift = 0, dress = 0): void {
-    const lateral = side * (at.width + e);
-    this.position.set(at.x + Math.cos(at.heading) * lateral, at.y + (e > PAVEMENT.edge ? PAVEMENT.ground : PAVEMENT.top) + lift, at.z - Math.sin(at.heading) * lateral);
-    this.mesh.setMatrixAt(n, this.matrix.compose(this.position, this.identity, this.one));
-    this.cellA.setXYZW(n, row, SPRITE_LAYOUT[SPRITE_LADDER_ROWS[row]!.layout], action, phase);
+    row: number, action: number, phase: number, rate: number, scale: number, shadow: readonly [number, number], lift = 0, dress = 0, groundY?: number): void {
+    const nx = side * Math.cos(at.heading), nz = -side * Math.sin(at.heading);
+    const x = at.x + nx * (at.width + e), z = at.z + nz * (at.width + e);
+    let step = 0, inner = .9;
+    if (!lift && e < 2) for (const bed of this.beds) {
+      // Pass behind the hedge, easing around its ends. Work in its own frame
+      // so the crowd follows bends and the same strip either side of a lap.
+      const dx = x - bed.x, dz = z - bed.z;
+      if (Math.abs(dx) > 6 || Math.abs(dz) > 6) continue;
+      const beyond = Math.abs(dx * bed.dx + dz * bed.dz) - bed.half;
+      const dot = side * (nx * bed.dz - nz * bed.dx);
+      if (beyond >= 2.5 || dot < .75) continue;
+      const across = side * (dx * bed.dz - dz * bed.dx);
+      const room = bed.depth + .4 + Math.max(0, e - 1) * .5 - across;
+      const ease = 1 - THREE.MathUtils.smoothstep(beyond, .65, 2.5);
+      step = Math.max(step, room / dot * ease);
+      inner = Math.max(inner, .9 + Math.max(0, e + room / dot - .9) * ease);
+    }
+    this.position.set(x + nx * step, groundY ?? at.y + (e + step > PAVEMENT.edge ? PAVEMENT.ground : PAVEMENT.top) + lift, z + nz * step);
+    if (step && e + step > PAVEMENT.edge) {
+      const ground = this.layout?.groundHeightAt(this.position.x, this.position.z);
+      if (ground != null && Number.isFinite(ground)) this.position.y = ground;
+    }
+    const layout = SPRITE_LAYOUT[SPRITE_LADDER_ROWS[row]!.layout];
+    this.passing?.record(n, nx, nz, e + step, inner, PAVEMENT.edge - .06, layout, action === ACT.walk, yaw, phase);
+    this.writeFigure(n, yaw, row, layout, action, phase, rate, scale, shadow, lift, dress);
+  }
+
+  private writeFigure(n: number, yaw: number, row: number, layout: number, action: number, phase: number,
+    rate: number, scale: number, shadow: readonly [number, number], lift: number, dress: number): void {
+    // InstancedMesh initializes every slot to identity. Cards always face
+    // the lens in the shader, so only their translation ever changes.
+    const cards = this.mesh.instanceMatrix.array, offset = n * 16 + 12;
+    cards[offset] = this.position.x; cards[offset + 1] = this.position.y; cards[offset + 2] = this.position.z;
+    this.cellA.setXYZW(n, row, layout, action, phase);
     this.cellB.setXYZW(n, yaw, rate, CELL_HEIGHT * scale, dress);
     // A monkey on the guard rail casts no shadow there.
     const shade = lift ? 0 : scale;
@@ -974,10 +1222,21 @@ ${THREE.ShaderChunk.map_fragment.replace('texture2D( map, vMapUv )', 'texture2D(
   }
 
   /** Place everyone near `progress` at render time `time` (seconds); on a road wetter than UMBRELLA_WETNESS umbrellas open. */
-  update(layout: PeriodCityLayout | null, progress: number, time: number, wetness = 0): void {
+  update(layout: PeriodCityLayout | null, progress: number, time: number, wetness = 0, eye?: THREE.Vector3,
+    traffic?: readonly PassingCar[]): void {
     this.time.value = time;
-    if (!layout) { this.mesh.count = this.shadows.count = 0; return; }
-    if (layout !== this.layout) { this.clear(); this.layout = layout; }
+    if (!layout) {
+      this.mesh.count = this.shadows.count = 0;
+      this.walkers?.clear();
+      this.herd?.clear();
+      if (this.spectators) this.spectators.mesh.count = 0;
+      return;
+    }
+    if (layout !== this.layout) {
+      this.clear();
+      this.layout = layout;
+      if (this.walkers) this.balcony = galleryGuests(layout);
+    }
     if (isRealPicture()) {
       // Round 27: the stations are thinned for LIGHT's hour and rain, in quarters; a change casts them again.
       const night = Math.round(realLight.night * 4) / 4, rain = Math.round(realLight.rain * 4) / 4, scale = realCity.crowd;
@@ -996,26 +1255,33 @@ ${THREE.ShaderChunk.map_fragment.replace('texture2D( map, vMapUv )', 'texture2D(
       if (!course.circuit && (k * STATION < course.poses[0]!.p || k * STATION > course.poses.at(-1)!.p)) continue;
       for (const figure of this.station(layout, station)) {
         if (n >= CAPACITY) break;
-        // Stationary figures animate on the GPU. Their world pose and atlas row stay fixed.
+        // Stationary figures animate on the GPU. Only a change of umbrella
+        // row can move them to a different outfit between station updates.
         if (n < retained && figure.span === 0 && figure.wet < 0) { n++; continue; }
+        const open = figure.wet >= 0 && wetness >= (figure.wetAt ?? UMBRELLA_WETNESS);
+        const row = this.rowFor(open ? figure.wet : figure.row, figure.row);
+        if (n < retained && figure.span === 0 && this.cellA.getX(n) === row) { n++; continue; }
         firstChanged = Math.min(firstChanged, n);
         // Walkers pace a stretch of pavement and turn back; everyone else keeps their spot.
         const pacing = figure.span > 0, travel = pacing ? (time * figure.speed / figure.span + figure.phase) % 2 : 0;
         const forward = travel < 1, along = pacing ? (forward ? travel : 2 - travel) * figure.span * figure.facing : 0;
-        const at = poseAt(course, figure.p + (k - station) * STATION + along);
-        const yaw = at.heading + (pacing ? (forward === (figure.facing > 0) ? 0 : Math.PI) : figure.facing);
-        const open = figure.wet >= 0 && wetness >= (figure.wetAt ?? UMBRELLA_WETNESS);
+        // poseAt wraps by the actual lap length, which need not be a multiple of STATION.
+        const at = poseAt(course, figure.p + along);
+        let yaw = at.heading + (pacing ? (forward === (figure.facing > 0) ? 0 : Math.PI) : figure.facing);
+        if (figure.turn) yaw += forward ? figure.turn : -figure.turn;
         // The round-22 look rides in spriteB.w: the suit's cloth (0-7), then which way the shop fronts are (64ths of a turn
         // in the ground plane), how much they glow (0-3) and the row's canopy (0-3). 0 with the switches off, as in rounds
         // 20 and 21.
-        let dress = tint ? figure.tint ?? 0 : 0;
+        // The dye and the suit tint share three bits. Pick one even
+        // when the viewing platform supplies a tint to every visitor.
+        const dye = this.walkers ? wardrobeDye(row) : 0;
+        let dress = tint ? dye || (figure.tint ?? 0) : 0;
         if (glow && figure.glow) {
           const turn = Math.atan2(-Math.sin(at.heading) * figure.side, Math.cos(at.heading) * figure.side) / (2 * Math.PI);
           dress += 8 * (((Math.round(turn * 64) % 64) + 64) % 64) + 512 * figure.glow;
         }
-        const row = this.rowFor(open ? figure.wet : figure.row, figure.row);
         if (canopies) dress += 2048 * CANOPIES[row]!;
-        this.put(n++, at, figure.side, figure.e, yaw, row, figure.action, figure.step, figure.rate, figure.scale, figure.shadow, figure.lift, dress);
+        this.put(n++, at, figure.side, figure.e, yaw, row, figure.action, figure.step, figure.rate, figure.scale, figure.shadow, figure.lift, dress, figure.groundY);
       }
     }
     this.firstStation = first; this.figureCount = n;
@@ -1028,9 +1294,36 @@ ${THREE.ShaderChunk.map_fragment.replace('texture2D( map, vMapUv )', 'texture2D(
       const ahead = course.circuit ? mod(p - progress + course.length / 2, course.length) - course.length / 2 : p - progress;
       if (ahead < -BEHIND || ahead > AHEAD || !CYCLED.has(layout.districtAt(p, rider.side))) continue;
       const at = poseAt(course, p);
-      this.put(n++, at, rider.side, rider.e, at.heading + (rider.dir > 0 ? 0 : Math.PI), this.rowFor(rider.row, rider.row), 0, rider.phase, rider.speed / 4, rider.scale, [.3, .85]);
+      // Riders pass through the open gates, easing down to the planks between the rails.
+      const gap = approachAt(layout.railApproaches, p, rider.side, 2);
+      const drive = layout.street.nikkoStations || layout.street.hakone1986 ? approachAt(layout.landmarks, p, rider.side, 2) : undefined;
+      const opening = gap ?? drive ?? (layout.street.approaches && approachAt(layout.street.approaches, p, rider.side, 2));
+      const outside = opening ? Math.abs(p - opening.p - (opening.approachOffset ?? 0)) - opening.approach! / 2 : 2;
+      const e = opening ? THREE.MathUtils.lerp(.95, rider.e, THREE.MathUtils.smoothstep(outside, 0, 2)) : rider.e;
+      const y = opening ? THREE.MathUtils.lerp(gap?.deckY ?? at.y + .05, at.y + PAVEMENT.top, THREE.MathUtils.clamp(outside, 0, 1)) : undefined;
+      this.put(n++, at, rider.side, e, at.heading + (rider.dir > 0 ? 0 : Math.PI), this.rowFor(rider.row, rider.row), 0, rider.phase,
+        rider.speed / 4, rider.scale, [.3, .85], 0, 0, y);
     }
     this.mesh.count = this.shadows.count = n;
+    if (this.walkers) {
+      this.passing!.update(this.mesh, this.shadows);
+      // People standing above the pavement never displace a passer-by.
+      // Append after the street cast so its slots and footsteps stay stable.
+      if (realCity.crowd > 0) for (const guest of this.balcony) {
+        if (n >= CAPACITY) break;
+        if (guest.p < progress - BEHIND || guest.p > progress + AHEAD) continue;
+        const row = this.rowFor(guest.row, guest.row);
+        this.position.set(guest.x, guest.y, guest.z);
+        this.writeFigure(n++, guest.yaw, row, SPRITE_LAYOUT.walker, ACT.stand, guest.phase,
+          0, guest.scale, GUEST_SHADOW, 0, 0);
+      }
+      this.mesh.count = this.shadows.count = n;
+      const origin = poseAt(course, progress);
+      this.walkers.wind.prepare(course, traffic, time, wetness);
+      this.walkers.update(this.mesh, this.cellA, this.cellB, origin, time, CELL_HEIGHT, eye);
+      this.herd?.update(this.mesh, this.cellA, this.cellB, this.walkers.covered, origin, time, CELL_HEIGHT, layout.street.autumn, wetness);
+      this.spectators?.update(this.mesh, this.walkers.covered, time, CELL_HEIGHT);
+    }
     if (firstChanged < n) {
       uploadInstances(this.mesh.instanceMatrix, firstChanged, n);
       uploadInstances(this.shadows.instanceMatrix, firstChanged, n);

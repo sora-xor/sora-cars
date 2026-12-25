@@ -35,6 +35,7 @@ uniform sampler2D materialCoverage;
 uniform sampler2D sceneDepth;
 uniform sampler2D resolvedColor;
 uniform sampler2D resolvedData;
+uniform bool artSignedDepth;
 uniform sampler2D normals;
 uniform sampler2D hdr;
 uniform sampler2D graded;
@@ -80,6 +81,14 @@ float artWaterShare(ivec2 cell) {
 float artLinearDepth(float depth) {
   float perspective = artCameraNear * artCameraFar / max(artCameraFar - depth * (artCameraFar - artCameraNear), 1e-5);
   return mix(mix(artCameraNear, artCameraFar, depth), perspective, artCameraPerspective);
+}
+// Single-sample HDR stores the sky bit in the sign of positive view
+// depth. All other modes retain their original coverage and depth range.
+vec4 artCarDepthData(ivec2 cell) {
+  vec4 data = texelFetch(resolvedData, cell, 0);
+  if (!artSignedDepth) return data;
+  float z = abs(data.x);
+  return vec4(z, 1., z, data.x < 0. ? 1. : 0.);
 }
 /** View-space position of an art cell centre at a linear view depth. */
 vec3 artViewPosition(vec2 cellCentre, float linearDepth) {

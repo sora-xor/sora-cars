@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { TICK_SECONDS } from '../../race-clock';
 import { pavingUniforms } from '../paving-joints';
 import { bandGlsl as b, WATER_BANDS as W } from './ground-detail';
 
@@ -81,6 +82,8 @@ export const realGroundUniforms = {
   soraRealTime: { value: 0 },
   soraRealRain: { value: 0 },
   soraRealWet: { value: 0 },
+  /** Shared by the street lights and the full-resolution wet surface. */
+  soraOnsen: { value: 0 },
   soraRealRippleGain: { value: 1 },
   soraRealPuddleGain: { value: 1 },
   soraRealFineGain: { value: 1 },
@@ -98,6 +101,12 @@ export const realGroundUniforms = {
   soraRealMotion: { value: 1 },
 };
 
+/** Rain and spray measure the final camera velocity in m/s. The ground
+ * shaders use the horizontal displacement over one simulation tick. */
+export function setRealGroundTravel(velocity: THREE.Vector3): void {
+  realGroundUniforms.soraRealTravel.value.set(velocity.x * TICK_SECONDS, velocity.z * TICK_SECONDS);
+}
+
 /** The baked ground noise, made on its first use (a real program's compile or the road's registration). */
 export function realGroundNoise(): THREE.DataTexture {
   return realGroundUniforms.soraRealNoise.value ??= createRealNoiseTexture();
@@ -109,11 +118,17 @@ export function shareRealGroundUniforms(shader: { uniforms: Record<string, THREE
   Object.assign(shader.uniforms, realGroundUniforms);
 }
 
-export const REAL_GROUND_GLSL = /* glsl */ `
+/** The same mip chain as the ground material. The reflection composite
+ * reuses the red channel to resolve the aggregate at display resolution. */
+export const roadAggregate = { value: null as THREE.DataTexture | null };
+export const wetDetail = { value: 0 };
+
+export const RAIN_SURFACE_GLSL = /* glsl */ `
 uniform sampler2D soraRealNoise;
 uniform float soraRealTime;
 uniform float soraRealRain;
 uniform float soraRealWet;
+uniform float soraOnsen;
 uniform float soraRealRippleGain;
 uniform float soraRealPuddleGain;
 uniform float soraRealFineGain;
@@ -169,6 +184,12 @@ float soraRGKeep(float footprint, float wavelength) { return 1. - smoothstep(.18
 /** The camera's travel over the ground in one 60 Hz frame (m, world XZ); zero standing (and with the option at 0). */
 vec2 soraRGTravel() { return soraRealTravel * (.5 * soraRealMotion); }
 
+// Exposure for glints on the water. Use one footprint for the underlying
+// stone, the reflected street and the moving lamps. A shorter one (.29)
+// left single glints blinking behind a braking car; a longer one (.62)
+// smoothed the wet stones away at racing speed.
+vec2 soraWetSweep() { return .45 * soraRGTravel(); }
+
 /**
  * soraRGNoiseTex for a pixel the camera carries along (p, footprint and travel in lattice units, a lattice cell the
  * band's wavelength): the same one read, its filter widened analytically by the frame's travel along the direction of
@@ -185,6 +206,23 @@ vec4 soraRGNoiseMoving(vec2 p, float footprint, vec2 travel) {
   vec2 a = travel / t, along = a * dot(a, n.yz);
   float across = min(1., sqrt(.45 / t));
   return vec4(mix(.5, n.x, across), along * soraRGKeep(t, 1.) + (n.yz - along) * across, mix(.5, n.w, across));
+}
+
+/** Shallow ridges resolved by the reflected lights and by low spray.
+ * Average the two halves of the exposure along the ground. Each tap
+ * covers part of the sweep, leaving more contrast across it than along it.
+ * On a stationary shot this reduces to the original single read. */
+vec2 soraWetRidge(vec2 xz, float foot) {
+  mat2 turn = mat2(.8,.6,-.6,.8);
+  vec2 centre = turn * xz / .133 + 7.1;
+  vec2 travel = turn * soraWetSweep();
+  float span = length(travel);
+  float split = smoothstep(.5, 1.5, span / max(foot, .012));
+  vec2 offset = travel * (split * .25 / .133);
+  float width = max(foot / .16, span * .5 / .133);
+  vec2 ridge = soraRGNoiseTex(centre - offset, width).xw;
+  if (split > 0.) ridge = .5 * (ridge + soraRGNoiseTex(centre + offset, width).xw);
+  return ridge;
 }
 
 /**
@@ -211,6 +249,17 @@ vec3 soraRGRingLayer(vec2 p, float cell, float seed, float speed, float amplitud
   // and those that face it blur, as a ring seen low does; nothing finer than a pixel is left to alias.
   vec2 n = r > 1e-5 ? d / r : vec2(1., 0.);
   float along = dot(fx, n) * dot(fx, n) + dot(fz, n) * dot(fz, n);
+#ifdef SORA_RIPPLE_RIMS
+  // The front and returning wave catch opposing sides of the street.
+  // Integrate both over the projected pixel. Use the *same* drop, radius
+  // and lifetime as the normal used in the material and the ray marcher.
+  float rim = .003 + reach * .026;
+  float blur = sqrt(rim * rim + along / 6.);
+  float u = (r - radius) / blur, v = (r - radius * .58) / blur;
+  float light = exp(-u*u) + .57 * exp(-v*v) * smoothstep(.19,.48,life);
+  float fade = smoothstep(.04,.25,life) * (1. - smoothstep(.49,.99,life));
+  return vec3(n, 1.) * light * fade * fires * rim / blur;
+#else
   float wide = sqrt(width * width + along / 6.);
   float x = (r - radius) / wide;
   // The splash takes a moment to open (no ring at full height on its first frame), then decays.
@@ -219,6 +268,7 @@ vec3 soraRGRingLayer(vec2 p, float cell, float seed, float speed, float amplitud
   float crest = fade * exp(-x * x), dh = amplitude * crest * (1. - 2. * x * x) * width * width / (wide * wide * wide);
   // The ridge's share of the pixel: all of it on a ridge wider than the pixel, the ridge's width in the pixel's otherwise.
   return r > 1e-5 ? vec3(n * dh, crest * width / wide) : vec3(0.);
+#endif
 }
 
 /**
@@ -256,6 +306,9 @@ vec3 soraRealRipples(vec2 xz, float footprint, vec2 fx, vec2 fz) { float crest; 
 
 /** The isotropic form (PIPELINE's reflection rays, NATURE's water): the footprint the same across and down. */
 vec3 soraRealRipples(vec2 xz, float footprint) { return soraRealRipples(xz, footprint, vec2(footprint, 0.), vec2(0., footprint)); }
+`;
+
+export const REAL_GROUND_GLSL = RAIN_SURFACE_GLSL + /* glsl */ `
 
 /** A speck-scale band kept to two pixels a wavelength (its mips filter it; past that it is roughness). */
 float soraRGSpeck(float footprint, float wavelength) { return 1. - smoothstep(.3, .55, footprint / wavelength); }
@@ -284,7 +337,8 @@ vec2 soraRealUndulationSlope(vec2 xz, float footprint, vec2 travel) {
   if (fine > 0.) {
     float l0 = .04 * exp2(fineK), l1 = 2. * l0;
     g += fine * (1. - fineT) * soraRGNoiseMoving(xz / l0 + vec2(17.3, -9.1) * fineK, footprint / l0, travel / l0).yz;
-    g += fine * fineT * soraRGNoiseMoving(xz / l1 + vec2(17.3, -9.1) * (fineK + 1.), footprint / l1, travel / l1).yz;
+    // The near field below the first crossover uses only the first band.
+    if (fineT > 0.) g += fine * fineT * soraRGNoiseMoving(xz / l1 + vec2(17.3, -9.1) * (fineK + 1.), footprint / l1, travel / l1).yz;
   }
   if (grain > 0.) g += soraRGNoiseMoving(xz / .025 + vec2(-7.9, 3.3), footprint / .025, travel / .025).yz * (.0016 / .025) * grain;
   if (grit > 0.) {
@@ -302,8 +356,40 @@ vec2 soraRealUndulationSlope(vec2 xz, float footprint) { return soraRealUndulati
 
 /** The world-anchored basin field (0-1, low ground high) that standing water fills; metres-scale, stationary. */
 float soraRealBasin(vec2 xz, float footprint) {
-  return .55 * soraRGNoiseTex(xz / 5.5, footprint / 5.5).x + .3 * soraRGNoiseTex(xz / 1.9 + 7.3, footprint / 1.9).w
-    + .15 * soraRGNoiseTex(xz / .6 - 4.1, footprint / .6).x;
+  // Rotate the shorter bands off the metre grid. Small hollows fill
+  // along the shingle between the larger ruts, with antialiased edges.
+  vec2 p = mat2(.8, -.6, .6, .8) * xz;
+  return .46 * soraRGNoiseTex(xz / 5.5, footprint / 5.5).x
+    + .29 * soraRGNoiseTex(p / 1.9 + 7.3, footprint / 1.9).w
+    + .15 * soraRGNoiseTex(xz / .57 - 4.1, footprint / .57).x
+    + .07 * soraRGNoiseTex(p / .16 + 1.9, footprint / .16).x
+    + .03 * soraRGNoiseTex(xz / .046, footprint / .046).w;
+}
+
+// On the high parts of a soaked road the aggregate breaks through first.
+// Both street lamps and moving tail lights lose their sharp cores in those
+// same places. The lower hollows retain a long, bright reflection.
+float soraFilmContinuity(float basin) {
+  return smoothstep(.34, .65, basin);
+}
+
+// Water on the stone tops breaks up the narrow image of a bright source.
+// Use identical patches for the pools under the poles and a passing car's
+// lamps. X tilts the reflection sideways. Y is the relative area of small
+// reflecting faces. Unresolved patches converge to a continuous response.
+vec2 soraLightFacets(vec2 xz, float foot, float sheet) {
+  float travel = length(soraWetSweep());
+  float resolved = 1. - smoothstep(.047, .30, foot);
+  if (resolved <= 0.) return vec2(0., 1.);
+  vec2 stone = soraRGNoiseTex(xz / .046, foot / .067).xw - .5;
+  vec2 ridge = soraWetRidge(xz, foot) - .5;
+  // Variance of the mean falls with the number of stones crossed during
+  // the exposure. Keep the larger ripples visible well past the fine grain.
+  vec2 spread = inversesqrt(1. + travel * travel * vec2(490., 24.));
+  vec2 noise = (.73 * stone * spread.x + .55 * ridge * spread.y) * resolved;
+  float strength = mix(1., .38, sheet);
+  float returnLight = clamp(1. + 3.6 * noise.y, .12, 2.25);
+  return vec2(noise.x, returnLight - 1.) * strength + vec2(0., 1.);
 }
 
 /** The water level the basin field is filled to (lower: more standing water), from wetness, rain and the option. */
@@ -378,9 +464,12 @@ vec3 soraRealPockets(vec2 xz, float footprint, vec2 travel, out float lost) {
   float stretchA = min(1. + 2. * moving / c0, 32.), stretchB = min(1. + moving / c0, 32.);
   // The two octaves cross-fade over the middle third of each doubling only (w): elsewhere one is computed, not both.
   float w = smoothstep(.4, .6, t);
-  vec3 a = w < 1. ? soraRGPocketOctave(xz, c0, k * 7.13, axis, stretchA) : vec3(0., 0., 1.);
-  vec3 b = w > 0. ? soraRGPocketOctave(xz, 2. * c0, (k + 1.) * 7.13, axis, stretchB) : vec3(0.);
   float keepA = 1. - smoothstep(.5, 1., moving / (c0 * stretchA)), keepB = 1. - smoothstep(.5, 1., moving / (2. * c0 * stretchB));
+  // Once a band has zero slope weight the shutter has crossed at least
+  // one whole cell. Its rim filter is already zero too. Retain the lost
+  // variance below even where both pocket searches can be skipped.
+  vec3 a = w < 1. && keepA > 0. ? soraRGPocketOctave(xz, c0, k * 7.13, axis, stretchA) : vec3(0., 0., 1.);
+  vec3 b = w > 0. && keepB > 0. ? soraRGPocketOctave(xz, 2. * c0, (k + 1.) * 7.13, axis, stretchB) : vec3(0.);
   float keep = mix(keepA, keepB, w);
   vec2 slope = (1. - w) * a.xy * keepA + w * b.xy * keepB;
   // The rims: about a seventh of a cell either side of the border; seen only while a cell spans many pixels, standing.
@@ -405,6 +494,7 @@ vec2 soraRealPocketsRay(vec2 xz, float footprint, vec2 travel) {
   vec2 axis = moving > 0. ? travel / moving : vec2(1., 0.);
   float stretch = min(1. + 2. * moving / c, 32.);
   float keep = 1. - smoothstep(.5, 1., moving / (c * stretch));
+  if (keep <= 0.) return vec2(0.);
   return soraRGPocketOctave(xz, c, k * 7.13, axis, stretch).xy * keep * gain;
 }
 

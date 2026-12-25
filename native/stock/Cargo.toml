@@ -1,0 +1,15 @@
+[package]
+name = "stock-replay"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[dependencies]
+iroha_execution_stark = { path = "../engine" }
+sha3 = "0.10.9"
+sha2 = "0.10.9"
+ed25519-dalek = { version = "=2.2.0", default-features = false }
+ml-dsa = { version = "=0.1.3", default-features = false }
+
+[dev-dependencies]
+rustix = { version = "1.1.4", features = ["time"] }

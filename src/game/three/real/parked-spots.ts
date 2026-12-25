@@ -1,5 +1,6 @@
 import type * as THREE from 'three';
 import type { PeriodCityLayout, PeriodLot, PeriodTypology } from '../period-city/layout';
+import { mountainCourt } from '../period-city/house-court';
 import { MAX_MOVERS } from '../pixel-art/surfaces';
 
 /**
@@ -148,16 +149,34 @@ function place(lot: PeriodLot, cx: number, cz: number, y: number, yaw: number, k
 /** The steepest grade (rise over run) a car stands on before a facade. */
 export const FRONT_GRADE = .08;
 
+/** The actual bases of the street lamps and utility poles, after station adjustments. */
+export interface RoadsidePost { x: number; z: number }
+
+function clearOfPosts(spot: ParkedSpot, posts: readonly RoadsidePost[]): boolean {
+  const [half, length] = KIND_SIZE[spot.kind], c = Math.cos(spot.yaw), s = Math.sin(spot.yaw);
+  // A mouth's centre can be well away from the lot station. Work in the car's
+  // frame, including mirrors, with 19 cm for the pole and a little air.
+  const radius = .23, reach = Math.hypot(half, length) + radius;
+  for (const post of posts) {
+    const dx = post.x - spot.x, dz = post.z - spot.z;
+    if (Math.abs(dx) > reach || Math.abs(dz) > reach) continue;
+    const u = Math.max(0, Math.abs(c * dx - s * dz) - half);
+    const v = Math.max(0, Math.abs(s * dx + c * dz) - length);
+    if (u * u + v * v < radius * radius) return false;
+  }
+  return true;
+}
+
 /**
  * Every parked car of a period city's course, sorted by progress: the street-front car parks' bays (as buildings.ts lays
  * them: floor(width / 2.5) bays, the car's rear end 0.35 of the depth in) on level lots, each bay filled by its own draw;
  * and before the frontage lots' facades (FRONTS), one car each where the lot's hash says so, along the facade, clear of
  * the kerb's FRONT_KEEP metres.
  */
-export function parkedSpots(layout: PeriodCityLayout): ParkedSpot[] {
+export function parkedSpots(layout: PeriodCityLayout, posts: readonly RoadsidePost[] = []): ParkedSpot[] {
   const spots: ParkedSpot[] = [];
   for (const lot of layout.lots) {
-    if (lot.row !== 1) continue;
+    if (lot.row !== 1 || lot.roadFront) continue;
     if (lot.typology === 'parking') {
       if (lot.depth < 8 || lot.rise >= .25) continue;
       const bays = Math.max(2, Math.floor(lot.width / 2.5));
@@ -175,7 +194,16 @@ export function parkedSpots(layout: PeriodCityLayout): ParkedSpot[] {
     const front = FRONTS[lot.typology];
     if (!front || lot.clearance < front.clearance || hash(lot.seed, 99, 0) >= front.share) continue;
     const kind = draw(front.weights, hash(lot.seed, 99, 1));
+    // The reconstructed Route 120 filling stations have a level concrete
+    // apron. Pull in alongside the first island, clear of the sloping drive.
+    if (lot.nikkoPumps) {
+      spots.push(place(lot, -lot.width * .25 + 2.76, lot.depth * .25, lot.base + lot.rise + .102,
+        0, kind, hash(lot.seed, 99, 5)));
+      continue;
+    }
     const [half, length] = KIND_SIZE[kind];
+    // These gardens are enclosed. A scooter can still pass through the gate.
+    if (mountainCourt(lot) && half > .7) continue;
     // Along the facade (nose either way), `gap` off it, never into the kerb's FRONT_KEEP.
     const off = front.gap + half;
     if (lot.clearance - off - half < FRONT_KEEP || lot.width < 2 * length + .4) continue;
@@ -193,7 +221,7 @@ export function parkedSpots(layout: PeriodCityLayout): ParkedSpot[] {
     spots.push({ ...spot, y: (nose + tail) / 2, pitch: Math.atan2(tail - nose, 2 * length) });
   }
   spots.push(...mouthSpots(layout));
-  return spots.sort((a, b) => a.p - b.p);
+  return (posts.length ? spots.filter(spot => clearOfPosts(spot, posts)) : spots).sort((a, b) => a.p - b.p);
 }
 
 /**

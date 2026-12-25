@@ -1,18 +1,39 @@
+import { registerShadowIndex } from './real/fleet-depth';
 import * as THREE from 'three';
 import { EMBLEM_ROUGHNESS, EMBLEM_SKY } from './sora-emblem';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { DRACOLoader } from 'three/addons/loaders/DRACOLoader.js';
-import { projectCarDecal } from './car-decal';
+import { stockWheelCap, wheelTrimMaterial } from './period-cars/wheel-roundel';
+import { BONNET_FACING, projectCarDecal, ROOF_FACING } from './car-decal';
 import { plateTexture } from './car-plates';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import type { CarModel } from './car';
 import { addDetailLevels, CAR_DETAIL, detailLevels, selectDetailByScreen } from './detail-levels';
+import { loadCoupeOcclusion, shadeCoupe } from './real/car-access';
+import { trackCoupeShell } from './real/car-part-bytes';
+import { dressDriver } from './real/driver-seat';
+import { cabinFinish, linkSteering, steeringColumn } from './real/car-cabin';
+import { carFittings, fittingsFinish, fittingsMaterial, loadCarFittings, sizeCoupePlate } from './real/car-fittings';
+import { coupeBrightwork, TAILPIPE } from './real/car-brightwork';
+import { loadShelf, shelfFinish, type CoupeTrim } from './real/car-hatch';
+import { loadLampInserts, rearLampCluster } from './real/car-kohaku';
+import { loadExtractors, withExtractors } from './real/car-kogane';
+import { loadCoupeCoachwork, loadKakeruTrim } from './real/car-urushi';
+import { grillePin, hatchNormal, hatchPin, loadClubPins, type ClubPins } from './real/car-shichipo';
+import { loadCoupeNose, type CoupeNose } from './real/car-nose';
+import { WheelExposure } from './real/wheel-exposure';
+import { mountRunningGear } from './real/car-running-gear';
+import { fixedCarFinish, registerCoupe } from './real/car-batches';
+import { brakeFinish, discFinish, garageRimFinish, loadCoupeWheels, wheelFinish, type CoupeWheels } from './real/car-wheels';
 import { createDetailedDriver } from './driver';
 import { buildColours, isFactoryHachiroku, resolvedBuild, type CarBuild } from '../car-builds';
 import { coarseTyreShadow } from './real/car-layer';
 import { isRealPicture } from './graphics';
+import { enamelLight, fitGlazing, fitRoadWear, illustratedPart, lensLighting, paintEnamel } from './real/car-enamel';
+import { wiperFinish } from './real/wipers';
 import { HACHIROKU_BONNET, HACHIROKU_FRAME, HACHIROKU_WHEEL_WIDTH } from './period-cars/hachiroku';
 import { flareTrack, kitPieces, wheelGeometry } from './period-cars/kit';
+import { fittedLampFinish } from './period-cars/headlamps';
 import { carMaterials, flameColours, flamePulse, headLamp, neonGlow, neonGlowOpacity, NUMBER_SIZE, setFlamePaint, setRimFinish, STANCE, stripeFrame, tailGlow, tintGlass, type CarDecals } from './period-cars/model';
 import { applyFinish, stripeShader, stripeUniforms } from './period-cars/paint';
 
@@ -43,9 +64,11 @@ const SOURCE_CALIPERS = ['FL_Caliper', 'FR_Caliper', 'RL_Caliper', 'RR_Caliper']
 interface Surface { geometry: THREE.BufferGeometry; material: THREE.MeshStandardMaterial; wheel: number; fixed: boolean; headlight: boolean; shadowIndex?: THREE.BufferAttribute }
 interface Wheel { center: THREE.Vector3; radius: number; front: boolean }
 interface Template {
+  column?: ReturnType<typeof steeringColumn>;
   surfaces: Surface[]; wheels: Wheel[]; decals: THREE.BufferGeometry; emblems: THREE.BufferGeometry | null;
   /** The panels the flags and emblems sit on, by their runs in those geometries: a decal goes when its panel does. */
   decalRuns: DecalRun[]; emblemRuns: DecalRun[];
+  wordmarks: (valance?: THREE.BufferGeometry) => ReturnType<typeof mergeDecals>;
   strip: THREE.BufferGeometry | null; aero: THREE.BufferGeometry; flame: THREE.BufferGeometry;
   /** A build's racing-number roundels (both rear quarters) and windscreen banner. */
   numbers: THREE.BufferGeometry | null; banner: THREE.BufferGeometry | null;
@@ -62,7 +85,7 @@ interface Breakage {
 const NO_PART = 255;
 const PART_COUNT = 12;
 /** One patch of a merged decal: its vertices, and the panel it sits on (NO_PART on the shell). */
-interface DecalRun { start: number; count: number; part: number }
+interface DecalRun { start: number; count: number; part: number; fragment?: THREE.BufferGeometry }
 /** Merge decal patches, keeping each one's run so a car can stop drawing a patch with no extra draw call. */
 function mergeDecals(patches: readonly { geometry: THREE.BufferGeometry; part: number }[]): { geometry: THREE.BufferGeometry | null; runs: DecalRun[] } {
   const geometry = patches.length ? mergeGeometries(patches.map(patch => patch.geometry), false) : null, runs: DecalRun[] = [];
@@ -211,9 +234,10 @@ function prepareGeometry(geometry: THREE.BufferGeometry): THREE.BufferGeometry {
 
 async function prepareTemplate(): Promise<Template> {
   const shadowIndicesPromise = loadShadowIndices();
+  const accessPromise = isRealPicture() ? loadCoupeOcclusion(import.meta.env.BASE_URL) : undefined;
   const decoder = new DRACOLoader().setDecoderPath(`${import.meta.env.BASE_URL}assets/decoders/draco/`);
   const loader = new GLTFLoader().setDRACOLoader(decoder);
-  const { scene } = await loader.loadAsync(MODEL_URL).finally(() => decoder.dispose());
+  const { scene } = await trackCoupeShell(loader.loadAsync(MODEL_URL)).finally(() => decoder.dispose());
   scene.updateMatrixWorld(true);
   const sourceWheels = SOURCE_WHEELS.map(name => {
     const node = scene.getObjectByName(name);
@@ -274,6 +298,8 @@ async function prepareTemplate(): Promise<Template> {
   const scale = new THREE.Vector3().setScalar(4.18 / dimensions.z);
   const normalization = new THREE.Matrix4().makeScale(...scale.toArray())
     .multiply(new THREE.Matrix4().makeTranslation(-center.x, -allBounds.min.y, -center.z));
+  const hub = scene.getObjectByName('SteeringWheel');
+  const column = hub ? steeringColumn(hub.matrixWorld, normalization) : undefined;
   // A positive uniform scale preserves the wheel's minimum and maximum Y. Round those
   // endpoints as the Float32 position attribute does when the normalization is applied.
   const normalizedY = (y: number) => Math.fround(y * normalization.elements[5]! + normalization.elements[13]!);
@@ -285,6 +311,7 @@ async function prepareTemplate(): Promise<Template> {
   const batches = new Map<string, Surface[]>();
   for (const surface of baked) {
     surface.geometry.applyMatrix4(normalization);
+    if (surface.material.name === 'LicensePlate') sizeCoupePlate(surface.geometry);
     if (surface.wheel >= 0) {
       surface.geometry.translate(...wheels[surface.wheel]!.center.clone().negate().toArray());
     }
@@ -292,7 +319,7 @@ async function prepareTemplate(): Promise<Template> {
     const batch = batches.get(key) ?? []; batch.push(surface); batches.set(key, batch);
   }
   const surfaces: Surface[] = [];
-  const shadowIndices = await shadowIndicesPromise;
+  const [shadowIndices, addAccess] = await Promise.all([shadowIndicesPromise, accessPromise]);
   for (const batch of batches.values()) {
     const geometry = batch.length === 1 ? batch[0]!.geometry : mergeGeometries(batch.map(surface => surface.geometry), false);
     if (!geometry) throw new Error('Cannot batch detailed coupe geometry.');
@@ -303,7 +330,9 @@ async function prepareTemplate(): Promise<Template> {
     }
     geometry.computeBoundingBox(); geometry.computeBoundingSphere();
     const surface = { ...batch[0]!, geometry };
-    const shadow = shadowIndices.get(`${surface.wheel}:${surface.fixed}:${surface.headlight}:${surface.material.name}`);
+    const key = `${surface.wheel}:${surface.fixed}:${surface.headlight}:${surface.material.name}`;
+    addAccess?.(key, geometry);
+    const shadow = shadowIndices.get(key);
     if (shadow && shadow.sourceIndexCount === geometry.index?.count && shadow.vertexCount === geometry.attributes.position!.count) surface.shadowIndex = shadow.index;
     surfaces.push(surface);
     if (batch.length > 1) for (const fragment of batch) fragment.geometry.dispose();
@@ -315,16 +344,51 @@ async function prepareTemplate(): Promise<Template> {
   // Each flag sits on its door, and goes with it.
   const left = Math.sign(wheels[0]!.center.x) || 1;
   const { geometry: decals, runs: decalRuns } = mergeDecals([-1, 1].map(side => ({ part: side === left ? 10 : 11, geometry: projectCarDecal(body.geometry,
-    new THREE.Vector3(side * 0.79, 0.76, 0.14), new THREE.Euler(0, side * Math.PI / 2, 0), new THREE.Vector3(0.34, 0.21, 0.2)) })));
+    new THREE.Vector3(side * 0.79, 0.716, 0.08), new THREE.Euler(0, side * Math.PI / 2, 0), new THREE.Vector3(0.34, 0.21, 0.2)) })));
   if (!decals || decals.getAttribute('position').count === 0) throw new Error('Detailed coupe flag projection missed its body.');
-  // SORA's emblem centred on the roof and the bonnet, upright from the chase camera. The roof's is large (refine round 4):
+  // SORA's emblem centred on the roof and the bonnet. The roof's is large (refine round 4):
   // seen at the chase camera's grazing angle a 0.62 m roundel foreshortened to a few rows and its emblem to a smudge,
   // where the cutscenes draw a bold red disc across the roof.
-  const upright = new THREE.Euler().setFromRotationMatrix(new THREE.Matrix4().makeBasis(
-    new THREE.Vector3(-1, 0, 0), new THREE.Vector3(0, 0, 1), new THREE.Vector3(0, 1, 0)));
-  const { geometry: emblems, runs: emblemRuns } = mergeDecals(([[new THREE.Vector3(0, 1.27, -0.4), 0.84, NO_PART], [new THREE.Vector3(0, 0.84, 1.3), 0.5, 4]] as const)
-    .map(([at, size, part]) => ({ part, geometry: projectCarDecal(body.geometry, at, upright, new THREE.Vector3(size, size, 0.3)) }))
-    .filter(patch => patch.geometry.getAttribute('position').count > 0));
+  // Project the club pins along the measured outward normals. The grille
+  // badge bridges the slots just beside the original marque. All six share
+  // the roof transfer's material, draw and breakaway-panel bookkeeping.
+  const insignia: { geometry: THREE.BufferGeometry; part: number }[] = [];
+  const pin = (surface: Surface, part: number, point: THREE.Vector3, axis: THREE.Vector3, size: number) => {
+    const facing = new THREE.Euler().setFromRotationMatrix(new THREE.Matrix4().lookAt(axis, new THREE.Vector3(), new THREE.Vector3(0,1,0)));
+    insignia.push({ part, geometry: projectCarDecal(surface.geometry, point, facing, new THREE.Vector3(size, size, .024)) });
+  };
+  const casings = surfaces.find(s => s.material.name === 'Trim1' && !s.headlight && s.wheel < 0);
+  for (const side of [-1,1]) {
+    pin(body, NO_PART, new THREE.Vector3(.793*side,.719,.852), new THREE.Vector3(.985*side,.17,.03), .094);
+    if (casings) pin(casings, side === left ? 8 : 9, new THREE.Vector3(.86*side,.894,.475), new THREE.Vector3(.38*side,.02,.926), .051);
+  }
+  pin(body, 7, hatchPin, hatchNormal, .093);
+  insignia.push({ part: 1, geometry: new THREE.CircleGeometry(.027,32).toNonIndexed().translate(grillePin.x, grillePin.y, grillePin.z) });
+  for (const [at, size, part] of [[new THREE.Vector3(0,1.27,-.4),.84,NO_PART], [new THREE.Vector3(0,.84,1.3),.5,4]] as const)
+    insignia.push({ part, geometry: projectCarDecal(body.geometry, at, part === 4 ? BONNET_FACING : ROOF_FACING, new THREE.Vector3(size,size,.3)) });
+  const { geometry: emblems, runs: emblemRuns } = mergeDecals(insignia.filter(patch => patch.geometry.getAttribute('position').count > 0));
+  // Fit the lettering below the door mouldings, between the panel seams.
+  // The rear transfer fits under the plate between the bumper reflectors.
+  const lower = surfaces.find(s => s.material.name === 'Secondary' && !s.headlight && s.wheel < 0);
+  const transfers = new Map<THREE.BufferGeometry | undefined, ReturnType<typeof mergeDecals>>();
+  const wordmarks = (valance?: THREE.BufferGeometry) => {
+    // The detailed bumper has a proud moulding over the original surface.
+    // Project once per trim variant so the decal stays on the outer face.
+    const cached = transfers.get(valance);
+    if (cached) return cached;
+    const lettering: { geometry: THREE.BufferGeometry; part: number }[] = [];
+    if (lower) for (const side of [-1, 1]) {
+      const geometry = projectCarDecal(lower.geometry, new THREE.Vector3(.79 * side, .371, .08),
+        new THREE.Euler(0, side * Math.PI / 2, 0), new THREE.Vector3(.68, .109, .054));
+      lettering.push({ geometry, part: side === left ? 10 : 11 });
+    }
+    const bumper = valance ?? casings?.geometry;
+    if (bumper) lettering.push({ part: 6, geometry: projectCarDecal(bumper,
+      new THREE.Vector3(0, .449, valance ? -2.101 : -2.088), new THREE.Euler(0, Math.PI, 0), new THREE.Vector3(.30, .048, .018)) });
+    const patches = mergeDecals(lettering);
+    transfers.set(valance, patches);
+    return patches;
+  };
   // The club strip across the top of the rear window, read upright from the chase camera.
   const glass = surfaces.find(surface => surface.wheel < 0 && surface.material.name === 'Windows');
   let strip: THREE.BufferGeometry | null = null, banner: THREE.BufferGeometry | null = null;
@@ -360,7 +424,7 @@ async function prepareTemplate(): Promise<Template> {
     });
   }
   carDetailBuildMs = performance.now() - detailStart;
-  return { surfaces, wheels, decals, decalRuns, emblems, emblemRuns, strip, aero, flame, breakage, numbers, banner };
+  return { surfaces, wheels, column, decals, decalRuns, emblems, emblemRuns, wordmarks, strip, aero, flame, breakage, numbers, banner };
 }
 
 /**
@@ -374,8 +438,26 @@ export const CAR_SPOT_CAP = { value: 1 };
 /** The race's screen-door fade and lamp cap on a car material; `extra` adds a shader edit of its own (painted stripes). */
 export function addDissolve(material: THREE.Material, opacity: { value: number },
   extra?: { compile: (shader: THREE.WebGLProgramParametersWithUniforms) => void; key: string }): void {
+  const enamel = isRealPicture() && (material.name === 'Primary' || material.name === 'Secondary');
+  // Three allocates a texture unit per sampler even when two maps point
+  // at the same texture. On the coupe cover this would be unit 17.
+  const cover = material as THREE.MeshPhysicalMaterial;
+  const sharedLens = material.name === 'LampCovers' && cover.isMeshPhysicalMaterial &&
+    !!cover.map && cover.map === cover.emissiveMap;
+  if (sharedLens) cover.emissiveMap = null;
+  const finish = extra ?? (isRealPicture() && material.name === 'Windows' ? illustratedPart('glass')
+    : isRealPicture() && material.name === 'Mirror' ? illustratedPart('mirror') : undefined);
   material.onBeforeCompile = shader => {
-    extra?.compile(shader);
+    finish?.compile(shader);
+    if (enamel) paintEnamel(shader);
+    if (sharedLens) {
+      // Use the decoded lens texel before paint or vertex tint. Keep
+      // the emission hook available to the parked-car batch.
+      shader.fragmentShader = shader.fragmentShader.replace('#include <emissivemap_fragment>', `#include <emissivemap_fragment>
+        #ifdef USE_MAP
+          totalEmissiveRadiance *= sampledDiffuseColor.rgb;
+        #endif`);
+    }
     shader.uniforms.soraAssetOpacity = opacity;
     shader.uniforms.soraCarSpotCap = CAR_SPOT_CAP;
     // Cap the incident spot colour and keep the light loop available to the renderer's zero-light guards.
@@ -399,7 +481,8 @@ export function addDissolve(material: THREE.Material, opacity: { value: number }
         if (soraAssetOpacity < 1.0 && soraBayer4(gl_FragCoord.xy) >= soraAssetOpacity) discard;
     `);
   };
-  material.customProgramCacheKey = () => extra ? `sora-detailed-coupe-dissolve-v4|${extra.key}` : 'sora-detailed-coupe-dissolve-v4';
+  const key = finish ? `sora-detailed-coupe-dissolve-v4|${finish.key}` : 'sora-detailed-coupe-dissolve-v4';
+  material.customProgramCacheKey = () => enamel ? `${key}|enamel` : sharedLens ? `${key}|shared-lens` : key;
 }
 
 /** Every detailed car's paint, emblem and underglow materials, for the night's street light (setDetailedCarNight). */
@@ -435,7 +518,8 @@ export function carNight(paint: THREE.MeshStandardMaterial[], emblems: THREE.Mes
   };
 }
 
-function instantiate(template: Template, { flag, emblem, strip, number }: CarDecals, index: number, driver: THREE.Group, build?: CarBuild): CarModel {
+function instantiate(template: Template, { flag, emblem, strip, number, wordmark }: CarDecals, index: number, driver: THREE.Group,
+  build?: CarBuild, { hatch, valance }: CoupeTrim = {}, wheels?: CoupeWheels, shelf?: THREE.BufferGeometry, nose?: CoupeNose, pins?: ClubPins): CarModel {
   const group = new THREE.Group(); group.name = `SORA detailed period coupe ${index + 1}`;
   group.userData.asset = 'Toyota AE86 Sprinter Trueno Zenki';
   group.userData.attribution = 'Martin Trafas, CC BY 4.0';
@@ -449,22 +533,12 @@ function instantiate(template: Template, { flag, emblem, strip, number }: CarDec
   if (custom) group.userData.build = custom;
   // Everything but the wheels rides on the suspension, so a stance can lower or lift it.
   const body = new THREE.Group(); body.name = 'Body'; body.position.y = stance.drop; group.add(body);
+  const wipers = { value: 0 };
   const opacity = { value: 1 };
-  const driverMaterials = new Map<THREE.Material, THREE.Material>();
-  driver.traverse(object => {
-    if (!(object instanceof THREE.Mesh)) return;
-    const withFade = (source: THREE.Material) => {
-      let material = driverMaterials.get(source);
-      if (!material) {
-        material = source.clone(); addDissolve(material, opacity);
-        driverMaterials.set(source, material);
-      }
-      return material;
-    };
-    object.material = Array.isArray(object.material) ? object.material.map(withFade) : withFade(object.material);
-  });
-  driver.userData.prototype = false;
+  const occupant = dressDriver(driver, index, body.matrixWorld, emblem, opacity, addDissolve, isRealPicture());
   body.add(driver);
+  const speedometer = { value: 0 };
+  let steerCabin: ReturnType<typeof linkSteering> | undefined;
   const materials = new Map<string, THREE.MeshStandardMaterial>();
   const paint: THREE.MeshStandardMaterial[] = [], trim: THREE.MeshStandardMaterial[] = [], brakes: THREE.MeshStandardMaterial[] = [];
   const shadowMeshes: THREE.Mesh[] = [];
@@ -475,6 +549,8 @@ function instantiate(template: Template, { flag, emblem, strip, number }: CarDec
     steering.add(spin); group.add(steering);
     return { steering, spin, side, ...wheel };
   });
+  const exposure = wheels && new WheelExposure(group, wheelGroups[0]!.steering.position, wheelGroups[2]!.steering.position,
+    wheelGroups[0]!.radius, stance.camber);
   const breakable: { mesh: THREE.Mesh; surface: Surface; material: THREE.Material; ranges: NonNullable<Breakage['ranges'][number]>;
     grouped?: THREE.BufferGeometry; beforeShadow: THREE.Mesh['onBeforeShadow']; afterShadow: THREE.Mesh['onAfterShadow'] }[] = [];
   const surfaceMaterials: THREE.Material[] = [];
@@ -488,11 +564,18 @@ function instantiate(template: Template, { flag, emblem, strip, number }: CarDec
   let bodyPaint: THREE.MeshStandardMaterial | undefined;
   const customWheels = custom && custom.wheels !== 'stock';
   const rims: THREE.MeshStandardMaterial[] = [];
-  for (const [surfaceIndex, surface] of template.surfaces.entries()) {
+  for (const [surfaceIndex, source] of template.surfaces.entries()) {
+    // Keep the licensed model's pivots, discs and fixed calipers. A garage
+    // rim uses the same radial. The source indices only fit the source mesh.
+    const part = wheels && source.wheel >= 0 && (source.material.name === 'TireMaterial' ? wheels.radial
+      : source.material.name === 'RimMaterial' ? wheels.alloy : undefined);
+    if (part && customWheels && part === wheels.alloy) continue;
+    const surface = part ? { ...source, geometry: part, shadowIndex: undefined } : source;
     const materialKey = `${surface.material.uuid}:${surface.headlight}`;
     let material = materials.get(materialKey);
     if (!material) {
-      material = surface.material.clone(); materials.set(materialKey, material);
+      material = part ? new THREE.MeshStandardMaterial({ name: source.material.name, vertexColors: true }) : surface.material.clone();
+      materials.set(materialKey, material);
       material.envMapIntensity = 1;
       if (material.name === 'Primary') {
         paint.push(material); nightPaint.add(material);
@@ -517,10 +600,10 @@ function instantiate(template: Template, { flag, emblem, strip, number }: CarDec
       else if (/^(Interior|SteeringWheel|Seatbelt|Shadow)/.test(material.name)) material.metalness = 0;
       // Round 22: the source's plate reads 群馬 55 / ね 13954, a five-digit serial no Japanese road car carries, on
       // every car. Each car takes its slot's four-digit serial (car-plates.ts, as the pixel-art plate draws it) under
-      // the source's own office and kana; the source's normal map embosses the old digits, so it goes. The stock maps
+      // the source's own class and kana, and Gunma's one-character office of 1986 (群); the source's normal map embosses the old digits, so it goes. The stock maps
       // stay on userData (a capture's before | after).
       if (material.name === 'LicensePlate') {
-        const plate = plateTexture(index, '群馬 55', 'ね');
+        const plate = plateTexture(index, '群 55', 'ね');
         material.userData.stockPlate = { map: material.map, normalMap: material.normalMap };
         if (plate) { material.map = plate; material.normalMap = null; material.userData.slotPlate = plate; }
       }
@@ -529,7 +612,7 @@ function instantiate(template: Template, { flag, emblem, strip, number }: CarDec
         material.metalness = 0.8; material.roughness = 0.3;
         // Round 25 (carWheelFinish): satin alloy by default; the stock finish above stays on userData.
         // Its map is dark gunmetal (sRGB 64): lifted 3x, the satin alloy reads silver by day and under the lamps.
-        material.userData.stockFinish = { metalness: 0.8, roughness: 0.3, color: material.color.clone(), lift: 3 };
+        material.userData.stockFinish = { metalness: 0.8, roughness: 0.3, color: material.color.clone(), lift: part ? 1.28 : 3 };
         setRimFinish(material, true);
         rims.push(material);
       }
@@ -539,7 +622,11 @@ function instantiate(template: Template, { flag, emblem, strip, number }: CarDec
         material.emissiveMap = material.map;
         material.emissive.set(surface.headlight ? headLamp(custom ?? undefined).emissive : '#ffffff');
         material.emissiveIntensity = surface.headlight ? 1.8 : 0.1;
-        material.depthWrite = false;
+        // Real reconstructs the rear lamp optics at the visible surface.
+        // Sampling the reflector behind the cover breaks the bulb into
+        // separate slices at the chamber walls on three-quarter views.
+        material.depthWrite = isRealPicture();
+        if (isRealPicture() && surface.headlight) material.blending = THREE.NoBlending;
         // A build's yellow bulbs tint the lenses; smoked tail lamps darken theirs.
         if (surface.headlight && custom?.headlights === 'yellow') material.color.multiply(new THREE.Color('#ffe08a'));
         if (!surface.headlight && custom?.tails === 'smoked') material.color.multiplyScalar(0.42);
@@ -554,11 +641,34 @@ function instantiate(template: Template, { flag, emblem, strip, number }: CarDec
         material.envMapIntensity = 1;
         material.depthWrite = false; material.side = THREE.FrontSide;
         if (custom) tintGlass(material, custom.tint);
+        if (isRealPicture()) fitGlazing(material);
       }
-      addDissolve(material, opacity, material.name === 'Primary' ? surface.headlight ? lidStripes : stripes : undefined);
+      if (isRealPicture() && !surface.headlight && (material.name === 'Primary' || material.name === 'Secondary')) {
+        material.defines = { ...material.defines, SORA_PRESSED_COUPE: 1 };
+      }
+      const finish = isRealPicture() && !surface.headlight && material.name === 'Trim2' ? wiperFinish('hachiroku', wipers, illustratedPart('moulding'))
+        : isRealPicture() && (material.name === 'Trim1' || material.name === 'Trim2') ? illustratedPart('moulding')
+        : isRealPicture() && surface.headlight && material.name === 'LampCovers' ? illustratedPart('headlight', surface.geometry)
+        : isRealPicture() && material.name === 'LampCovers' ? illustratedPart('indicator')
+        : material.name === 'Primary' ? surface.headlight ? lidStripes : stripes
+        : isRealPicture() ? cabinFinish(material.name, body.matrixWorld, speedometer, enamelLight, lensLighting) : undefined;
+      const brake = wheels && surface.wheel >= 0
+        ? material.name === 'Brake_Disc' ? discFinish : material.name === 'BrakeCaliper' ? brakeFinish : undefined
+        : undefined;
+      addDissolve(material, opacity, part ? wheelFinish : brake ?? finish);
+      if (material.defines?.SORA_PRESSED_COUPE) fitRoadWear(material, HACHIROKU_FRAME, index);
+      if (part && exposure && material.name === 'TireMaterial') exposure.fitTyre(material);
+      if (isRealPicture() && surface.geometry.hasAttribute('soraOcclusion')) shadeCoupe(material);
+      if (wheels && !surface.headlight && /^(Trim1|Shadow|Trueno|Reflector|Mirror|TailightFrame|Brake_Disc|BrakeCaliper)$/.test(material.name)) {
+        fixedCarFinish(material,surface.material);
+      }
     }
     const mesh = new THREE.Mesh(surface.geometry, material);
+    if (isRealPicture() && material.name === 'SteeringWheel' && template.column) steerCabin = linkSteering(mesh, driver, template.column);
+    if (part) wheels.fit(mesh, wheelGroups[surface.wheel]!.center);
     mesh.name = `Detailed coupe ${material.name}`;
+    // Separate the raised headlamps from the lower indicators that share their lens material.
+    if (surface.headlight && material.name === 'LampCovers') mesh.userData.headlampLens = true;
     mesh.userData.shadowKey = `${surface.wheel}:${surface.fixed}:${surface.headlight}:${material.name}`;
     mesh.castShadow = castsCoupeShadow(material.name); mesh.receiveShadow = mesh.castShadow;
     if (isRealPicture() && ENCLOSED_SHADOW.test(material.name)) mesh.castShadow = false;
@@ -576,9 +686,15 @@ function instantiate(template: Template, { flag, emblem, strip, number }: CarDec
     if (mesh.castShadow) shadowMeshes.push(mesh);
     // Round 23: the level this draw's size on screen needs (a damaged surface draws its own groups in full).
     if (detailLevels(surface.geometry)) selectDetailByScreen(mesh, CAR_DETAIL);
+    // selectDetailByScreen wraps the shadow callback until the combined
+    // LOD index has been uploaded. Register the final callbacks, otherwise
+    // the depth batch mistakes the wrapper for a damaged panel.
+    if (mesh.castShadow && surface.shadowIndex) registerShadowIndex(mesh, surface.shadowIndex);
     // Round 27 (CARS, the real picture): a tyre's sun shadow from its coarsest level (a round blot under the arch either
     // way); the other pictures' shadow draws are unchanged.
-    if (mesh.castShadow && material.name === 'TireMaterial' && !surface.shadowIndex && detailLevels(surface.geometry)) coarseTyreShadow(mesh);
+    if (mesh.castShadow && (part || material.name === 'TireMaterial') && !surface.shadowIndex && detailLevels(surface.geometry)) {
+      coarseTyreShadow(mesh, part && part === wheels?.radial ? wheels.shadow : undefined);
+    }
     surfaceMaterials[surfaceIndex] = material;
     const ranges = template.breakage.ranges[surfaceIndex];
     if (ranges) breakable.push({ mesh, surface, material, ranges, beforeShadow: mesh.onBeforeShadow, afterShadow: mesh.onAfterShadow });
@@ -587,12 +703,37 @@ function instantiate(template: Template, { flag, emblem, strip, number }: CarDec
     if (surface.wheel < 0) body.add(mesh);
     else (surface.fixed ? wheelGroups[surface.wheel]!.steering : wheelGroups[surface.wheel]!.spin).add(mesh);
   }
+  // The original wheels used in the other pictures (and when the baked
+  // alloys are unavailable) have an open 80 mm centre bore. Seat a shared
+  // roundel in each bore and let the existing axle supply its rotation.
+  if (!customWheels && !wheels) {
+    const caps = wheelTrimMaterial();
+    materials.set('stock wheel caps', caps);
+    addDissolve(caps, opacity, isRealPicture() ? garageRimFinish : undefined);
+    for (const wheel of wheelGroups) {
+      const cap = new THREE.Mesh(stockWheelCap(), caps);
+      cap.name = 'SORA centre cap';
+      if (wheel.side < 0) cap.rotation.y = Math.PI;
+      wheel.spin.add(cap);
+    }
+  }
   const flagMaterial = new THREE.MeshStandardMaterial({ map: flag, transparent: true, alphaTest: 0.03,
     roughness: 0.44, metalness: 0.02, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2 });
-  addDissolve(flagMaterial, opacity);
+  addDissolve(flagMaterial, opacity, isRealPicture() ? illustratedPart('transfer') : undefined);
   const flags = new THREE.Mesh(template.decals, flagMaterial); flags.name = 'Exact SORA flag body decals'; body.add(flags);
   // A flag or emblem goes with its panel: a car's own view of the shared decal draws the patches still on the car.
   const decalViews: { mesh: THREE.Mesh; shared: THREE.BufferGeometry; runs: readonly DecalRun[]; own?: THREE.BufferGeometry }[] = [{ mesh: flags, shared: template.decals, runs: template.decalRuns }];
+  const lettering = wordmark && template.wordmarks(valance);
+  if (wordmark && lettering?.geometry) {
+    const material = flagMaterial.clone();
+    material.map = wordmark;
+    addDissolve(material, opacity, isRealPicture() ? illustratedPart('transfer') : undefined);
+    materials.set('SORA lettering', material);
+    const mesh = new THREE.Mesh(lettering.geometry, material);
+    mesh.name = 'SORA door and bumper wordmarks';
+    body.add(mesh);
+    decalViews.push({ mesh, shared: lettering.geometry, runs: lettering.runs });
+  }
   let emblemMaterial: THREE.MeshStandardMaterial | null = null;
   if (template.emblems && emblem) {
     // Matte (November 11): at roughness 0.4 the roof's emblem mirrored the sky, and a bright dawn or dusk sky washed
@@ -601,7 +742,7 @@ function instantiate(template: Template, { flag, emblem, strip, number }: CarDec
       roughness: EMBLEM_ROUGHNESS, metalness: 0.02, envMapIntensity: EMBLEM_SKY, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2,
       emissive: 0xffffff, emissiveMap: emblem, emissiveIntensity: 0 });
     nightEmblems.add(emblemMaterial);
-    addDissolve(emblemMaterial, opacity);
+    addDissolve(emblemMaterial, opacity, isRealPicture() ? illustratedPart('roundel') : undefined);
     const emblems = new THREE.Mesh(template.emblems, emblemMaterial); emblems.name = 'Exact SORA emblem roof and bonnet decals'; body.add(emblems);
     decalViews.push({ mesh: emblems, shared: template.emblems, runs: template.emblemRuns });
   }
@@ -609,7 +750,7 @@ function instantiate(template: Template, { flag, emblem, strip, number }: CarDec
   if (template.strip && strip) {
     stripMaterial = new THREE.MeshStandardMaterial({ map: strip, roughness: 0.35, metalness: 0.02,
       polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2 });
-    addDissolve(stripMaterial, opacity);
+    addDissolve(stripMaterial, opacity, isRealPicture() ? illustratedPart('club') : undefined);
     const banner = new THREE.Mesh(template.strip, stripMaterial); banner.name = 'SORA club strip on the rear window'; body.add(banner);
     if (template.banner && custom?.banner) { const top = new THREE.Mesh(template.banner, stripMaterial); top.name = 'SORA club banner on the windscreen'; body.add(top); }
   }
@@ -617,7 +758,7 @@ function instantiate(template: Template, { flag, emblem, strip, number }: CarDec
   if (template.numbers && custom?.number && number) {
     numberMaterial = new THREE.MeshStandardMaterial({ map: number(custom.number), transparent: true, alphaTest: 0.03, roughness: 0.42, metalness: 0.02,
       polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2 });
-    addDissolve(numberMaterial, opacity);
+    addDissolve(numberMaterial, opacity, isRealPicture() ? illustratedPart('transfer') : undefined);
     const numbers = new THREE.Mesh(template.numbers, numberMaterial); numbers.name = `Racing number ${custom.number}`; body.add(numbers);
   }
   // Underglow lights the road round the car.
@@ -634,11 +775,85 @@ function instantiate(template: Template, { flag, emblem, strip, number }: CarDec
   flame.position.set(0.5, 0.16, -2.08); exhaust.add(flame);
   body.add(exhaust);
   // The build's bolt-on parts and wheels, in its own materials; its paint is the body's.
-  const kitMaterials = custom ? carMaterials(custom) : null, kitParted: THREE.Mesh[] = [];
+  const kitMaterials = custom ? carMaterials(custom, false) : null, kitParted: THREE.Mesh[] = [];
+  // Follow the original artwork on damage panels 7 and 1 without a new
+  // draw. A custom spoiler or rally bar keeps its own replacement trim.
+  if (pins && emblemMaterial) {
+    if (hatch) hatch = pins.onHatch(hatch);
+    if (nose && custom?.lamps !== 'rally') nose = pins.onNose(nose);
+  }
+  const fittings = isRealPicture() && carFittings();
+  const highStop = { value: 0 };
+  if (wheels) registerCoupe(group, { opacity, wipers, highStop });
+  if (shelf) {
+    const stereo = fittingsMaterial();
+    stereo.name = 'Shelf speakers and stop lamp';
+    materials.set(stereo.name, stereo);
+    addDissolve(stereo, opacity, shelfFinish(highStop));
+    const deck = new THREE.Mesh(shelf, stereo);
+    deck.name = stereo.name;
+    body.add(deck);
+  }
+  const hardware = (fittings || hatch || valance || nose || wheels) && (kitMaterials?.fittings ?? fittingsMaterial());
+  if (wheels && hardware) {
+    fixedCarFinish(hardware);
+    mountRunningGear(group, body, HACHIROKU_FRAME, hardware);
+  }
+  if (hardware && !kitMaterials) {
+    materials.set('rear fittings', hardware);
+    addDissolve(hardware, opacity, fittingsFinish);
+  }
+  const rally = custom?.lamps === 'rally';
+  const front = nose && hardware && new THREE.Mesh(nose.attached(0, rally), hardware);
+  if (front) {
+    front.name = 'Headlamp retainers and grille';
+    front.receiveShadow = true;
+    body.add(front);
+  }
+  const surround = fittings && rearLampCluster(fittings.tail, tailLamp.smoked);
+  const tail = surround && hardware && new THREE.Mesh(surround, hardware);
+  if (fittings && hardware && tail) {
+    // The plate leaves with panel 5, the two combination lamp surrounds,
+    // plate lamps and mouldings stay on the fixed rear body.
+    const mount = new THREE.Mesh(fittings.coupePlate, hardware);
+    mount.name = 'Rear plate frame'; mount.receiveShadow = true; mount.userData.part = 5;
+    kitParted.push(mount);
+    tail.name = 'Rear lamp surrounds'; tail.receiveShadow = true;
+    body.add(mount, tail);
+  }
+  const stockHatch = !custom || custom.spoiler === 'stock', stockPipe = !custom || custom.exhaust === 'stock';
+  if (isRealPicture() && (stockHatch || stockPipe)) {
+    function mount(baked: THREE.BufferGeometry | undefined, fallback: 'lip' | 'outlet', name: string, part: number) {
+      const geometry = baked ?? coupeBrightwork()[fallback];
+      let material = baked && hardware || materials.get('rear brightwork');
+      if (!material) {
+        material = new THREE.MeshStandardMaterial({ vertexColors: true, metalness: .25, roughness: .32 });
+        material.color.multiplyScalar(2.4);
+        materials.set('rear brightwork', material);
+        addDissolve(material, opacity);
+      }
+      const mesh = new THREE.Mesh(geometry, material);
+      mesh.name = name; mesh.userData.part = part; mesh.receiveShadow = true;
+      kitParted.push(mesh); body.add(mesh);
+    }
+    if (stockHatch) mount(hatch, 'lip', 'Hatch lip', 7);
+    if (stockPipe) {
+      // The rolled sleeve and bumper trims leave together on panel 6.
+      // Keep the sleeve's name so the car pass still shadows its open bore.
+      mount(valance, 'outlet', 'Exhaust sleeve', 6);
+      flame.position.set(...TAILPIPE);
+    }
+  }
   const thrown = new Map<number, THREE.BufferGeometry[]>();
   let ownHidden = 0;
   if (custom && kitMaterials) {
-    for (const material of Object.values(kitMaterials)) addDissolve(material, opacity);
+    if (isRealPicture()) for (const cover of [kitMaterials.head, kitMaterials.amber]) {
+      cover.depthWrite = true;
+      cover.blending = THREE.NoBlending;
+    }
+    for (const material of Object.values(kitMaterials)) addDissolve(material, opacity, material === kitMaterials.fittings ? fittingsFinish
+      : isRealPicture() && (material === kitMaterials.head || material === kitMaterials.amber) ? fittedLampFinish
+      : wheels && (material === kitMaterials.rim || material === kitMaterials.wheelTrim) ? garageRimFinish : undefined);
     const resolved = resolvedBuild(custom);
     for (const piece of kitPieces('hachiroku', HACHIROKU_FRAME, custom, { mirrors: resolved.mirrors === 'door', exhaust: resolved.exhaust === 'stock' })) {
       // Painted parts (and body-coloured aero) are painted with the body.
@@ -666,6 +881,9 @@ function instantiate(template: Template, { flag, emblem, strip, number }: CarDec
   let lastTime: number | null = null, angle = 0, lastColor = '', lastTrim = '', lastDetached = -1, flamePaint = false;
   const car: CarModel = {
     group,
+    setDriver: occupant.setDriver,
+    cockpit: template.column && isRealPicture()
+      ? { hub: template.column.hub, body: 'hachiroku', drop: stance.drop, wipers, grip: steerCabin?.grip } : undefined,
     setFinish(wheels, paintedFlame) {
       for (const rim of rims) setRimFinish(rim, wheels);
       flamePaint = paintedFlame; setFlamePaint(flameMaterial, paintedFlame);
@@ -673,22 +891,40 @@ function instantiate(template: Template, { flag, emblem, strip, number }: CarDec
     setDamage(detached) {
       if (detached === lastDetached) return;
       lastDetached = detached;
+      if (exposure) group.userData.detached = detached;
+      if (front && nose) {
+        const retained = nose.attached(detached, rally);
+        front.visible = !!retained;
+        if (retained) front.geometry = retained;
+      }
+      if (tail && surround) tail.geometry = withExtractors(surround, detached, !!custom?.louvers);
       for (const mesh of kitParted) mesh.visible = !(Math.floor(detached / 2 ** mesh.userData.part) % 2 === 1);
+      const hidden = detached | ownHidden;
       for (const view of decalViews) {
-        const kept = view.runs.filter(run => run.part === NO_PART || Math.floor(detached / 2 ** run.part) % 2 === 0);
+        const kept = view.runs.filter(run => run.part === NO_PART || Math.floor(hidden / 2 ** run.part) % 2 === 0);
         view.mesh.visible = kept.length > 0;
         if (kept.length === view.runs.length) view.mesh.geometry = view.shared;
         else if (kept.length) {
-          // At most two patches, so what is left is one unbroken run.
-          view.own ??= groupedGeometry(view.shared);
-          view.own.setDrawRange(kept[0]!.start, kept.at(-1)!.start + kept.at(-1)!.count - kept[0]!.start);
+          // Detached panels can leave disjoint patches. Keep a single
+          // draw and reuse this car's index across subsequent damage.
+          if (!view.own) {
+            view.own = groupedGeometry(view.shared);
+            const size = view.shared.getAttribute('position').count;
+            view.own.setIndex(new THREE.BufferAttribute(new Uint32Array(size), 1));
+          }
+          const index = view.own.index!;
+          let at = 0;
+          for (const { start, count } of kept) for (let i = 0; i < count; i++) index.array[at++] = start + i;
+          index.needsUpdate = true;
+          view.own.setDrawRange(0, at);
           view.mesh.geometry = view.own;
         }
       }
-      const hidden = detached | ownHidden;
       for (const body of breakable) {
         const { mesh } = body;
-        if (!hidden) {
+        // The fender mirror option suppresses only the original mounts.
+        // Unaffected surfaces retain their exact projected LOD and draw.
+        if (!hidden || !body.ranges.parts.some((range,i) => range.count && (hidden & (1 << i)))) {
           mesh.geometry = body.surface.geometry; mesh.material = body.material;
           mesh.onBeforeShadow = body.beforeShadow; mesh.onAfterShadow = body.afterShadow;
           continue;
@@ -713,9 +949,28 @@ function instantiate(template: Template, { flag, emblem, strip, number }: CarDec
       if (!part?.pieces.length) return null;
       const piece = new THREE.Group(); piece.name = `Broken-off panel ${bit}`;
       // Fender mirrors stand in for the source's door mirrors, which never break off.
-      if (Math.floor(ownHidden / 2 ** bit) % 2 === 0) for (const { surface, geometry } of part.pieces) {
-        const mesh = new THREE.Mesh(geometry, surfaceMaterials[surface]!); mesh.castShadow = true; mesh.receiveShadow = true;
-        piece.add(mesh);
+      if (Math.floor(ownHidden / 2 ** bit) % 2 === 0) {
+        for (const { surface, geometry } of part.pieces) {
+          const mesh = new THREE.Mesh(geometry, surfaceMaterials[surface]!); mesh.castShadow = true; mesh.receiveShadow = true;
+          piece.add(mesh);
+        }
+        // A thrown panel carries its original patch. Keep the vertices in
+        // car space for the material and pivot the mesh around the panel.
+        for (const view of decalViews) for (const run of view.runs) if (run.part === bit) {
+          if (!run.fragment) {
+            run.fragment = groupedGeometry(view.shared);
+            run.fragment.setDrawRange(run.start, run.count);
+          }
+          const patch = new THREE.Mesh(run.fragment, view.mesh.material);
+          patch.position.copy(part.centre).negate();
+          piece.add(patch);
+        }
+      }
+      const fitting = nose?.piece(bit, rally);
+      if (fitting && front) {
+        const hardware = new THREE.Mesh(fitting, front.material);
+        hardware.position.copy(part.centre).negate();
+        piece.add(hardware);
       }
       // The build's parts bolted to it (a scoop on the bonnet, a lip on the bumper): centred copies, made once per car and released with it.
       const bolted = kitParted.filter(mesh => mesh.userData.part === bit);
@@ -743,7 +998,7 @@ function instantiate(template: Template, { flag, emblem, strip, number }: CarDec
       opacity.value = next;
       for (const mesh of shadowMeshes) mesh.castShadow = next === 1;
     },
-    animate(speedMetersPerSecond, steerRadians, braking, boosting, time) {
+    animate(speedMetersPerSecond, steerRadians, braking, boosting, time, stopLamp = braking ? 1 : 0) {
       const speed = Number.isFinite(speedMetersPerSecond) ? speedMetersPerSecond : 0;
       const now = Number.isFinite(time) ? time : 0;
       if (lastTime !== null && now < lastTime) angle = 0;
@@ -752,14 +1007,19 @@ function instantiate(template: Template, { flag, emblem, strip, number }: CarDec
       // corrected. Both sides therefore turn with the same angular sign.
       angle = (angle + speed * elapsed) % (TAU * 1000);
       const steering = Number.isFinite(steerRadians) ? clamp(steerRadians, -0.52, 0.52) : 0;
+      speedometer.value = Math.min(999, Math.round(Math.abs(speed) * 3.6));
+      steerCabin?.(steering);
+      occupant.animate(steering, speed, braking, boosting, now);
+      exposure?.update(speed, elapsed, steering, braking);
       for (const wheel of wheelGroups) {
         wheel.steering.rotation.y = wheel.front ? steering : 0;
         wheel.spin.rotation.x = angle / wheel.radius;
       }
       // Tail and parking lamps stay lit on the move, brighter under braking, so wet roads mirror them in red streaks
       // and they glow red-orange in the pixel art as in the user's concept (dim, they read as dark red blocks).
-      for (const material of brakes) material.emissiveIntensity = tails[braking ? 1 : 0];
+      for (const material of brakes) material.emissiveIntensity = THREE.MathUtils.lerp(tails[0]!, tails[1]!, stopLamp);
       tailLamp.braking = braking;
+      highStop.value = stopLamp;
       exhaust.visible = boosting;
       // Round 25: painted, the flame stretches from its nozzle; off, the group pulses as before.
       exhaust.scale.z = flamePaint ? 1 : flamePulse(now, boosting, false);
@@ -769,7 +1029,7 @@ function instantiate(template: Template, { flag, emblem, strip, number }: CarDec
       for (const material of paint) nightPaint.delete(material);
       if (emblemMaterial) nightEmblems.delete(emblemMaterial);
       if (glow) { nightGlows.delete(glow.material); glow.geometry.dispose(); }
-      for (const material of [...materials.values(), ...driverMaterials.values(), ...Object.values(kitMaterials ?? {}), flagMaterial, emblemMaterial,
+      for (const material of [...materials.values(), ...occupant.materials.values(), ...Object.values(kitMaterials ?? {}), flagMaterial, emblemMaterial,
         stripMaterial, numberMaterial, aeroMaterial, flameMaterial, glow?.material]) material?.dispose();
       for (const body of breakable) body.grouped?.dispose();
       for (const view of decalViews) view.own?.dispose();
@@ -784,20 +1044,38 @@ function instantiate(template: Template, { flag, emblem, strip, number }: CarDec
 }
 
 /**
- * Geometry and texture uploads are shared; paint, lights and fade are per car. `emblem` adds SORA's roof and
- * bonnet roundels, `strip` the club strip across the rear window.
+ * Geometry and texture uploads are shared. Paint, lights and fade are per car. `emblem` supplies
+ * the roof and bonnet roundels and body badges, `strip` the club strip across the rear window.
  */
-export async function loadDetailedCarFleet(flag: THREE.Texture, emblem?: THREE.Texture, strip?: THREE.Texture): Promise<CarModel[]> {
+export async function loadDetailedCarFleet(flag: THREE.Texture, emblem?: THREE.Texture, strip?: THREE.Texture, wordmark?: THREE.Texture): Promise<CarModel[]> {
   templatePromise ??= prepareTemplate().catch(error => { templatePromise = undefined; throw error; });
-  const [template, drivers] = await Promise.all([
+  const [template, drivers, trim, wheels, shelf, nose, pins] = await Promise.all([
     templatePromise, Promise.all(Array.from({ length: 8 }, () => createDetailedDriver())),
+    isRealPicture() ? loadCoupeCoachwork(import.meta.env.BASE_URL) : undefined,
+    isRealPicture() ? loadCoupeWheels(import.meta.env.BASE_URL) : undefined,
+    isRealPicture() ? loadShelf(import.meta.env.BASE_URL) : undefined,
+    isRealPicture() ? loadCoupeNose(import.meta.env.BASE_URL) : undefined,
+    isRealPicture() && emblem ? loadClubPins(import.meta.env.BASE_URL) : undefined,
+    isRealPicture() && loadCarFittings(import.meta.env.BASE_URL),
+    isRealPicture() && loadLampInserts(import.meta.env.BASE_URL),
+    isRealPicture() && loadExtractors(import.meta.env.BASE_URL),
+    isRealPicture() && loadKakeruTrim(import.meta.env.BASE_URL),
   ]);
-  return drivers.map((driver, index) => instantiate(template, { flag, emblem, strip }, index, driver.group));
+  return drivers.map((driver, index) => instantiate(template, { flag, emblem, strip, wordmark }, index, driver.group, undefined, trim, wheels, shelf, nose, pins));
 }
 
 /** One detailed hachiroku to a build (car-builds.ts), with its own seated driver. */
 export async function loadDetailedCar(build: CarBuild, decals: CarDecals, index = 0): Promise<CarModel> {
   templatePromise ??= prepareTemplate().catch(error => { templatePromise = undefined; throw error; });
-  const [template, driver] = await Promise.all([templatePromise, createDetailedDriver()]);
-  return instantiate(template, decals, index, driver.group, build);
+  const [template, driver, trim, wheels, shelf, nose, pins] = await Promise.all([
+    templatePromise, createDetailedDriver(), isRealPicture() ? loadCoupeCoachwork(import.meta.env.BASE_URL, build) : undefined,
+    isRealPicture() ? loadCoupeWheels(import.meta.env.BASE_URL) : undefined,
+    isRealPicture() ? loadShelf(import.meta.env.BASE_URL) : undefined,
+    isRealPicture() ? loadCoupeNose(import.meta.env.BASE_URL) : undefined,
+    isRealPicture() && decals.emblem ? loadClubPins(import.meta.env.BASE_URL) : undefined,
+    isRealPicture() && loadCarFittings(import.meta.env.BASE_URL),
+    isRealPicture() && loadLampInserts(import.meta.env.BASE_URL),
+    isRealPicture() && !build.louvers && loadExtractors(import.meta.env.BASE_URL),
+  ]);
+  return instantiate(template, decals, index, driver.group, build, trim, wheels, shelf, nose, pins);
 }

@@ -1,32 +1,46 @@
 import { CONTROL, LIVERIES, TRACKS, modulo, type Livery } from './rules';
 import { type RaceState } from './engine';
 import type { DriveEvent } from './drive/race';
-import { sampleCourse, type DriveCourse } from './drive/course';
-import { arcadeCourse } from './drive/setup';
+import { courseCurvature, sampleCourse, type DriveCourse } from './drive/course';
+import { arcadeCourse, arcadeDriveEnvironmentAt } from './drive/setup';
+import { LINE_COLOUR, paintRoadLines } from './road-lines';
+import { roadSection } from './road-sections';
 
 /** How hard the 2D road bends under a progress (mm), in the old twelve-cell units (about 760 × curvature in 1/m; positive
  * turns right): the real road's curvature, eased so its hairpins stay on screen (a 250 m bend 2.5, a 15 m hairpin 4). */
-function bendUnits(course: DriveCourse, progress: number): number {
-  return 4 * Math.tanh(760 * sampleCourse(course, progress / 1000).kappa / 4);
+function bendUnits(kappa: number): number {
+  return 4 * Math.tanh(760 * kappa / 4);
 }
+import { HudStamp } from './drive/hud-stamp';
 import { raceResultPlaces } from './presentation';
 import { clubItem, clubLivery, type ClubAppearance } from './catalog';
 import type { CarBuild } from './car-builds';
-import { arcadeEnvironmentAt, type TrackEnvironment, type EnvironmentContact } from './environment';
+import { drawCarRoundel } from './car-roundel';
+import type { TrackEnvironment, EnvironmentContact } from './environment';
 import { drawHarborShore, drawIllustratedTree, drawIllustratedShop } from './illustrated-scenery';
 import { getRaceWorld } from './three/world';
+import { arcadeTreeClear } from './three/period-city/planting';
 import { raceCanvasMaxPixels } from './three/real/canvas';
+import { raceCanvasContext } from './three/real/hdr-display';
 import { isRealPicture } from './three/graphics';
-import { WRONG_WAY, drawCornerCue, drawDamageGauge, drawGaps, drawGoal, drawMoved, drawRaceBanner, drawRecoveryBanner, drawSlipstream, drawWreckBanner } from './drive/hud';
+import { WRONG_WAY, damageFlash, drawCornerCue, drawDamageGauge, drawGaps, drawGoal, drawMoved, drawRaceBanner, drawRecoveryBanner, drawSlipstream, drawWreckBanner, gapStampKey } from './drive/hud';
 import type { RaceFeed } from './drive/standings';
 import { PIXEL_OVERLAY_COLOURS, drawAtmosphere, fillArtCells, pixelOverlayGrid, rainColumn } from './three/pixel-art/overlay';
 import { assetUrl } from '../asset-url';
 
-export type ReplayCamera = 'chase' | 'bumper' | 'aerial';
+export type ReplayCamera = 'chase' | 'bumper' | 'aerial' | 'cockpit';
 export interface RenderOptions {
+  /** The Stock dialog shares the page with the main world's GPU canvas. */
+  renderIn2D?: boolean;
+  /** Live Arcade only. A capture or an offscreen renderer still receives a complete 2D frame. */
+  directDisplay?: boolean;
   storySummer?: boolean;
   camera?: ReplayCamera;
+  /** Interpolated simulation time for cockpit motion, including replay speed and pauses. */
+  raceSeconds?: number;
   playerSlot: number; names: string[]; skins: number[]; attract?: boolean; countdown?: number;
+  /** Let the live start direct the chase camera. A HUD countdown alone never changes the view. */
+  gridIntro?: boolean;
   controls?: number; raceMode?: string; hud?: boolean;
   /** Presentation-only; never feeds physics, proof inputs or hit boxes. */
   appearances?: Readonly<Record<number, ClubAppearance>>;
@@ -46,7 +60,9 @@ export interface RenderOptions {
   /** The race is paused (presentation only): the frame governor (three/race-governor.ts) does not learn from these frames. */
   paused?: boolean;
 }
-interface RoadPoint { x: number; y: number; half: number; z: number; scale: number; progress: number; }
+/** `half` is the projected half-width in pixels, `metre` the pixels per lateral metre at this depth. */
+interface RoadRow { x: number; y: number; half: number; metre: number; progress: number; }
+interface RoadPoint extends RoadRow { z: number; scale: number; }
 const asset = (name: string) => assetUrl(`assets/${name}`);
 export class RaceRenderer {
   readonly canvas: HTMLCanvasElement;
@@ -69,10 +85,13 @@ export class RaceRenderer {
   readonly #tintedBackdrops = new Map<number, HTMLCanvasElement>();
   /** The backing-pixel cap (three/real/canvas.ts, the picture's) the canvas was last sized for. */
   #maxPixels = 0;
+  #display: HTMLCanvasElement | null = null;
+  readonly #overlay: boolean;
   constructor(canvas: HTMLCanvasElement) {
     // A GPU canvas: each frame's 3D image is copied in on the GPU. willReadFrequently made it a CPU canvas, which read
     // the whole WebGL frame back every frame and made the CPU wait for the GPU before drawing the HUD.
-    this.canvas = canvas; this.ctx = canvas.getContext('2d', { alpha: false })!;
+    this.canvas = canvas; this.ctx = raceCanvasContext(canvas, canvas.id === 'race-canvas')!;
+    this.#overlay = canvas.id === 'race-canvas' && this.ctx.getContextAttributes?.().alpha === true;
     this.backdrop.src = asset('alpine-dusk.png'); this.flag.src = asset('sora-flag.png');
     this.resize();
   }
@@ -87,6 +106,28 @@ export class RaceRenderer {
     this.canvas.style.imageRendering = 'auto';
     this.#prepareCanvas();
   }
+  /** Keep the WebGL image and the HUD in the same compositor frame. A drawImage from
+   * WebGL to a visible 2D canvas can serialize the GPU with the next race frame. */
+  detachDisplay(): void {
+    if (!this.#display) return;
+    this.#display.remove();
+    this.#display = null;
+  }
+  #present(image: HTMLCanvasElement, direct: boolean): void {
+    if (direct && this.#overlay && this.canvas.isConnected && image !== this.canvas) {
+      if (this.#display !== image) {
+        this.detachDisplay();
+        image.classList.add('race-world');
+        image.setAttribute('aria-hidden', 'true');
+        this.canvas.before(image);
+        this.#display = image;
+      }
+      this.ctx.clearRect(0, 0, this.width, this.height);
+    } else {
+      this.detachDisplay();
+      this.ctx.drawImage(image, 0, 0, this.width, this.height);
+    }
+  }
   #prepareCanvas(): void {
     this.ctx.setTransform(this.canvas.width / this.width, 0, 0, this.canvas.height / this.height, 0, 0);
     this.ctx.imageSmoothingEnabled = true; this.ctx.imageSmoothingQuality = 'high';
@@ -94,20 +135,20 @@ export class RaceRenderer {
   draw(state: RaceState, options: RenderOptions, time: number): void {
     this.#prepareCanvas();
     this.#time = time;
-    const world = getRaceWorld(this.canvas);
+    const world = options.renderIn2D ? null : getRaceWorld(this.canvas);
     // The picture's cap moved (Settings -> Picture, or the GPU probe drew another picture than the one asked for): the
     // backing store is sized for it now, not at the next resize (review 3 #9).
     if (raceCanvasMaxPixels() !== this.#maxPixels) this.resize();
     if (world) {
-      const environment = options.environment ?? arcadeEnvironmentAt(state.trackId, state.tick);
+      const environment = options.environment ?? arcadeDriveEnvironmentAt(state.trackId, state.tick, options.course);
       const player = state.cars[options.playerSlot]!;
       this.#wind = environment.wind;
-      this.ctx.drawImage(world.renderArcade(state, options, time), 0, 0, this.width, this.height);
+      this.#present(world.renderArcade(state, options, time), !!options.directDisplay && world.realPicture);
       // The real picture's rain falls in the world (three/real/rain.ts), lit by the lamps behind it. Only here, where the
       // world draws: the 2D compatibility renderer below keeps its rain whatever picture was asked for (review 3 #11).
       if (environment.rain > 0) { if (!isRealPicture()) this.#weather(state, time, environment); }
       // Hakone's winter night snows; Nikko's Sakura Pass blows with petals.
-      else if (!options.storySummer && state.trackId !== 1) drawAtmosphere(this.ctx, this.canvas, this.width, this.height, state.trackId === 0 ? 'snow' : 'blossom',
+      else if (!options.storySummer && state.trackId !== 1 && !(options.camera === 'cockpit' && isRealPicture())) drawAtmosphere(this.ctx, this.canvas, this.width, this.height, state.trackId === 0 ? 'snow' : 'blossom',
         this.#reducedMotion.matches ? 0 : time, environment.wind);
       if (options.hud && player.speed > 150 && options.camera !== 'aerial') {
         this.#roadCue(options.course ?? arcadeCourse(state.trackId), player.progress / 1000, player.speed * 0.03, this.width < 400, options.feed);
@@ -117,6 +158,7 @@ export class RaceRenderer {
       this.#lastTrack = state.trackId; this.#lastTick = state.tick;
       return;
     }
+    this.detachDisplay();
     if (options.camera === 'aerial') { this.#drawAerial(state, options); return; }
     const ctx = this.ctx, w = this.width, h = this.height, track = TRACKS[state.trackId]!, player = state.cars[options.playerSlot]!;
     const course = options.course ?? arcadeCourse(state.trackId);
@@ -147,16 +189,18 @@ export class RaceRenderer {
     const segmentLength = 5000, cameraOffset = options.camera === 'bumper' ? 1500 : 9000;
     const cameraProgress = player.progress - cameraOffset;
     const mobile = w < 400;
-    // Keep the shoulders in view near the car: close posts, shopfronts and trees
-    // sweep past faster on screen than a distant, wide-open verge.
-    const roadHalfPixels = w * (0.78 - motion * 0.12);
     const projectScale = (z: number) => 1 / (1 + z / focal);
     // The player's rear axle anchors the projection. Cars at equal progress
     // share its depth and apparent size, including during a boost camera pullback.
     const playerScale = projectScale(cameraOffset);
+    // The coupe's body spans 94 of the sprite's 100 units. Use this same 1.62 m
+    // scale for the pavement, opponents and hazards even where the road narrows.
+    const carWidth = Math.min(w * (mobile ? 0.34 : 0.22), 185) * (1 - surge * 0.095);
+    const pixelsPerMetre = carWidth * 0.94 / (1.62 * projectScale(9000));
+    const cameraLateral = player.x / 1000 * (options.camera === 'bumper' ? 1 : 0.85);
     const carGround = h * (mobile ? 0.78 : 0.865);
     const projectionHeight = options.camera === 'bumper' ? (h - horizon) * 1.08 : (carGround - horizon) / playerScale;
-    const environment = options.environment ?? arcadeEnvironmentAt(state.trackId, state.tick), raining = environment.rain > 0;
+    const environment = options.environment ?? arcadeDriveEnvironmentAt(state.trackId, state.tick, options.course), raining = environment.rain > 0;
     this.#wind = environment.wind;
     if (this.#lastTrack !== state.trackId || state.tick < this.#lastTick) { this.#impacts.clear(); this.#lastEventTick = -1; }
     this.#lastTrack = state.trackId; this.#lastTick = state.tick;
@@ -183,11 +227,11 @@ export class RaceRenderer {
     let bend = 0, bendVelocity = 0;
     for (let i = 0; i < 100; i++) {
       const z = Math.max(1, i * segmentLength - modulo(cameraProgress, segmentLength) + segmentLength);
-      const scale = projectScale(z);
-      bendVelocity += bendUnits(course, cameraProgress + z) * 0.4; bend += bendVelocity;
-      const half = roadHalfPixels * scale;
-      points.push({ x: w / 2 - cameraSway - player.x / 6000 * half * 0.73 + bend * scale * w / 1400,
-        y: horizon + projectionHeight * scale, half, scale, z, progress: cameraProgress + z });
+      const scale = projectScale(z), metre = pixelsPerMetre * scale, progress = cameraProgress + z;
+      const road = sampleCourse(course, progress / 1000);
+      bendVelocity += bendUnits(road.kappa) * 0.4; bend += bendVelocity;
+      points.push({ x: w / 2 - cameraSway - cameraLateral * metre + bend * scale * w / 1400,
+        y: horizon + projectionHeight * scale, half: road.halfWidth * metre, metre, scale, z, progress });
     }
     const roadPointAt = (z: number): RoadPoint => {
       const index = Math.max(0, Math.min(points.length - 2, Math.floor((z - points[0]!.z) / segmentLength)));
@@ -196,7 +240,7 @@ export class RaceRenderer {
       // sample's offset. Cars and solid objects must not jump sideways at 5 m.
       const along = (scale - a.scale) / (b.scale - a.scale);
       return { x: a.x + (b.x - a.x) * along, y: horizon + projectionHeight * scale,
-        half: roadHalfPixels * scale, scale, z, progress: cameraProgress + z };
+        half: a.half + (b.half - a.half) * along, metre: pixelsPerMetre * scale, scale, z, progress: cameraProgress + z };
     };
     const asphalt = ctx.createLinearGradient(0, horizon, 0, h);
     asphalt.addColorStop(0, raining ? '#616b80' : '#646071');
@@ -224,13 +268,7 @@ export class RaceRenderer {
           ctx.globalAlpha = 1;
         }
       }
-      for (const direction of [-1, 1]) {
-        this.#quad(p.x + direction * p.half * 0.95 - 1.1 * p.scale, p.y, p.x + direction * p.half * 0.95 + 1.1 * p.scale, p.y, q.x + direction * q.half * 0.95 + q.scale, q.y, q.x + direction * q.half * 0.95 - q.scale, q.y, '#e6dddf');
-      }
-      if (light) for (const lane of [-0.5, 0, 0.5]) {
-        const thick = p.half * 0.007, thin = q.half * 0.007;
-        this.#quad(p.x + p.half * lane - thick, p.y, p.x + p.half * lane + thick, p.y, q.x + q.half * lane + thin, q.y, q.x + q.half * lane - thin, q.y, '#bab4c2');
-      }
+      this.#roadLines(course, p, q, light);
       // Small patches of road aggregate are fixed in world space. Their optical
       // flow supplies near-field speed without blurring opponents or the apex.
       if (p.scale > 0.17) for (const lane of [-0.88, -0.66, -0.27, 0.23, 0.65, 0.87]) {
@@ -267,17 +305,17 @@ export class RaceRenderer {
       if (segment % 2 === 0 && p.scale > 0.028) for (const side of [-1, 1]) {
         const outer = state.trackId === 1 ? 2.5 : 1.9;
         const size = (180 + modulo(segment * 13, 80)) * p.scale;
-        this.#tree(p.x + p.half * (outer + modulo(segment * 0.17, 0.7)) * side, p.y, size, state.trackId === 2 && !options.storySummer, segment + side * 3);
+        this.#tree(course, p, p.half * (outer + modulo(segment * 0.17, 0.7)) * side, size, state.trackId === 2 && !options.storySummer, segment + side * 3);
       }
-      if (segment % 3 === 0 && p.scale > 0.055) this.#roadside(p, segment, state.trackId, !!options.storySummer);
-      if (segment % 2 === 0 && p.scale > 0.09) this.#guardrail(p, state.trackId);
+      if (segment % 3 === 0 && p.scale > 0.055) this.#roadside(course, p, segment, state.trackId, !!options.storySummer);
+      if (segment % 2 === 0 && p.scale > 0.09) this.#guardrail(p, state.trackId, course.railOffset);
       const lapPosition = modulo(p.progress, course.lapLength * 1000);
       if (lapPosition < segmentLength) this.#finishGate(p);
     }
     const shake = motion * (Math.sin(time * 39) * 0.7 + Math.sin(time * 73) * (boosting ? 1.1 : 0.35));
-    const carX = w / 2 + player.x / 6000 * w * 0.075 + shake;
+    const playerPoint = roadPointAt(cameraOffset);
+    const carX = playerPoint.x + player.x / 1000 * playerPoint.metre + shake;
     const carY = carGround + shake;
-    const carWidth = Math.min(w * (mobile ? 0.34 : 0.22), 185) * (1 - surge * 0.095);
     const visible = state.cars.filter(c => c.slot !== player.slot && !c.dnf).map(car => ({ car, z: car.progress - player.progress + cameraOffset })).filter(c => c.z > 1500 && c.z < 440000).sort((a, b) => b.z - a.z);
     const nameLabels: { text: string; x: number; y: number; size: number }[] = [];
     const sprites: { z: number; draw: () => void }[] = [];
@@ -285,11 +323,11 @@ export class RaceRenderer {
       const z = object.progress - player.progress + cameraOffset;
       if (z < 500 || z > 480000) continue;
       const point = roadPointAt(z);
-      sprites.push({ z, draw: () => this.#trackObject(point, object, state.trackId, !!options.storySummer) });
+      sprites.push({ z, draw: () => this.#trackObject(course, point, object, state.trackId, !!options.storySummer) });
     }
     for (const { car, z } of visible) {
       const point = roadPointAt(z), scale = point.scale;
-      const x = point.x + car.x / 6000 * point.half;
+      const x = point.x + car.x / 1000 * point.metre;
       const y = point.y;
       const size = Math.max(8, carWidth * scale / projectScale(9000));
       sprites.push({ z, draw: () => this.drawCar(x, y, size, LIVERIES[options.skins[car.slot] ?? car.slot % 6]!, car.vx / 100, false, false, options.appearances?.[car.slot]) });
@@ -306,7 +344,7 @@ export class RaceRenderer {
       if (placed.some(p => box.x < p.x + p.width + 4 && box.x + box.width + 4 > p.x && box.y < p.y + p.height && box.y + box.height > p.y)) continue;
       placed.push(box); ctx.textAlign = 'center'; ctx.fillStyle = '#faf5ed'; ctx.fillText(label.text, label.x, label.y);
     }
-    if (player.speed > 200 && (Math.abs(player.x) > 6000 || drifting)) this.#smoke(carX, carY, carWidth, time);
+    if (player.speed > 200 && (Math.abs(player.x) / 1000 > sampleCourse(course, player.progress / 1000).halfWidth || drifting)) this.#smoke(carX, carY, carWidth, time);
     if (options.camera !== 'bumper') this.drawCar(carX, carY, carWidth, LIVERIES[options.skins[player.slot] ?? 0]!, player.vx / (drifting ? 4 : 15), !!((options.controls ?? 0) & 2), boosting, options.appearances?.[player.slot]);
     if (options.camera === 'bumper') {
       ctx.fillStyle = '#202233'; ctx.fillRect(w * 0.14, h - 19, w * 0.72, 19);
@@ -329,22 +367,32 @@ export class RaceRenderer {
     if (options.countdown !== undefined && options.countdown > -0.7) {
       const ctx = this.ctx, w = this.width, h = this.height;
       const label = options.countdown > 0 ? String(Math.ceil(options.countdown)) : '走れ!';
-      ctx.textAlign = 'center'; ctx.font = 'italic 900 110px Sora, SoraJP, sans-serif'; ctx.fillStyle = '#f2f0e5';
-      ctx.shadowColor = '#d31932'; ctx.shadowOffsetX = 6; ctx.shadowOffsetY = 6; ctx.fillText(label, w / 2, h * 0.53); ctx.shadowOffsetX = ctx.shadowOffsetY = 0;
+      const illustrated = this.canvas.dataset.renderStyle === 'real' && w / h > 1.35;
+      ctx.textAlign = 'center'; ctx.font = illustrated ? 'italic 900 66px Sora, SoraJP, sans-serif' : 'italic 900 110px Sora, SoraJP, sans-serif'; ctx.fillStyle = '#f2f0e5';
+      ctx.shadowColor = '#d31932'; ctx.shadowOffsetX = 6; ctx.shadowOffsetY = 6; ctx.fillText(label, w / 2, h * (illustrated ? .33 : .53)); ctx.shadowOffsetX = ctx.shadowOffsetY = 0;
     }
+  }
+  #roadLines(course: DriveCourse, a: RoadRow, b: RoadRow, dash: boolean): void {
+    const section = (p: RoadRow) => roadSection(course.id, p.progress / 1000, p.half / p.metre, course.roadRevision);
+    paintRoadLines(section(a), section(b), dash, (from, to, colour) => {
+      this.#quad(a.x + (from - 0.075) * a.metre, a.y, a.x + (from + 0.075) * a.metre, a.y,
+        b.x + (to + 0.075) * b.metre, b.y, b.x + (to - 0.075) * b.metre, b.y, LINE_COLOUR[colour]);
+    });
   }
   #drawAerial(state: RaceState, options: RenderOptions): void {
     const ctx = this.ctx, w = this.width, h = this.height, track = TRACKS[state.trackId]!, player = state.cars[options.playerSlot]!;
     const course = options.course ?? arcadeCourse(state.trackId);
-    const half = Math.min(94, w * 0.21), step = 5000;
-    const points: { progress: number; x: number; y: number }[] = [];
+    const metre = Math.min(18, w * 0.08) / 1.62, step = 5000;
+    const points: RoadRow[] = [];
     const origin = Math.floor((player.progress - 95000) / step) * step;
     let bend = 0;
     ctx.fillStyle = track.ground; ctx.fillRect(0, 0, w, h);
     for (let i = 0; i < 95; i++) {
       const progress = origin + i * step;
-      bend += bendUnits(course, progress) * 0.48;
-      points.push({ progress, x: w / 2 + bend, y: h * 0.77 - (progress - player.progress) / 380000 * h });
+      const road = sampleCourse(course, progress / 1000);
+      bend += bendUnits(road.kappa) * 0.48;
+      points.push({ progress, half: road.halfWidth * metre, metre, x: w / 2 + bend,
+        y: h * 0.77 - (progress - player.progress) / 380000 * h });
     }
     const center = (progress: number) => {
       const f = Math.max(0, Math.min(points.length - 1.001, (progress - origin) / step));
@@ -353,26 +401,29 @@ export class RaceRenderer {
     };
     for (let i = 0; i < points.length - 1; i++) {
       const a = points[i]!, b = points[i + 1]!, stripe = Math.floor(a.progress / step) % 2 === 0;
-      this.#quad(a.x - half - 6, a.y, a.x + half + 6, a.y, b.x + half + 6, b.y, b.x - half - 6, b.y, stripe ? '#eee1cb' : '#cf3a52');
-      this.#quad(a.x - half, a.y, a.x + half, a.y, b.x + half, b.y, b.x - half, b.y, '#454553');
-      if (stripe) for (const lane of [-0.5, 0, 0.5]) { ctx.fillStyle = '#c0b7bb'; ctx.fillRect(a.x + half * lane, b.y, 1, a.y - b.y); }
+      this.#quad(a.x - a.half - 6, a.y, a.x + a.half + 6, a.y, b.x + b.half + 6, b.y, b.x - b.half - 6, b.y, stripe ? '#eee1cb' : '#cf3a52');
+      this.#quad(a.x - a.half, a.y, a.x + a.half, a.y, b.x + b.half, b.y, b.x - b.half, b.y, '#454553');
+      this.#roadLines(course, a, b, stripe);
       if (i % 9 === 0) for (const side of [-1, 1]) {
-        this.#tree(a.x + side * (half + 39), a.y, 38, state.trackId === 2 && !options.storySummer, i);
-        ctx.fillStyle = '#b7384b'; ctx.fillRect(a.x + side * (half + 65), a.y - 45, 29, 22);
-        if (this.flag.complete && this.flag.naturalWidth) ctx.drawImage(this.flag, a.x + side * (half + 65) + 5, a.y - 42, 18, 11);
+        this.#tree(course, a, side * (a.half + 39), 38, state.trackId === 2 && !options.storySummer, i);
+        ctx.fillStyle = '#b7384b'; ctx.fillRect(a.x + side * (a.half + 65), a.y - 45, 29, 22);
+        if (this.flag.complete && this.flag.naturalWidth) ctx.drawImage(this.flag, a.x + side * (a.half + 65) + 5, a.y - 42, 18, 11);
       }
     }
-    const env = options.environment ?? arcadeEnvironmentAt(state.trackId, state.tick);
+    const env = options.environment ?? arcadeDriveEnvironmentAt(state.trackId, state.tick, options.course);
     for (const object of env.objects) {
       const z = object.progress - player.progress; if (z < -95000 || z > 350000) continue;
-      const point = center(object.progress), x = point.x + object.x / 6000 * half;
+      if (object.kind === 'tree' && !arcadeTreeClear(course, object.progress / 1000, object.x / 1000, Math.max(.8, object.halfWidth / 1000))) continue;
+      const point = center(object.progress), x = point.x + object.x / 1000 * metre;
+      const radius = object.halfWidth / 1000 * metre;
       ctx.fillStyle = object.kind === 'oil' ? '#242437' : object.kind === 'tree' ? '#71958a' : '#ffe098';
-      ctx.fillRect(Math.round(x - object.halfWidth / 6000 * half), Math.round(point.y - 3), Math.max(3, object.halfWidth / 3000 * half), object.kind === 'oil' ? 8 : 5);
+      ctx.fillRect(Math.round(x - radius), Math.round(point.y - 3), Math.max(3, 2 * radius), object.kind === 'oil' ? 8 : 5);
     }
     for (const car of state.cars) {
       if (car.dnf || car.progress < player.progress - 90000 || car.progress > player.progress + 330000) continue;
       const point = center(car.progress), color = clubLivery(LIVERIES[options.skins[car.slot] ?? 0]!, options.appearances?.[car.slot]);
-      ctx.save(); ctx.translate(Math.round(point.x + car.x / 6000 * half), Math.round(point.y));
+      ctx.save(); ctx.translate(Math.round(point.x + car.x / 1000 * metre), Math.round(point.y));
+      ctx.scale(1.62 * metre / 18, 1.62 * metre / 18);
       ctx.rotate(Math.max(-0.32, Math.min(0.32, car.vx / 500)));
       ctx.fillStyle = '#1e2333'; ctx.fillRect(-9, -16, 18, 32); ctx.fillStyle = color.color; ctx.fillRect(-7, -19, 14, 35);
       ctx.fillStyle = '#536578'; ctx.fillRect(-5, -10, 10, 8); ctx.fillStyle = '#292e45'; ctx.fillRect(-5, 6, 10, 5);
@@ -430,10 +481,12 @@ export class RaceRenderer {
       ctx.lineTo(w, horizon + 55 + layer * 10); ctx.lineTo(0, horizon + 55 + layer * 10); ctx.closePath(); ctx.fill();
     }
   }
-  #roadside(p: RoadPoint, index: number, track: number, storySummer: boolean): void {
+  #roadside(course: DriveCourse, p: RoadPoint, index: number, track: number, storySummer: boolean): void {
     const ctx = this.ctx, scale = p.scale, direction = index % 12 === 0 ? -1 : 1;
     const x = p.x + p.half * 1.25 * direction, size = 160 * scale;
-    ctx.fillStyle = '#393041'; ctx.fillRect(x - 2 * scale, p.y - size, 4 * scale, size);
+    if (index % 18 === 0 || index % 12 === 0) {
+      ctx.fillStyle = '#393041'; ctx.fillRect(x - 2 * scale, p.y - size, 4 * scale, size);
+    }
     if (index % 18 === 0) {
       const fw = size * 0.85, fh = fw * 0.6;
       if (this.flag.complete && this.flag.naturalWidth) ctx.drawImage(this.flag, x, p.y - size, fw, fh);
@@ -444,8 +497,8 @@ export class RaceRenderer {
       ctx.fillStyle = '#bb213c'; ctx.textAlign = 'center'; ctx.font = `bold ${Math.max(6, size * 0.19)}px sans-serif`;
       ctx.fillText(['走', '峠', '空'][Math.abs(index / 6) % 3]!, x, p.y - size * 0.69);
     } else {
-      this.#tree(x, p.y, size * 1.25, track === 2 && !storySummer, index);
-      if (scale > 0.14) this.#tree(p.x - p.half * direction * 1.75, p.y, size * 1.5, track === 2 && !storySummer, index + 1);
+      this.#tree(course, p, Math.max(p.half * 1.25, p.half + p.metre) * direction, size * 1.25, track === 2 && !storySummer, index);
+      if (scale > 0.14) this.#tree(course, p, -p.half * direction * 1.75, size * 1.5, track === 2 && !storySummer, index + 1);
     }
     if (index % 6 === 3 && scale > 0.09) this.#streetBlock(p, index, track);
     else if (index % 12 === 0 && scale > 0.1) this.#shopfront(p.x - p.half * 1.7 * direction, p.y, size, track);
@@ -455,16 +508,20 @@ export class RaceRenderer {
     drawIllustratedShop(this.ctx, p.x + p.half * 1.52 * side, p.y, p.scale * (track === 1 ? 235 : 185), index,
       this.flag.complete && this.flag.naturalWidth ? this.flag : null);
   }
-  #tree(x: number, y: number, size: number, sakura: boolean, seed: number): void {
-    drawIllustratedTree(this.ctx, x, y, size, sakura, seed, this.#reducedMotion.matches ? 0 : this.#time, this.#wind);
+  #tree(course: DriveCourse, p: RoadRow, lateral: number, size: number, sakura: boolean, seed: number): boolean {
+    // The trunk of the 100-unit sprite reaches six units from its centre, plus wind sway.
+    const radius = Math.max(.8, size * .07 / p.metre);
+    if (Math.abs(lateral) <= p.half + radius * p.metre || !arcadeTreeClear(course, p.progress / 1000, lateral / p.metre, radius)) return false;
+    drawIllustratedTree(this.ctx, p.x + lateral, p.y, size, sakura, seed, this.#reducedMotion.matches ? 0 : this.#time, this.#wind);
+    return true;
   }
-  #trackObject(p: RoadPoint, object: { kind: 'tree' | 'sign' | 'oil'; id: number; x: number; halfWidth: number; halfLength: number }, track: number, storySummer: boolean): void {
-    const ctx = this.ctx, x = p.x + object.x / 6000 * p.half;
+  #trackObject(course: DriveCourse, p: RoadPoint, object: { kind: 'tree' | 'sign' | 'oil'; id: number; x: number; halfWidth: number; halfLength: number }, track: number, storySummer: boolean): void {
+    const ctx = this.ctx, x = p.x + object.x / 1000 * p.metre;
     const impact = this.#impacts.get(object.id), age = impact ? this.#time - impact.time : 2;
     ctx.save();
     if (age < 1) { ctx.translate(x, p.y); ctx.rotate(Math.sin(age * 36) * (1 - age) * 0.22); ctx.translate(-x, -p.y); }
     if (object.kind === 'oil') {
-      const half = p.half * object.halfWidth / 6000;
+      const half = p.metre * object.halfWidth / 1000;
       const depth = Math.max(2, object.halfLength / 43000 * p.scale * p.scale * (this.height * 0.595));
       const oil = ctx.createLinearGradient(x - half, p.y - depth, x + half, p.y + depth);
       oil.addColorStop(0, '#1c2639'); oil.addColorStop(0.4, '#384555'); oil.addColorStop(0.65, '#3e354d'); oil.addColorStop(1, '#182430');
@@ -476,10 +533,10 @@ export class RaceRenderer {
         ctx.ellipse(x + Math.sin(object.id + i * 7) * half * 0.1, p.y, width, depth * (0.3 + i * 0.12), 0, 0.1, Math.PI * 1.5); ctx.stroke();
       }
     } else if (object.kind === 'tree') {
-      this.#tree(x, p.y, p.half * 0.48, track === 2 && !storySummer, object.id);
-      // Reflective club trail marker distinguishes solid course objects from
-      // the distant background grove. Its location comes from native rules.
-      ctx.fillStyle = '#eee2a8'; ctx.fillRect(Math.round(x), Math.round(p.y - p.scale * 25), Math.max(1, p.scale * 4), Math.max(1, p.scale * 8));
+      if (this.#tree(course, p, x - p.x, p.metre * 2.88, track === 2 && !storySummer, object.id)) {
+        // Reflective club trail marker attached to the trunk.
+        ctx.fillStyle = '#eee2a8'; ctx.fillRect(Math.round(x), Math.round(p.y - p.scale * 25), Math.max(1, p.scale * 4), Math.max(1, p.scale * 8));
+      }
     } else {
       const u = Math.max(1, Math.round(p.scale * 3));
       ctx.fillStyle = '#2b2938'; ctx.fillRect(Math.round(x - 9 * u), Math.round(p.y - u), 18 * u, 2 * u);
@@ -498,10 +555,10 @@ export class RaceRenderer {
       ctx.fillRect(Math.round(x + Math.sin(i * 17) * age * 140 * p.scale), Math.round(p.y - p.scale * 50 - age * 80 * p.scale + age * age * 100 + i % 3), Math.max(1, 4 * p.scale), Math.max(1, 2 * p.scale));
     }
   }
-  #guardrail(p: RoadPoint, track: number): void {
+  #guardrail(p: RoadPoint, track: number, railOffset: number): void {
     const ctx = this.ctx, s = p.scale;
     for (const side of [-1, 1]) {
-      const x = p.x + p.half * 1.15 * side, width = Math.max(2, p.half * 0.22);
+      const x = p.x + (p.half + railOffset * p.metre) * side, width = Math.max(2, p.metre * 1.32);
       ctx.fillStyle = track === 2 ? '#6b4c54' : '#667781'; ctx.fillRect(Math.round(x), Math.round(p.y - s * 37), Math.max(1, s * 4), s * 37);
       ctx.fillStyle = '#a8a9ae'; ctx.fillRect(Math.round(x - (side < 0 ? width : 0)), Math.round(p.y - s * 30), width, Math.max(1, s * 6));
       ctx.fillStyle = '#e7d8b9'; ctx.fillRect(Math.round(x), Math.round(p.y - s * 26), Math.max(1, s * 4), Math.max(1, s * 4));
@@ -614,6 +671,9 @@ export class RaceRenderer {
       box(-half, yy, half * 2, 0.3, '#cbb6a15c');
     }
     ctx.strokeStyle = '#18222f'; ctx.lineWidth = 0.7; ctx.beginPath(); ctx.moveTo(-3,-37); ctx.lineTo(13,-43); ctx.stroke();
+    // This rear-only sprite has no visible wheel faces. The club sticker
+    // sits on the glass, clear of the wiper and the centre-panel flag.
+    if (width >= 60) drawCarRoundel(ctx, -17, -47, 5);
     shape([[-27,-59],[26,-59],[30,-56],[-30,-56]], gradient(-60,-55,[color.light,color.color]));
     shape([[-41,-34],[41,-34],[45,-27],[-45,-27]], gradient(-35,-27,[color.light,color.color]), '#5e5b66');
     // Sculpted rear panel with a recessed, continuous lamp housing.
@@ -682,6 +742,7 @@ export class RaceRenderer {
       ctx.save(); ctx.translate(wx, -2); ctx.rotate(time * 0.15);
       ctx.strokeStyle = '#494754'; ctx.lineWidth = 2;
       for (let spoke = 0; spoke < 6; spoke++) { ctx.rotate(Math.PI / 3); ctx.beginPath(); ctx.moveTo(-10, 0); ctx.lineTo(10, 0); ctx.stroke(); }
+      if (s >= .6) drawCarRoundel(ctx, 0, 0, 4.5);
       ctx.restore();
     }
     this.#quad(-119, -14, 122, -14, 118, -38, -108, -45, c.color);
@@ -745,7 +806,7 @@ export class RaceRenderer {
     const reach = Math.max(60, speed * speed / 14 + speed * 0.6);
     let brake: number | null = null, line: number | null = null;
     for (let ahead = 0; ahead <= reach; ahead += 5) {
-      const kappa = sampleCourse(course, s + ahead).kappa, radius = 1 / Math.max(Math.abs(kappa), 1e-6);
+      const kappa = courseCurvature(course, s + ahead), radius = 1 / Math.max(Math.abs(kappa), 1e-6);
       const corner = Math.sqrt(0.95 * 9.81 * radius), allowed = Math.sqrt(corner * corner + 14 * Math.max(0, ahead - speed * 0.6));
       if (speed > allowed * 1.04 && (brake === null || Math.abs(kappa) > Math.abs(brake))) brake = kappa;
       if (ahead <= 95 && radius < 120 && (line === null || Math.abs(kappa) > Math.abs(line))) line = kappa;
@@ -759,36 +820,111 @@ export class RaceRenderer {
     ctx.font = `${compact ? 7 : 10}px SoraJP, monospace`;
     ctx.fillText(brake !== null ? '減速 → ドリフト / BRAKE → DRIFT' : '進入ラインを整える / SET YOUR LINE', x, y + 15);
   }
+  #cornerFade?: CanvasGradient;
+  #shadeCorner(x: number, y: number, width: number, height: number): void {
+    const ctx = this.ctx;
+    // The gradient stays in unit coordinates. The transform at fill time places each corner.
+    if (!this.#cornerFade) {
+      this.#cornerFade = ctx.createRadialGradient(0, 0, .26, 0, 0, 1);
+      this.#cornerFade.addColorStop(0, 'rgba(9,6,26,.58)');
+      this.#cornerFade.addColorStop(1, 'rgba(9,6,26,0)');
+    }
+    // All three gradients share the HUD's save. Only the transform
+    // changes between corners and the labels set their own fill.
+    ctx.translate(x, y); ctx.scale(width, height);
+    ctx.fillStyle = this.#cornerFade; ctx.fillRect(-1, -1, 2, 2);
+    ctx.setTransform(this.canvas.width / this.width, 0, 0, this.canvas.height / this.height, 0, 0);
+  }
+  readonly #positionLabel = new HudStamp();
+  readonly #lapLabel = new HudStamp();
+  readonly #units = new HudStamp();
+  readonly #boost = new HudStamp();
+  readonly #turboKey = new HudStamp();
+  readonly #damage = new HudStamp();
+  readonly #gaps = new HudStamp();
+  readonly #ribbon = new HudStamp();
+
   #hud(state: RaceState, options: RenderOptions): void {
     const ctx = this.ctx, w = this.width, h = this.height, car = state.cars[options.playerSlot]!, rank = raceResultPlaces(state).get(car.slot)!;
-    const mobile = w < 400, pad = mobile ? 13 : w < 600 ? 20 : 35;
-    ctx.save(); ctx.shadowColor = 'rgba(12,16,28,.8)'; ctx.shadowBlur = 5; ctx.shadowOffsetY = 1;
-    ctx.textAlign = 'left'; ctx.fillStyle = '#f8f4eb'; ctx.font = `900 italic ${mobile ? 34 : 58}px Sora, SoraJP, sans-serif`; ctx.fillText(String(rank).padStart(2, '0'), pad, mobile ? 60 : 88);
-    ctx.font = `${mobile ? 7 : 12}px SoraJP, monospace`; ctx.fillStyle = '#d9d1df'; ctx.fillText(`/ ${state.cars.length}${mobile ? '' : '  順位 / POS'}`, pad + (mobile ? 55 : 100), mobile ? 56 : 83);
-    ctx.font = `${mobile ? 7 : 11}px SoraJP, monospace`; ctx.fillText(options.raceMode ?? 'PRACTICE', pad, mobile ? 22 : 32);
+    const illustrated = this.canvas.dataset.renderStyle === 'real';
+    const mobile = w < 400, compact = illustrated && w >= 760 && w / h >= 1.35;
+    const pad = mobile ? 13 : w < 600 ? 20 : compact ? 24 : 35;
+    ctx.save();
+    if (illustrated) {
+      // A reflected lamp can be brighter than the boost label. Shade only the corners
+      // with readouts and leave the driving line and centre of the image clear.
+      this.#shadeCorner(pad + 45, mobile ? 62 : 67, mobile ? 140 : compact ? 164 : 225, mobile ? 120 : 148);
+      if (!mobile) this.#shadeCorner(pad + 65, h - 54, 216, 117);
+      this.#shadeCorner(w - pad - 34, mobile ? 87 : h - 57, mobile ? 94 : 156, mobile ? 63 : 97);
+    }
+    ctx.shadowColor = 'rgba(12,16,28,.8)'; ctx.shadowBlur = 5; ctx.shadowOffsetY = 1;
+    // Only the direct, transparent SDR display uses stamped captions. During
+    // font loading and in the HDR and small layouts draw directly as usual.
+    const sx = this.canvas.width / w, sy = this.canvas.height / h;
+    const stamp = compact && this.#display && document.fonts.status === 'loaded' && sx >= 1 && sy >= 1;
+    const positionLabel = (ctx: CanvasRenderingContext2D) => {
+      ctx.textAlign = 'left'; ctx.fillStyle = '#f8f4eb'; ctx.font = `900 italic ${mobile ? 34 : compact ? 42 : 58}px Sora, SoraJP, sans-serif`; ctx.fillText(String(rank).padStart(2, '0'), pad, mobile ? 60 : compact ? 77 : 88);
+      ctx.font = `${mobile ? 7 : 12}px SoraJP, monospace`; ctx.fillStyle = '#d9d1df'; ctx.fillText(`/ ${state.cars.length}${mobile ? '' : '  順位 / POS'}`, pad + (mobile ? 55 : compact ? 76 : 100), mobile ? 56 : compact ? 73 : 83);
+      ctx.font = `${mobile ? 7 : 11}px SoraJP, monospace`; ctx.fillText(options.raceMode ?? 'PRACTICE', pad, mobile ? 22 : 32);
+    };
+    if (stamp && (options.raceMode?.length ?? 0) <= 18) this.#positionLabel.draw(ctx, sx, sy, rank + '/' + state.cars.length + '/' + options.raceMode, 0, 0, 320, 113, positionLabel);
+    else positionLabel(ctx);
     const lapMm = (options.course ?? arcadeCourse(state.trackId)).lapLength * 1000;
     const lap = Math.min(3, Math.floor(Math.max(0, car.progress) / lapMm) + 1);
-    const lapX = mobile ? w * 0.64 : w / 2, hudBottom = mobile ? 108 : h - 48;
-    ctx.textAlign = 'center'; ctx.font = `900 ${mobile ? 12 : 18}px Sora, SoraJP, sans-serif`; ctx.fillStyle = '#faf4ee'; ctx.fillText(`${lap} / 3 周 · LAP`, lapX, mobile ? 43 : 34);
+    const lapX = mobile ? w * 0.64 : w / 2, hudBottom = mobile ? 108 : h - (compact ? 38 : 48);
+    const lapLabel = (ctx: CanvasRenderingContext2D) => {
+      ctx.textAlign = 'center'; ctx.font = `900 ${mobile ? 12 : compact ? 15 : 18}px Sora, SoraJP, sans-serif`; ctx.fillStyle = '#faf4ee'; ctx.fillText(`${lap} / 3 周 · LAP`, lapX, mobile ? 43 : 34);
+    };
+    if (stamp) this.#lapLabel.draw(ctx, sx, sy, String(lap), lapX - 115, 0, 230, 61, lapLabel);
+    else lapLabel(ctx);
+    ctx.textAlign = 'center'; ctx.fillStyle = '#faf4ee';
     ctx.font = `${mobile ? 8 : 13}px SoraJP, monospace`; ctx.fillText(formatTime(state.tick), lapX, mobile ? 60 : 58);
-    ctx.textAlign = 'right'; ctx.font = `900 italic ${mobile ? 30 : 54}px Sora, SoraJP, sans-serif`; ctx.fillText(String(Math.round(car.speed * 0.108)).padStart(3, '0'), w - pad, hudBottom);
-    ctx.font = `${mobile ? 7 : 11}px SoraJP, monospace`; ctx.fillText('KM/H', w - pad, hudBottom + (mobile ? 13 : 20));
-    ctx.textAlign = 'left'; ctx.font = `${mobile ? 7 : 10}px SoraJP, monospace`; ctx.fillText('ブースト / BOOST', pad, hudBottom - 18);
-    ctx.fillStyle = '#2b2136'; ctx.fillRect(pad, hudBottom - 4, Math.min(w * 0.26, 180), 7);
+    ctx.textAlign = 'right'; ctx.font = `900 italic ${mobile ? 30 : compact ? 40 : 54}px Sora, SoraJP, sans-serif`; ctx.fillText(String(Math.round(car.speed * 0.108)).padStart(3, '0'), w - pad, hudBottom);
+    const units = (ctx: CanvasRenderingContext2D) => {
+      ctx.textAlign = 'right'; ctx.fillStyle = '#faf4ee';
+      ctx.font = `${mobile ? 7 : 11}px SoraJP, monospace`; ctx.fillText('KM/H', w - pad, hudBottom + (mobile ? 13 : 20));
+    };
+    if (stamp) this.#units.draw(ctx, sx, sy, '', w - 120, hudBottom - 15, 120, 56, units);
+    else units(ctx);
+    const boost = (ctx: CanvasRenderingContext2D) => {
+      ctx.fillStyle = '#faf4ee';
+      ctx.textAlign = 'left'; ctx.font = `${mobile ? 7 : 10}px SoraJP, monospace`; ctx.fillText('ブースト / BOOST', pad, hudBottom - 18);
+      ctx.fillStyle = '#2b2136'; ctx.fillRect(pad, hudBottom - 4, Math.min(w * 0.26, 180), 7);
+    };
+    if (stamp) this.#boost.draw(ctx, sx, sy, '', 0, hudBottom - 56, 245, 78, boost);
+    else boost(ctx);
+    ctx.textAlign = 'left';
     ctx.fillStyle = '#ede0a4'; ctx.fillRect(pad, hudBottom - 4, Math.min(w * 0.26, 180) * car.energy / 1000, 7);
-    if (!mobile) { ctx.fillStyle = '#d1c8d4'; ctx.font = '10px SoraJP, monospace'; ctx.fillText(w < 600 ? 'ターボ' : 'SHIFT / X  ·  ターボ / TURBO', pad, hudBottom + 19); }
+    if (!mobile) {
+      const turboKey = (out: CanvasRenderingContext2D) => {
+        out.textAlign = 'left'; out.fillStyle = '#d1c8d4'; out.font = '10px SoraJP, monospace';
+        out.fillText(w < 600 ? 'ターボ' : 'SHIFT / X  ·  ターボ / TURBO', pad, hudBottom + 19);
+      };
+      if (stamp) this.#turboKey.draw(ctx, sx, sy, '', 0, hudBottom - 7, 285, 54, turboKey);
+      else turboKey(ctx);
+    }
     // Driving model: the car's damage by zone, and the wreck banner.
     if (car.zones && car.damage !== undefined) {
       const [front, rear, left, right] = car.zones;
-      drawDamageGauge(ctx, pad, hudBottom - (mobile ? 34 : 44), { front, rear, left, right, total: car.damage }, this.#time, mobile);
+      // Leave a gap under the position digits in portrait, above the boost label.
+      const gaugeY = mobile && illustrated ? 81 : hudBottom - (mobile ? 34 : 44);
+      const total = car.damage;
+      const gauge = (out: CanvasRenderingContext2D) =>
+        drawDamageGauge(out, pad, gaugeY, { front, rear, left, right, total }, this.#time, mobile);
+      if (stamp) {
+        const key = `${front}/${rear}/${left}/${right}/${total}/${damageFlash(total, this.#time)}`;
+        this.#damage.draw(ctx, sx, sy, key, 0, gaugeY - 46, 260, 68, gauge);
+      } else gauge(ctx);
       if (car.dnf) drawWreckBanner(ctx, w, h);
       else if (car.finishTick === null) drawRecoveryBanner(ctx, w, h, Math.abs(car.heading ?? 0) > WRONG_WAY, car.recovery, this.#time);
     }
     // Driving model: the cars either side and the time to them, a place won or lost, the final lap and a story goal.
     const feed = options.feed;
     if (feed) {
-      drawMoved(ctx, pad + (mobile ? 55 : 100), mobile ? 40 : 62, feed, mobile);
-      drawGaps(ctx, pad, mobile ? 126 : 112, feed, mobile);
+      drawMoved(ctx, pad + (mobile ? 55 : compact ? 76 : 100), mobile ? 40 : compact ? 53 : 62, feed, mobile);
+      if (stamp && (feed.ahead || feed.behind)) {
+        this.#gaps.draw(ctx, sx, sy, gapStampKey(feed), 0, 64, 258, 72, out => drawGaps(out, pad, 96, feed, false));
+      } else drawGaps(ctx, pad, mobile ? 126 : compact ? 96 : 112, feed, mobile);
       // On a phone the goal is one line in the top band, under the lap clock and right of the damage gauge, leaving the
       // road ahead clear.
       if (mobile) { const left = pad + 86, right = w - pad; drawGoal(ctx, (left + right) / 2, 76, 'center', feed, true, right - left, true); }
@@ -801,10 +937,14 @@ export class RaceRenderer {
     const mapX = w - pad - (mobile ? 30 : 85), mapY = mobile ? 144 : 39, mapH = mobile ? 60 : 100;
     // A dark keyline under the light stroke and a dark ring around each dot
     // keep the map legible over bright sunrise skies and pale clouds.
-    ctx.beginPath();
-    ctx.moveTo(mapX + 20, mapY + mapH); ctx.bezierCurveTo(mapX - 32, mapY + 70, mapX + 86, mapY + 30, mapX + 20, mapY);
-    ctx.strokeStyle = 'rgba(20,14,30,.55)'; ctx.lineWidth = 4; ctx.stroke();
-    ctx.strokeStyle = 'rgba(246,238,251,.35)'; ctx.lineWidth = 2; ctx.stroke();
+    const ribbon = (ctx: CanvasRenderingContext2D) => {
+      ctx.beginPath();
+      ctx.moveTo(mapX + 20, mapY + mapH); ctx.bezierCurveTo(mapX - 32, mapY + 70, mapX + 86, mapY + 30, mapX + 20, mapY);
+      ctx.strokeStyle = 'rgba(20,14,30,.55)'; ctx.lineWidth = 4; ctx.stroke();
+      ctx.strokeStyle = 'rgba(246,238,251,.35)'; ctx.lineWidth = 2; ctx.stroke();
+    };
+    if (stamp) this.#ribbon.draw(ctx, sx, sy, '', mapX - 54, mapY - 22, 164, mapH + 44, ribbon);
+    else ribbon(ctx);
     for (const other of state.cars) {
       const t = Math.min(1, Math.max(0, modulo(other.progress, lapMm) / lapMm));
       const mx = mapX + 20 + Math.sin(t * Math.PI * 2) * 15, my = mapY + mapH * (1 - t);

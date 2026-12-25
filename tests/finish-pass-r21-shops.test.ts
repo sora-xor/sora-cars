@@ -162,7 +162,10 @@ test('round twenty-one shops: the material lights the painting by its own light 
   // The race waits for the atlas (loaded or failed) before it warms up, so no ground floor is a hole at GO.
   assert.ok(materials.includes('const night = new Promise<void>(resolve => { settle = resolve; });'));
   assert.ok(materials.includes('material.userData.ready = Promise.all([night, dayReady]).then(() => undefined);'));
-  assert.ok(index.includes('return Promise.all([this.materials.shop.userData.ready as Promise<void> | undefined, this.people.ready()]).then(() => undefined);'));
+  const ready = index.match(/artReady\(\): Promise<void> \{[\s\S]*?\n  \}/)?.[0] ?? '';
+  assert.ok(ready.includes('return Promise.all(art).then(() => undefined);'));
+  assert.ok(ready.includes('const art = [this.materials.shop.userData.ready as Promise<void> | undefined, this.people.ready()];'));
+  assert.ok(ready.includes('art.push(this.materials.forecourt.userData.ready)'));
   assert.ok(world.includes('this.architectureAmbient.apply([...this.buildings, ...this.apartments]), this.periodCity.artReady()]).then(async ([assets, props]) => {'));
   assert.ok(index.includes('const real = isRealPicture(), paintedFailed = shopTilesFailed.value && !real;'));
   assert.ok(index.includes('if (paintedFailed && shopArt.value > 0) { shopArtSetAside = shopArt.value; shopArt.value = 0;'));
@@ -184,7 +187,10 @@ test('round twenty-one shops: enamel and painted wall signs are marked, and keep
   // Round 26 (CITY) marks two more painted faces in the real picture only (the A-board, a shed's lettering), each behind
   // isRealPicture() on its own line: the pixel and clean pictures still mark these three.
   const marks = buildings.split('\n').filter(line => line.includes('b.colour.copy(ENAMEL_SIGN);'));
-  assert.equal(marks.filter(line => !line.includes('isRealPicture()')).length, 3, 'the tin strips, the tin board and the painted flank advertisement');
+  // The pachinko hall's board is a fourth unguarded line, but its panel exists in the real picture only.
+  const hall = '  const fitted = isRealPicture() && pachinkoEntrance(lot);\n  const panel = fitted ? hallBoard(b, lot, ground, h + 2.2, detail === 2) : null;\n';
+  assert.ok(buildings.includes(hall) && buildings.includes('  if (panel) {\n    b.colour.copy(ENAMEL_SIGN);\n'), 'the pachinko board is marked in the real picture only');
+  assert.equal(marks.filter(line => !line.includes('isRealPicture()')).length, 3 + 1, 'the tin strips, the tin board and the painted flank advertisement, then the pachinko board');
   assert.equal(marks.filter(line => line.includes('if (isRealPicture()) b.colour.copy(ENAMEL_SIGN);')).length, 2, 'the real picture\'s A-board and shed lettering');
   assert.ok(index.includes('set enamelGlow(value: number) { enamelSignGlow.value = Math.max(0, value); }'));
   // A low shed's flank carries marked strips; a fascia board, a lit box, is not marked.

@@ -1,7 +1,10 @@
 import * as THREE from 'three';
 import type { TreeBatch } from './tree-batch';
-import { releaseRealLocalProbe, useRealLocalProbe, type RealLocalProbe } from './real/frame';
+import type { UnderstoryField } from './undergrowth';
+import type { BlockSurfaces } from './period-city/block-surfaces';
+import { releaseRealLocalProbe, useRealLocalProbe, type RealLocalProbe, type RealFrame } from './real/frame';
 import { isRealPicture } from './graphics';
+import { RearView } from './real/rear-view';
 import { realOptions } from './real/options';
 
 /** The real picture's probe cadence (real/pass.ts registers `pipeline.probeEvery`); other pictures ignore it. */
@@ -11,6 +14,10 @@ const pipelineValues = realOptions('pipeline', {}) as Partial<Record<'probeEvery
 const REST_REACH = 0.75;
 
 export interface LocalReflectionOptions {
+  /** Reuse the street buffers with the reflection camera's own visibility. */
+  surfaces?: () => BlockSurfaces;
+  street?: () => Pick<import('./period-city').PeriodCity, 'beginTrees' | 'endTrees'>;
+  forest?: Pick<import('./forest-mass').ForestMass, 'beginView' | 'endView'>;
   /** 128 resolves nearby architecture at the cars' authored paint/glass roughness. */
   resolution?: 128 | 256;
   /** Minimum travel before another six-face capture begins. */
@@ -38,7 +45,10 @@ export interface LocalCarReflections {
    * Round 27 (CARS): `sky` (the real picture's; undefined in the others) moves on whenever the real sky's light changes
    * in place (a rebuild swapped in, its cross-fade over): a capture begins again at once, the last one bound meanwhile.
    */
-  update(scene: THREE.Scene, cars: readonly THREE.Object3D[], position: THREE.Vector3, time: number, trees?: TreeBatch, giWorld?: number, sky?: number): LocalReflectionUpdate;
+  update(scene: THREE.Scene, cars: readonly THREE.Object3D[], position: THREE.Vector3, time: number, trees?: TreeBatch,
+    giWorld?: number, sky?: number, cover?: UnderstoryField): LocalReflectionUpdate;
+  /** Single rearward traffic view for the driver's lenses, with the same state isolation as a cube face. */
+  rear(scene: THREE.Scene, frame: RealFrame, seconds: number, rainViewport: THREE.Vector2, trees?: TreeBatch): THREE.Texture | null;
   /** Discard the old location after changing courses, without reallocating targets. */
   invalidate(): void;
   /**
@@ -53,6 +63,17 @@ export interface LocalCarReflections {
 interface MaterialBinding {
   map: THREE.Texture | null;
   rotation: THREE.Euler;
+  active: boolean;
+}
+
+// These three scene-root rows have fixed local bounds. The cloth moves
+// at most 31 mm inside the allowance below. Rails already select a range
+// for each lens in their own onBeforeRender hook.
+const roadside = new Set(['Instanced street lamps', '沿道放送 / SORA', 'SORA Motor Club • roadside banners']);
+
+function visibleBranch(object: THREE.Object3D): boolean {
+  for (let node: THREE.Object3D | null = object; node; node = node.parent) if (!node.visible) return false;
+  return true;
 }
 
 /** A small, amortized HDR probe for the nearby cars. The scene itself continues
@@ -60,6 +81,57 @@ interface MaterialBinding {
  * back into this capture. PMREM is generated only after all six faces exist.
  */
 export function createLocalCarReflections(renderer: THREE.WebGLRenderer, options: LocalReflectionOptions = {}): LocalCarReflections {
+  const rear = new RearView();
+  const rows: THREE.InstancedMesh[] = [], counts: number[] = [];
+  const clip = new THREE.Matrix4(), instance = new THREE.Matrix4(), bounds = new THREE.Sphere(), view = new THREE.Frustum();
+
+  // A street row can stretch for hundreds of metres. Each face only needs
+  // the prefix through the last intersecting instance. Keep the exact slot
+  // order, per-instance attributes and full bounds used for draw sorting.
+  function trimRows(scene: THREE.Scene, lens: THREE.Camera): void {
+    if (scene.matrixWorldAutoUpdate) return; // the renderer still has to place these objects
+    for (let i = 0; i < rows.length; i++) {
+      const row = rows[i]!;
+      if (row.parent !== scene || !row.visible || !row.layers.test(lens.layers) || row.children.length ||
+          row.onBeforeRender !== THREE.Object3D.prototype.onBeforeRender || !row.count) continue;
+      if (!row.boundingSphere) row.computeBoundingSphere();
+      const sphere = row.geometry.boundingSphere;
+      if (!sphere) continue;
+      clip.multiplyMatrices(lens.projectionMatrix, lens.matrixWorldInverse).multiply(row.matrixWorld);
+      view.setFromProjectionMatrix(clip, lens.coordinateSystem, lens.reversedDepth);
+      let end = row.count;
+      while (end) {
+        row.getMatrixAt(end - 1, instance);
+        bounds.copy(sphere);
+        bounds.radius += .06;
+        if (view.intersectsSphere(bounds.applyMatrix4(instance))) break;
+        end--;
+      }
+      if (end === row.count) continue;
+      counts[i] = row.count;
+      row.count = end;
+      if (!end) row.visible = false;
+    }
+  }
+  function drawCapture(scene: THREE.Scene, camera: THREE.Camera): void {
+    const blocks = options.surfaces?.();
+    try {
+      blocks?.begin(scene, camera);
+      trimRows(scene, camera);
+      options.forest?.beginView(scene, camera);
+      options.street?.().beginTrees(camera);
+      renderer.render(scene, camera);
+    } finally {
+      options.forest?.endView();
+      options.street?.().endTrees();
+      for (let i = 0; i < counts.length; i++) if (counts[i]) {
+        rows[i]!.count = counts[i]!;
+        rows[i]!.visible = true;
+      }
+      counts.length = 0;
+      blocks?.end(scene);
+    }
+  }
   const resolution = options.resolution ?? 128;
   const updateDistanceSq = (options.updateDistance ?? 2.5) ** 2;
   const interval = options.updateInterval ?? 0.5;
@@ -90,7 +162,8 @@ export function createLocalCarReflections(renderer: THREE.WebGLRenderer, options
    */
   let sourceSky: number | undefined;
   /** The scene's LODs, gathered once per six-face capture rather than by walking the whole scene every face. */
-  let captureLods: THREE.LOD[] = [];
+  const captureLods: THREE.LOD[] = [];
+  const lodAuto: (boolean | undefined)[] = [], levels: boolean[] = [], visibility: boolean[] = [];
   const capturedPosition = new THREE.Vector3(Infinity, Infinity, Infinity);
   const publishedPosition = new THREE.Vector3(Infinity, Infinity, Infinity);
   const worldPosition = new THREE.Vector3();
@@ -105,7 +178,7 @@ export function createLocalCarReflections(renderer: THREE.WebGLRenderer, options
       if (!(object instanceof THREE.Mesh)) return;
       for (const material of Array.isArray(object.material) ? object.material : [object.material]) {
         if (!(material instanceof THREE.MeshStandardMaterial)) continue;
-        if (/^(Primary|Secondary|Windows|Paint [12]|Glass|Rim|Chrome)/.test(material.name)
+        if (/^(Primary|Secondary|Windows|Paint [12]|Glass|Rim|Chrome|Mirror)/.test(material.name)
           || /^Coupe (paint|shade|accent|alloy|chrome|glass)$/.test(object.name)) found.add(material);
       }
     });
@@ -120,14 +193,19 @@ export function createLocalCarReflections(renderer: THREE.WebGLRenderer, options
     material.needsUpdate = true;
   }
 
+  function releaseInactive(binding: MaterialBinding, material: THREE.MeshStandardMaterial): void {
+    if (binding.active) binding.active = false;
+    else { restoreMaterial(material, binding); bindings.delete(material); }
+  }
+
   function bindCars(cars: readonly THREE.Object3D[]): void {
-    const active = new Set<THREE.MeshStandardMaterial>();
     if (filtered && Number.isFinite(publishedPosition.x)) for (const car of cars) {
       car.getWorldPosition(worldPosition);
       if (worldPosition.distanceToSquared(publishedPosition) > influenceRadiusSq) continue;
       for (const material of carMaterials(car)) {
-        active.add(material);
-        if (!bindings.has(material)) bindings.set(material, { map: material.envMap, rotation: material.envMapRotation.clone() });
+        const binding = bindings.get(material);
+        if (binding) binding.active = true;
+        else bindings.set(material, { map: material.envMap, rotation: material.envMapRotation.clone(), active: true });
         if (material.envMap === filtered.texture) continue;
         material.envMap = filtered.texture;
         // Captured directions are already in world space, unlike the rotated source HDR.
@@ -135,9 +213,7 @@ export function createLocalCarReflections(renderer: THREE.WebGLRenderer, options
         material.needsUpdate = true;
       }
     }
-    for (const [material, binding] of bindings) if (!active.has(material)) {
-      restoreMaterial(material, binding); bindings.delete(material);
-    }
+    bindings.forEach(releaseInactive);
   }
 
   function withCaptureState(scene: THREE.Scene, cars: readonly THREE.Object3D[], operation: () => void,
@@ -153,17 +229,23 @@ export function createLocalCarReflections(renderer: THREE.WebGLRenderer, options
       shadowAuto: renderer.shadowMap.autoUpdate,
       shadowNeeds: renderer.shadowMap.needsUpdate, backgroundIntensity: scene.backgroundIntensity,
     };
-    const visibility = cars.map(car => car.visible);
-    const lods: [THREE.LOD, boolean, boolean[]][] = [];
+    for (let i = 0; i < cars.length; i++) visibility[i] = cars[i]!.visible;
+    let levelCount = 0;
     // Select one authored LOD even for trees outside the beauty camera's view.
     // Never call LOD.update(): its cached current level belongs to that camera.
-    for (const object of lodSources) {
-      if (object.parent === null) continue;
-      lods.push([object, object.autoUpdate, object.levels.map(level => level.object.visible)]);
+    for (let i = 0; i < lodSources.length; i++) {
+      const object = lodSources[i]!;
+      // Check each face, after any enclosing LOD has selected its level.
+      // A hazard can return to the scenery window during one capture.
+      if (object.parent === null || !visibleBranch(object)) { lodAuto[i] = undefined; continue; }
+      lodAuto[i] = object.autoUpdate;
       object.autoUpdate = false;
       object.getWorldPosition(worldPosition);
       const chosen = object.getObjectForDistance(worldPosition.distanceTo(capturedPosition));
-      for (const level of object.levels) level.object.visible = level.object === chosen;
+      for (const level of object.levels) {
+        levels[levelCount++] = level.object.visible;
+        level.object.visible = level.object === chosen;
+      }
     }
     try {
       for (const car of cars) car.visible = false;
@@ -177,10 +259,13 @@ export function createLocalCarReflections(renderer: THREE.WebGLRenderer, options
       scene.backgroundIntensity = scene.environmentIntensity;
       operation();
     } finally {
-      cars.forEach((car, index) => { car.visible = visibility[index]!; });
-      for (const [lod, autoUpdate, visible] of lods) {
-        lod.autoUpdate = autoUpdate;
-        lod.levels.forEach((level, index) => { level.object.visible = visible[index]!; });
+      for (let i = 0; i < cars.length; i++) cars[i]!.visible = visibility[i]!;
+      levelCount = 0;
+      for (let i = 0; i < lodSources.length; i++) {
+        const lod = lodSources[i]!;
+        if (lodAuto[i] === undefined) continue;
+        lod.autoUpdate = lodAuto[i]!;
+        for (const level of lod.levels) level.object.visible = levels[levelCount++]!;
       }
       scene.backgroundIntensity = state.backgroundIntensity;
       renderer.setRenderTarget(target, cubeFace, mip);
@@ -194,6 +279,7 @@ export function createLocalCarReflections(renderer: THREE.WebGLRenderer, options
   }
 
   function invalidate(): void {
+    rear.invalidate();
     face = -1; lastStart = -Infinity;
     publishedPosition.set(Infinity, Infinity, Infinity);
     for (const [material, binding] of bindings) restoreMaterial(material, binding);
@@ -237,7 +323,7 @@ export function createLocalCarReflections(renderer: THREE.WebGLRenderer, options
       });
       await Promise.all(pending);
     },
-    update(scene, cars, position, time, trees, giWorld = 1, sky) {
+    update(scene, cars, position, time, trees, giWorld = 1, sky, cover) {
       const result = (stage: LocalReflectionUpdate['stage'], renderedFace = -1): LocalReflectionUpdate =>
         ({ stage, face: renderedFace, ready: Number.isFinite(publishedPosition.x), generations });
       if (disposed || !Number.isFinite(position.lengthSq()) || !Number.isFinite(time)) return result('idle');
@@ -250,15 +336,25 @@ export function createLocalCarReflections(renderer: THREE.WebGLRenderer, options
         || time - lastStart >= interval || publishedPosition.distanceToSquared(position) >= updateDistanceSq)) {
         capturedPosition.copy(position); camera.position.copy(position); camera.updateMatrixWorld(true);
         lastStart = time; face = 0; captureCalls = 0;
-        captureLods = [];
+        captureLods.length = rows.length = 0;
         // Not inside the cars (hidden while a face is drawn) nor the tree batch's source trees (nothing in them draws:
         // the batch places its own instances for each face), which hold most of the scene's LODs.
         const skipped = new Set<THREE.Object3D>(cars);
-        const gather = (object: THREE.Object3D) => {
-          if (object instanceof THREE.LOD) captureLods.push(object);
-          for (const child of object.children) if (!skipped.has(child) && !trees?.holdsOnlySources(child)) gather(child);
+        const gather = (child: THREE.Object3D) => {
+          if (skipped.has(child) || trees?.holdsOnlySources(child)) return;
+          if (child instanceof THREE.LOD) captureLods.push(child);
+          // Skip leaf meshes without a prototype walk. Keep hidden branches
+          // in the list in case they become visible during the capture.
+          const children = child.children;
+          for (let i = 0; i < children.length; i++) {
+            const node = children[i]!;
+            if (node.children.length || (node as THREE.LOD).isLOD) gather(node);
+          }
         };
-        gather(scene);
+        for (const root of scene.children) {
+          if (root instanceof THREE.InstancedMesh && roadside.has(root.name)) rows.push(root);
+          if (root.children.length || (root as THREE.LOD).isLOD) gather(root);
+        }
       }
       // The real picture renders a face (or filters) on every `probeEvery`-th call of a capture: the probe's face render,
       // its capture state and the filter were 2.9 ms of CPU a frame while driving (output/r26/perf/pipe-cpu-h.txt); fast
@@ -279,11 +375,27 @@ export function createLocalCarReflections(renderer: THREE.WebGLRenderer, options
         renderer.setRenderTarget(cube, renderedFace, 0);
         renderer.setViewport(0, 0, resolution, resolution);
         const faceCamera = camera.children[renderedFace] as THREE.PerspectiveCamera;
-        const draw = () => renderer.render(scene, faceCamera);
+        const renderFace = () => drawCapture(scene, faceCamera);
+        const draw = cover ? () => cover.renderReflectionFace(faceCamera, renderFace) : renderFace;
         if (trees) trees.renderReflectionFace(faceCamera, draw); else draw();
       }, captureLods);
       face++;
       return result('capture', renderedFace);
+    },
+    rear(scene, frame, seconds, rainViewport, trees) {
+      if (disposed) return null;
+      return rear.prepare(frame, seconds, (camera, target, car) => {
+        withCaptureState(scene, [car], () => {
+          renderer.setRenderTarget(target);
+          const draw = () => drawCapture(scene, camera);
+          // Rain and tyre droplets use the same viewport to conserve the
+          // energy of subpixel streaks. Restore it for the main camera.
+          const { x, y } = rainViewport;
+          rainViewport.set(target.width, target.height);
+          try { if (trees) trees.renderReflectionFace(camera, draw); else draw(); }
+          finally { rainViewport.set(x, y); }
+        }, captureLods);
+      });
     },
     invalidate,
     warm(scene, cars, compile) {
@@ -305,7 +417,7 @@ export function createLocalCarReflections(renderer: THREE.WebGLRenderer, options
     },
     dispose() {
       if (disposed) return;
-      invalidate(); disposed = true; releaseRealLocalProbe(probeSource); cube.dispose(); filtered?.dispose(); pmrem.dispose();
+      invalidate(); disposed = true; releaseRealLocalProbe(probeSource); cube.dispose(); rear.dispose(); filtered?.dispose(); pmrem.dispose();
       sourceScene = null; sourceEnvironment = null;
     },
   };

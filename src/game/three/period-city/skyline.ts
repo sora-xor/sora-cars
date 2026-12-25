@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { FarLand, type FarLandPlan } from './far-land';
 import { CityMeshBuilder } from './geometry';
+import { TokyoRoofs } from './tokyo-roofs';
 import { ARCADE_ROADS, arcadeFramePoint } from '../../arcade-geography';
 import { hashInts, seeded, type PeriodCityCourse, type PeriodRealTowers } from './layout';
 import { isRealPicture } from '../graphics';
@@ -16,15 +17,37 @@ import { realCity, realSkyline, realSkylineAir } from '../real/city';
  * meets the far plane or the fog.
  */
 const PLACE = 520;
+// A few kilometres of low and middle roofs sit between the open parks and
+// the distant towers. Keep their angular size in the same compressed space.
+const ROOF_RADIUS = PLACE - 42, ROOF_SCALE = ROOF_RADIUS / 3200;
 const METRES_PER_DEGREE_NORTH = 110574;
 type Builder = CityMeshBuilder;
 type Random = () => number;
-interface Landmark { readonly lat: number; readonly lon: number; readonly build: (b: Builder, random: Random) => void }
+type Build = (b: Builder, random: Random, offices?: TokyoRoofs, site?: PeriodDistant) => void;
+interface Landmark { readonly lat: number; readonly lon: number; readonly build: Build }
+
+/** A continuous silhouette below the individually located Tokyo landmarks.
+ * The blocks and rooftop plant rooms are estimates, stable in compass space.
+ * The lower edge extends below the visible ground, even across a moat. */
+function tokyoRoofs(): THREE.BufferGeometry {
+  const b = new CityMeshBuilder(0, 0), random = seeded(1986), count = 480;
+  const half = ROOF_RADIUS * Math.tan(Math.PI / count) + .02;
+  for (let i = 0; i < count; i++) {
+    const yaw = i * Math.PI * 2 / count;
+    b.frame(Math.sin(yaw) * ROOF_RADIUS, 0, Math.cos(yaw) * ROOF_RADIUS, yaw);
+    const h = (14 + Math.floor(random() * 7) * 3.6) * ROOF_SCALE;
+    b.colour.set('#aa9f98').multiplyScalar(.56 + random() * .38);
+    b.front('wall', -half, half, -120, h, 0, -1);
+    if (random() < .57) b.front('wall', -half * .6, half * .18, h, h + .86, 0, -1);
+  }
+  return b.finish().get('wall')!;
+}
 
 /** A plain slab tower: two paints for form, lit floor runs, red aviation lights. */
 function tower(w: number, d: number, h: number, paint: string, crown: 'flat' | 'step' | 'mast' = 'flat', lit = .45) {
-  return (b: Builder, random: Random) => {
+  return (b: Builder, random: Random, offices?: TokyoRoofs, site?: PeriodDistant) => {
     const c = new THREE.Color(paint);
+    if (offices && site) return offices.add(site, b, w, d, h, c, crown);
     b.colour.copy(c); b.front('wall', -w / 2, w / 2, 0, h, -d / 2, -1); b.front('wall', -w / 2, w / 2, 0, h, d / 2, 1);
     b.colour.copy(c).multiplyScalar(.78); b.side('wall', -w / 2, -d / 2, d / 2, 0, h, -1); b.side('wall', w / 2, -d / 2, d / 2, 0, h, 1);
     b.colour.copy(c).multiplyScalar(.6); b.flat('wall', -w / 2, w / 2, -d / 2, d / 2, h);
@@ -103,16 +126,16 @@ function tokyoTower(b: Builder): void {
 }
 
 /** Akasaka Prince (1982): the white folded fan of guest rooms. */
-function akasakaPrince(b: Builder, random: Random): void {
+function akasakaPrince(b: Builder, random: Random, offices?: TokyoRoofs, site?: PeriodDistant): void {
   for (let fold = -2; fold <= 2; fold++) {
     b.frame(fold * 13, 0, Math.abs(fold) * 6, fold * .32);
-    tower(13, 18, 138, '#e7e4dc', fold === 0 ? 'step' : 'flat', .55)(b, random);
+    tower(13, 18, 138, '#e7e4dc', fold === 0 ? 'step' : 'flat', .55)(b, random, offices, site);
   }
   b.frame(0, 0, 0, 0);
 }
 /** Hotel New Otani (1964): a Y of wings under the round, blue-lit sky lounge. */
-function newOtani(b: Builder, random: Random): void {
-  for (const angle of [0, 2.09, 4.19]) { b.frame(Math.sin(angle) * 18, 0, Math.cos(angle) * 18, angle); tower(16, 36, 70, '#dcd6c8', 'flat', .5)(b, random); }
+function newOtani(b: Builder, random: Random, offices?: TokyoRoofs, site?: PeriodDistant): void {
+  for (const angle of [0, 2.09, 4.19]) { b.frame(Math.sin(angle) * 18, 0, Math.cos(angle) * 18, angle); tower(16, 36, 70, '#dcd6c8', 'flat', .5)(b, random, offices, site); }
   b.frame(0, 0, 0, 0);
   b.colour.set('#bfc4c8'); b.cylinder('wall', 0, 70, 0, 14, 7, 18);
   b.colour.setRGB(.5, .9, 2.6); b.cylinder('lamp', 0, 72, 0, 14.3, 3, 18, false);
@@ -219,7 +242,7 @@ export function massif(height: number, radius: number, snowLine: number, body: s
 }
 /** Something far off at fixed render coordinates (Arcade courses have no real origin). */
 export interface PeriodDistant {
-  readonly x: number; readonly z: number; readonly build: (b: Builder, random: Random) => void;
+  readonly x: number; readonly z: number; readonly build: Build;
   /** Ground elevation under it, in the route's metres (Tokyo's city stands near 10 m). */
   readonly y?: number;
   /** Hidden within this many metres, where the full landmark model stands instead. */
@@ -380,10 +403,11 @@ export function realCityTowers(course: PeriodCityCourse, plan: PeriodRealTowers)
     if (!towers.length) continue;
     k++;
     const ground = nearest(cx, cz).y;
-    items.push({ x: cx, z: cz, y: ground, name: 'real-city-towers', build: (b, r) => {
+    items.push({ x: cx, z: cz, y: ground, name: 'real-city-towers', build: (b, r, offices, site) => {
       for (const tower of towers) {
         b.frame(tower.x - cx, 0, tower.z - cz, tower.yaw);
-        cityTower(tower.w, tower.d, tower.storeys, tower.paint, tower.crown, tower.sign)(b, r);
+        if (offices && site) offices.add(site, b, tower.w, tower.d, 6 + 3.8 * (tower.storeys - 1), tower.paint, 'flat', tower.sign);
+        else cityTower(tower.w, tower.d, tower.storeys, tower.paint, tower.crown, tower.sign)(b, r);
       }
       b.frame(0, 0, 0, 0);
     } });
@@ -400,6 +424,8 @@ export const skylineWindowGain = { value: .6 };
 /** Distant landmark silhouettes for a course whose origin is a real place. */
 export class PeriodSkyline {
   readonly group = new THREE.Group();
+  private readonly roofs?: THREE.Mesh;
+  private readonly offices?: ReturnType<TokyoRoofs['build']>;
   private readonly towers: { readonly mesh: THREE.Group; readonly x: number; readonly z: number; readonly y: number; readonly hideWithin: number }[] = [];
   private readonly land: FarLand | undefined;
   /** Round 26: the towers' lights as built, and built with the street plan's late floors (`late`), one set shown. */
@@ -417,8 +443,14 @@ export class PeriodSkyline {
     late: readonly [number, number] | null = null) {
     this.group.name = 'SORA period skyline (1986 landmarks)';
     this.silhouette.name = 'period-skyline-silhouettes'; this.lights.name = 'period-skyline-lights';
+    if (origin) {
+      this.roofs = new THREE.Mesh(tokyoRoofs(), this.silhouette);
+      this.roofs.name = 'Tokyo distant rooftops';
+      this.group.add(this.roofs);
+    }
     realSkylineAir(this.silhouette, isRealPicture()); // Compiled fogged from the course's warm-up on.
     const east = origin ? 111320 * Math.cos(origin.lat * Math.PI / 180) : 0;
+    const offices = origin && isRealPicture() ? new TokyoRoofs() : undefined;
     const items: PeriodDistant[] = [...(origin ? LANDMARKS.map(landmark => ({ build: landmark.build,
       x: -(landmark.lon - origin.lon) * east, z: (landmark.lat - origin.lat) * METRES_PER_DEGREE_NORTH })) : []), ...distant];
     const land = distant.find(item => item.land)?.land;
@@ -428,15 +460,18 @@ export class PeriodSkyline {
       if (item.land) return;
       const b = new CityMeshBuilder(0, 0);
       b.frame(0, 0, 0, 0);
-      item.build(b, seeded(hashInts(index, 1986)));
+      item.build(b, seeded(hashInts(index, 1986)), offices, item);
       const mesh = new THREE.Group();
       if (item.name) mesh.name = item.name;
       for (const [key, geometry] of b.finish()) {
         const part = new THREE.Mesh(geometry, key === 'lamp' ? this.lights : this.silhouette);
         mesh.add(part);
-        if (late && key === 'lamp') this.todayLamps.push(part);
+        if (late && !offices && key === 'lamp') this.todayLamps.push(part);
       }
-      if (late) {
+      if (!mesh.children.length) return;
+      // The combined offices change tenancy in the shader. The other
+      // Tokyo landmarks keep the same lamps at every occupancy.
+      if (late && !offices) {
         // Round 26, the real picture's city that works late: the same tower's lights built again with its late floors (from
         // the same stream; its walls are the same), shown in their place while realCity.lateRooms is on.
         const l = new CityMeshBuilder(0, 0);
@@ -448,6 +483,11 @@ export class PeriodSkyline {
       this.group.add(mesh);
       this.towers.push({ mesh, x: item.x, z: item.z, y: item.y ?? 10, hideWithin: item.hideWithin ?? 0 });
     });
+    if (offices && origin) {
+      const bridge = { x: (origin.lon - 139.75312) * east, z: (35.69587 - origin.lat) * METRES_PER_DEGREE_NORTH };
+      this.offices = offices.build(bridge, late);
+      this.group.add(this.offices.mesh);
+    }
   }
 
   /** Re-place every tower around the camera; daylight 0 night .. 1 sunrise. */
@@ -468,7 +508,11 @@ export class PeriodSkyline {
       for (const part of this.lateLamps) part.visible = late;
       for (const part of this.todayLamps) part.visible = !late;
     }
+    this.offices?.update(daylight, this.lights.color.r);
     this.land?.update(daylight);
+    // Only the lowest strip of the roof silhouette is needed beneath
+    // the modelled blocks across the park, where it seals the horizon.
+    this.roofs?.position.set(camera.x, camera.y + ((this.offices ? -14 : 10) - camera.y) * ROOF_SCALE, camera.z);
     for (const tower of this.towers) {
       const dx = tower.x - camera.x, dz = tower.z - camera.z, distance = Math.hypot(dx, dz);
       const scale = distance > PLACE ? PLACE / distance : 1;
@@ -481,6 +525,7 @@ export class PeriodSkyline {
 
   dispose(): void {
     this.group.traverse(object => { if (object instanceof THREE.Mesh) object.geometry.dispose(); });
+    this.offices?.mesh.material.dispose();
     this.silhouette.dispose(); this.lights.dispose(); this.land?.dispose();
   }
 }

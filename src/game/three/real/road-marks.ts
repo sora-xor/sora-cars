@@ -19,6 +19,7 @@
  * (road-furniture.ts). Nothing here runs per frame.
  */
 import { poseAt, type PeriodCityCourse, type PeriodDistrict } from '../period-city/layout';
+import { onMountainDeck } from '../period-city/fixtures';
 
 export type RoadSide = -1 | 1;
 /** The lane lettering, as drawn in the glyph atlas (road.ts), in this order. */
@@ -53,18 +54,26 @@ export interface RoadFurniture {
   readonly label?: string;
   /** A delineator's reflector colour: orange on the right of a one-way road, white elsewhere. */
   readonly orange?: boolean;
+  /** Shorter arrow boards over the rail on the one-way climb. */
+  readonly compact?: boolean;
 }
 export interface RoadPlanInput {
   readonly course: PeriodCityCourse;
+  /** Street route, for markings specific to the illustrated approaches. */
+  readonly route?: string;
   /** The period city's districts (null: a plain town everywhere). */
   readonly districtAt: ((p: number, side: RoadSide) => PeriodDistrict) | null;
   /** The zebra crossings' progress (road.ts setRealRoadCrossings). */
   readonly crossings: readonly number[];
-  /** The rivers and gorges the road bridges (PeriodCrossing): `half` the channel's half width along the road. */
-  readonly bridges: readonly { readonly p: number; readonly half?: number }[];
+  /** Mountain crossings give the deck length directly. Other crossings give the channel width. */
+  readonly bridges: readonly { readonly p: number; readonly half?: number; readonly mountainSpans?: number; readonly rail?: string }[];
   readonly oneWay: boolean;
   /** Whether the period city already stands a curve mirror at a hairpin here (its autumn stretches). */
   readonly cityMirrors?: (p: number) => boolean;
+  /** A site with its own guardrail, mirror and reflectors. */
+  readonly customFurniture?: (p: number, side: RoadSide) => boolean;
+  /** Fixed kana boards take priority over the repeated bend chevrons. */
+  readonly markers?: readonly { readonly p: number; readonly side: RoadSide }[];
 }
 export interface RoadPlan {
   readonly marks: readonly RoadMark[];
@@ -83,6 +92,15 @@ const TOWN: ReadonlySet<PeriodDistrict> = new Set(['kanda', 'residential', 'town
 const WILD: ReadonlySet<PeriodDistrict> = new Set(['forest', 'rural']);
 const SHOPPING: ReadonlySet<PeriodDistrict> = new Set(['kanda', 'town', 'onsen', 'nikko']);
 const LIDDED: ReadonlySet<PeriodDistrict> = new Set(['residential', 'town', 'onsen', 'nikko']);
+
+/** The paired ochre lines in the pond, shrine and castle paintings. These
+ * replace the random 192 m paint changes within each approach. The shader
+ * still clears the full crossing and leaves single-lane streets unmarked. */
+const DOUBLE_LINES: Readonly<Record<string, readonly [number, number]>> = {
+  'nara-1986': [1045, 1445],
+  'kyoto-1986': [5488, 6528],
+  'aizu-wakamatsu-1986': [3325, 4485],
+};
 
 /** A deterministic draw in [0, 1) from integers. */
 export function markHash(a: number, b: number, c = 0): number {
@@ -110,7 +128,10 @@ export function planRoadMarks(input: RoadPlanInput): RoadPlan {
     const l = district(p, 1), r = district(p, -1);
     return (WILD.has(l) && !TOWN.has(r)) || (WILD.has(r) && !TOWN.has(l));
   };
-  const bridges = input.bridges.map(b => [b.p - (b.half ?? 11) - 4, b.p + (b.half ?? 11) + 4] as const);
+  const bridges = input.bridges.map(b => {
+    const half = (b.half ?? 11) + (b.mountainSpans || b.rail === 'giboshi' ? 0 : 4);
+    return [b.p - half, b.p + half] as const;
+  });
   const onBridge = (p: number, margin = 0) => bridges.some(([a, b]) => apart(p, (a + b) / 2) < (b - a) / 2 + margin);
 
   // Corners: the peaks of the turn over 30 m on a 5 m grid (as the period city finds its hairpins), one a turn (peaks
@@ -195,6 +216,7 @@ export function planRoadMarks(input: RoadPlanInput): RoadPlan {
   // The zone row.
   const buckets = Math.max(1, Math.min(8192, Math.ceil(end / MARK_BUCKET) + 1));
   const zones = new Uint8Array(buckets * 4);
+  const paired = !oneWay && input.route ? DOUBLE_LINES[input.route] : undefined;
   for (let k = 0; k < buckets; k++) {
     const p = (k + .5) * MARK_BUCKET;
     const mountain = mountainAt(p), cell = Math.floor(p / 192), h = markHash(cell, 17);
@@ -204,7 +226,7 @@ export function planRoadMarks(input: RoadPlanInput): RoadPlan {
         : h < .4 ? CENTRE.double : h < .75 ? CENTRE.single : h < .875 ? CENTRE.passLeft : CENTRE.passRight;
     }
     const width = poseAt(course, p).width;
-    zones[k * 4] = centre;
+    zones[k * 4] = paired && p >= paired[0] && p < paired[1] ? CENTRE.double : centre;
     zones[k * 4 + 1] = (SHOPPING.has(district(p, 1)) ? 1 : 0) | (SHOPPING.has(district(p, -1)) ? 2 : 0);
     zones[k * 4 + 2] = mountain || onBridge(p) && corners.some(c => c.kind !== 'corner') ? 1 : 0;
     zones[k * 4 + 3] = width < 5.2 ? (LIDDED.has(district(p, 1)) ? 1 : 0) | (LIDDED.has(district(p, -1)) ? 2 : 0) : 0;
@@ -215,27 +237,37 @@ export function planRoadMarks(input: RoadPlanInput): RoadPlan {
   for (const m of marks) if (m.word === WORD.bus) furniture.push({ kind: 'bus-stop', p: m.p + m.travel * (BUS_BOX.to - 1.5), side: m.side, travel: m.travel });
   // Delineators on the guard rail of the mountain roads: every 20 m, 10 m through the bends.
   for (let p = Math.ceil((start + 5) / 10) * 10; p < end - 5; p += 10) {
-    if (!mountainAt(p) || (Math.abs(turnAt(p)) < .3 && (p / 10) % 2)) continue;
+    if (!mountainAt(p) || onMountainDeck(input.bridges, p) || (Math.abs(turnAt(p)) < .3 && (p / 10) % 2)) continue;
     for (const side of [-1, 1] as RoadSide[]) furniture.push({ kind: 'delineator', p, side, travel: oneWay ? 1 : side, orange: oneWay && side < 0 });
   }
   // Chevrons round the outside of the mountain bends; a curve mirror at the hairpin's peak where the city has none.
   for (const c of corners) {
     if (c.kind === 'corner' || Math.abs(c.turn) < 1) continue;
     const side: RoadSide = c.turn > 0 ? -1 : 1;
-    // Every 5 m round the outside, clear of the period city's mirror at the peak; on a two-way road the approach's half
-    // for each direction.
-    const offsets = oneWay ? [[-20, 1], [-15, 1], [-10, 1], [-5, 1], [5, 1], [10, 1], [15, 1]]
+    // The numbered Iroha bends already carry a kana board, mirror and reflectors.
+    // Leave room around them, with two direction boards visible on the approach.
+    const iroha = input.route === 'irohazaka-1986' && oneWay;
+    const offsets = iroha ? [[-15, 1], [-5, 1], [10, 1]]
+      : oneWay ? [[-20, 1], [-15, 1], [-10, 1], [-5, 1], [5, 1], [10, 1], [15, 1]]
       : [[-22, 1], [-17, 1], [-12, 1], [-6, 1], [6, -1], [12, -1], [17, -1], [22, -1]];
-    for (const [d, travel] of offsets) if (inside(c.p + d!)) furniture.push({ kind: 'chevron', p: c.p + d!, side, travel: travel as RoadSide });
+    for (const [d, travel] of offsets) if (inside(c.p + d!)) {
+      const at = c.p + d!;
+      const board = input.markers?.find(m => m.side === side && apart(m.p, at) < (iroha ? 3 : .8));
+      if (iroha && board) continue;
+      furniture.push({ kind: 'chevron', p: board ? board.p + 1 : at, side, travel: travel as RoadSide, ...(iroha ? { compact: true } : {}) });
+    }
     if (c.kind === 'hairpin' && !input.cityMirrors?.(c.p)) furniture.push({ kind: 'mirror', p: c.p, side, travel: 1 });
   }
   // Kilometre posts every 100 m on the left, the figure counted from the course's start (200 m past 128 posts).
   const step = (end - start) / 100 > 128 ? 200 : 100;
   for (let p = Math.ceil((start + 50) / step) * step; p < end - 20; p += step) {
     if (onBridge(p, 5) || nearCrossing(p, 12) || nearCorner(p, 10) || marks.some(m => m.word === WORD.bus && apart(m.p, p) < 25)) continue;
-    furniture.push({ kind: 'km-post', p, side: 1, travel: 1, label: (p / 1000).toFixed(1) });
+    // The 16 m shopping lamps share every fourth hundred-metre station.
+    const at = p % 16 === 0 && SHOPPING.has(district(p, 1)) ? p + .7 : p;
+    furniture.push({ kind: 'km-post', p: at, side: 1, travel: 1, label: (p / 1000).toFixed(1) });
   }
-  return { marks, zones, buckets, furniture, bridges, corners };
+  const custom = input.customFurniture;
+  return { marks, zones, buckets, furniture: custom ? furniture.filter(f => !custom(f.p, f.side)) : furniture, bridges, corners };
 }
 
 /**

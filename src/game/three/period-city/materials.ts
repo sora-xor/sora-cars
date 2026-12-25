@@ -1,9 +1,18 @@
+import { photoCourse } from '../real/photo-course';
+import { CAST_CONCRETE_GLSL } from '../real/cast-concrete';
 import * as THREE from 'three';
+import { INN_GUESTS, loadInnSheet } from '../real/inn-rooms';
+import { INN_GUEST_GLSL } from '../real/inn-guests';
+import { KUMIKO_GLSL, SHOP_STAMP_GLSL } from '../real/kumiko';
+import { WASHI_GLSL } from '../real/washi';
+import { graniteMaterial, steamMaterial } from './river-art';
+import { serviceFinish } from './forecourt-material';
+import { flowerMaterial } from './boughs';
 import { ManagedTextureLoader } from '../asset-texture-loader';
 import { scannedSurface } from '../surfaces';
 import { awningAtlas } from './awnings';
-import { neonAtlasTexture, signAtlas, VNEON_BOTTOM_V, VNEON_TOP_V } from './signs';
-import { HALL_BAY, type CityMaterialKey } from './geometry';
+import { BOX_REGION, neonAtlasTexture, signAtlas, VNEON_BOTTOM_V, VNEON_TOP_V } from './signs';
+import { GUEST_PRINT, HALL_BAY, PAPER_LIGHT, ROUND_LAMP, type CityMaterialKey } from './geometry';
 import { SHOP_TILE_GRID } from './shop-tiles';
 import { SHOP_ROOM_DECLARATIONS, SHOP_ROOM_TRACE, shopRoom, shopRoomDay, shopRoomFit } from './shop-rooms';
 import { shopPoolMaterial } from './shop-light';
@@ -12,6 +21,9 @@ import { MAPLE_LEAF_GLSL } from '../maple-leaf-glsl';
 import { decorateWorldGi, shareWorldGiUniforms, WORLD_GI_GLSL } from '../world-gi';
 import { isRealPicture } from '../graphics';
 import { realCityMaterials } from '../real/city';
+import { realLight } from '../real/light-state';
+import { TSUIJI_GLSL } from '../real/masonry';
+import { bannerClothShader } from '../real/banner-cloth';
 import { decorateRealLitter } from '../real/nature-litter';
 import { decorateRealWater } from '../real/nature-water';
 
@@ -51,6 +63,7 @@ const lamps = { value: 1 };
 const flood = { value: 0 };
 /** The render clock (seconds) for neon, chasing bulbs and waving banners. */
 const time = { value: 0 };
+export { time as periodCityClock };
 /** The night's sign and shop light (0 by day), which also lights the crowds. */
 export const cityNight = { value: 0 };
 /** The shops' and street lamps' light at street level, 0 by day to 1 at night (far-lights.ts). */
@@ -59,7 +72,7 @@ let neonMaterial: THREE.MeshStandardMaterial | undefined;
 export function setPeriodCityTime(seconds: number): void { time.value = seconds; }
 let signMaterial: THREE.MeshStandardMaterial | undefined;
 
-export function setPeriodCityLighting(upper: number, ground: number, gain: number, cool: number, signs: number, lampGain: number, floodlights = 0): void {
+export function setPeriodCityLighting(upper: number, ground: number, gain: number, cool: number, signs: number, lampGain: number, floodlights = 0, clothLight = .12): void {
   flood.value = Math.max(0, floodlights);
   // GFX-CITY-2: at dusk more of the upper floors come on, and brighter (windowLook.z).
   const [lit, liftGain] = windowDuskLift(upper, signs, windowLook.value.z);
@@ -71,7 +84,7 @@ export function setPeriodCityLighting(upper: number, ground: number, gain: numbe
   // distance; at full strength their pale grounds washed out to blank cream).
   if (signMaterial) signMaterial.emissiveIntensity = signs * .6;
   if (neonMaterial) neonMaterial.emissiveIntensity = signs * 1.6 + lampGain * .25;
-  bannerGlow.value = signs * .12; cityNight.value = Math.max(0, signs);
+  bannerGlow.value = signs * clothLight; cityNight.value = Math.max(0, signs);
   // Round 25: the shop fronts' light pools add nothing by day, so they are not drawn then (shop-light.ts).
   if (shared) shared.pool.visible = cityNight.value > 0;
 }
@@ -657,18 +670,119 @@ function sharpPrints(material: THREE.MeshStandardMaterial, key: string): void {
   material.customProgramCacheKey = () => key;
 }
 
+/** Washi lights from the story artwork. The ribbing follows a whole chōchin around its
+ * circumference. The same coordinates span a bay of the shoji, even behind the raised sash. */
+const PAPER_SHADE = /* glsl */ `
+  ${INN_GUEST_GLSL}
+  ${WASHI_GLSL}
+  ${KUMIKO_GLSL}
+  ${SHOP_STAMP_GLSL}
+  varying float vPaperStamp;
+  uniform float cityPaperNight;
+  vec3 paperLight(vec2 coord, vec3 lit, inout vec3 surface) {
+    if (coord.y < -${GUEST_PRINT - .5}) return innGuest(coord, lit, surface);
+    float kind = floor(-coord.y * .5 + .001);
+    bool roundPaper = kind == ${PAPER_LIGHT.chochin}.;
+    vec2 uv = vec2(coord.x - (roundPaper ? ${ROUND_LAMP}. : 0.), -coord.y - 2. * kind);
+    vec2 fw = fwidth(uv), offset = uv - .5;
+    float stamp = floor(vPaperStamp + .5), ink;
+    if (roundPaper || kind == ${PAPER_LIGHT.andon}.) {
+      // Keep the two facing SORA prints in the painted-inn batch. Only the
+      // unprinted paper lamps and the box lanterns bear the shop's own seal.
+      vec2 p = roundPaper ? vec2(fract(uv.x * 3. + .5) - .5, offset.y * 1.15) : offset;
+      vec2 width = roundPaper ? fw * vec2(3., 1.15) : fw;
+      float mon = shopStamp(p * 3.55, stamp, max(.005, 1.81 * max(width.x, width.y)));
+      float shade = washiSheet(vec2((roundPaper ? 2. : 1.) * uv.x, uv.y), fw * vec2(roundPaper ? 2. : 1., 1.));
+      float warmth = fract(stamp * .1743);
+      if (!roundPaper) {
+        // A recessed square of paper under blackened wood. The raised
+        // lip throws a soft shadow into the corners and across the top.
+        vec2 edge = min(uv, 1. - uv);
+        vec2 rail = smoothstep(vec2(.038,.049), vec2(.18,.21) + min(fw, .1), edge);
+        float reveal = .21 + .79 * rail.x * rail.y;
+        vec2 delta = offset - vec2(.11 * (warmth - .5), .084);
+        float bulb = 1. / (1. + 7. * dot(delta, delta));
+        mon = max(mon, woodCross(woodBars(uv, vec2(.061,.073), fw)));
+        lit *= shade * reveal * mix(vec3(.49,.27,.16), vec3(1.36,1.23,1.16), bulb);
+        surface *= shade;
+      } else if (vColor.g < vColor.r * .1) {
+        // The lacquer collars and the inn's printed belly use the same
+        // falloff. Compensate for color_fragment multiplying the lamp's
+        // vertex tint after this call, unlike the painted inn material.
+        float gain = vColor.r / 1.58;
+        float facing = abs(dot(normalize(vNormal), normalize(vViewPosition)));
+        lit = washiRed * washiBulb(uv.y, facing, clamp(cityPaperNight, 0., 1.)) * shade * gain;
+        surface = washiRed * .19 * shade * gain / max(vColor.rgb, vec3(.001));
+      } else {
+        // lampMaterial has already shaded the limb. The bulb sits just
+        // above the widest hoop and the paper doubles back at each cap.
+        float rise = offset.y - .062;
+        float core = 1. / (1. + 11.6 * rise * rise);
+        float tuck = 1.-.61*smoothstep(.31,.49,abs(offset.y));
+        vec3 centre = mix(vec3(1.12,.96,.76), vec3(1.25,1.39,1.61), warmth);
+        lit *= shade * tuck * mix(vec3(.18,.08,.044),centre,core)
+          * mix(.46,.85,clamp(cityPaperNight,0.,1.));
+        surface *= shade;
+      }
+      ink = mon * .977;
+    } else {
+      bool high = kind == ${PAPER_LIGHT.fanlight}.;
+      // A pair of sliding leaves below the transom. Some have finer
+      // uprights, some a low horizontal division, some square muntins.
+      float style = mod(stamp, 3.);
+      vec2 cells = high ? vec2(14., 2.) : style < .5 ? vec2(8., 6.) :
+        style < 1.5 ? vec2(12., 5.) : vec2(8., 9.);
+      vec2 grid = uv * cells, width = fw * cells;
+      vec2 gauge = high ? vec2(.038,.042) : vec2(.033,.029);
+      vec2 bars = woodBars(grid, gauge, width);
+      float shade = woodCross(woodBars(grid + vec2(.015,.023), gauge + .043, width + .13));
+      ink = woodCross(bars);
+      if (high) {
+        vec2 diagonal = vec2(grid.x - grid.y, grid.x + grid.y);
+        vec2 span = vec2(width.x + width.y);
+        if (style < .5) ink = max(ink, woodCross(woodBars(diagonal, vec2(.054), span)));
+        else if (style < 1.5) {
+          // Interlocking circles cut through the transom.
+          vec2 centre = fract(grid) - .5;
+          vec2 d = vec2(length(.5 - abs(centre)), length(centre));
+          float ring = min(abs(d.x - .5), abs(d.y - .5));
+          float aa = max(.001, .5 * max(width.x, width.y));
+          float fret = 1. - smoothstep(.04-aa, .04+aa, ring);
+          ink = max(ink, mix(fret, .203, smoothstep(.105,.42,aa)));
+        } else ink = max(ink, woodBars(grid * 3., vec2(.085), width * 3.).x);
+      } else ink = max(ink, woodCross(woodBars(uv * vec2(2.,1.), vec2(.018,.032), fw * vec2(2.,1.))));
+      vec2 dims = high ? vec2(2.7,.415) : vec2(2.24,1.89);
+      lit *= screenLight(uv, dims, fw * dims, stamp + kind) * (1. - .36 * shade);
+    }
+    surface *= 1. - .86 * ink;
+    return mix(lit, lit * vec3(.051, .027, .018), ink);
+  }
+`;
+
 /** Emitters coloured per vertex: bulbs, lanterns, neon, canopy and vending fronts. */
 function lampMaterial(): THREE.MeshStandardMaterial {
   const material = new THREE.MeshStandardMaterial({ vertexColors: true, color: '#3a3430', emissive: '#ffffff', roughness: .5 });
   material.name = 'period-city-lamps';
+  const real = isRealPicture();
+  const guests = real ? loadInnSheet(import.meta.env.BASE_URL, INN_GUESTS) : null;
+  if (guests) {
+    material.userData.ready = guests.ready;
+    material.userData.warmTextures = [guests.map];
+    material.addEventListener('dispose', () => guests.map.dispose());
+  }
   material.onBeforeCompile = shader => {
+    if (guests) {
+      shader.uniforms.cityPaperNight = cityNight;
+      shader.uniforms.innGuests = { get value() { return guests.loaded.value ? guests.map : null; } };
+      shader.uniforms.innGuestsReady = guests.loaded;
+    }
     shader.uniforms.cityLamps = lamps; shader.uniforms.cityTime = time; shader.uniforms.cityLanterns = lanterns; shader.uniforms.cityLampLimb = lampLimb;
     shader.vertexShader = shader.vertexShader
-      .replace('void main() {', 'varying vec2 vLampAnimation;\nvoid main() {')
-      .replace('#include <begin_vertex>', '#include <begin_vertex>\nvLampAnimation = uv;');
+      .replace('void main() {', (real ? 'attribute float cityPaper; varying float vPaperStamp;\n' : '') + 'varying vec2 vLampAnimation;\nvoid main() {')
+      .replace('#include <begin_vertex>', '#include <begin_vertex>\nvLampAnimation = uv;' + (real ? '\nvPaperStamp = cityPaper;' : ''));
     // Chasing bulbs (pachinko halls, marquees): each bulb's phase runs on the clock.
     shader.fragmentShader = shader.fragmentShader
-      .replace('void main() {', 'uniform float cityLamps; uniform float cityTime; uniform float cityLanterns; uniform float cityLampLimb; varying vec2 vLampAnimation;\nvoid main() {')
+      .replace('void main() {', (real ? PAPER_SHADE : '') + 'uniform float cityLamps; uniform float cityTime; uniform float cityLanterns; uniform float cityLampLimb; varying vec2 vLampAnimation;\nvoid main() {')
       .replace('vec3 totalEmissiveRadiance = emissive;', `vec3 totalEmissiveRadiance = emissive * vColor.rgb * (vLampAnimation.y > 2.5 ? max(cityLamps, cityLanterns) : cityLamps)
         * (vLampAnimation.y > 2.5 ? 1. : vLampAnimation.y > 1.5 ? .06 + .94 * step(.62, fract(cityTime * .75 - vLampAnimation.x))
           : vLampAnimation.y > .5 ? .18 + .82 * step(.55, fract(cityTime * 1.4 - vLampAnimation.x)) : 1.);
@@ -680,11 +794,31 @@ function lampMaterial(): THREE.MeshStandardMaterial {
         // By the square of the facing: a lamp's faces a third of the way round already warm, as its light is far over
         // the display's white and a gentler ramp left all but the last sliver cream.
         totalEmissiveRadiance *= mix(vec3(1.), mix(vec3(.3, .14, .05), vec3(1.), facing * facing), cityLampLimb);
-      }`);
+      }
+      ${real ? 'if (vLampAnimation.y < -1.) totalEmissiveRadiance = paperLight(vLampAnimation, totalEmissiveRadiance, diffuseColor.rgb);' : ''}`);
   };
-  material.customProgramCacheKey = () => 'period-city-lamps-v5';
+  material.customProgramCacheKey = () => real ? 'period-city-lamps-v11-paper' : 'period-city-lamps-v5';
   return material;
 }
+
+/** The lamp sits behind the front of the box. A channel masks the
+ * edges of the print, leaving the enamel characters sharp. Average
+ * the shadow into the print as the fitting recedes down the street. */
+const SHOP_BOX = /* glsl */ `
+        vec2 boxGrid = vMapUv * vec2(${BOX_REGION.across.toFixed(1)}, ${BOX_REGION.high.toFixed(1)});
+        vec2 boxWidth = fwidth(boxGrid);
+        if (vNeon.y > 3.5 && vMapUv.x >= ${BOX_REGION.left} && vMapUv.y < ${BOX_REGION.top}) {
+          vec2 panel = fract(boxGrid);
+          vec2 edge = min(panel, 1. - panel);
+          vec2 penumbra = smoothstep(vec2(.069), vec2(.161,.19) + min(boxWidth, .067), edge);
+          float shadow = .21 + .79 * penumbra.x * penumbra.y;
+          vec2 delta = panel - vec2(.48 + .053 * vNeon.x, .558);
+          float source = 1. / (1. + dot(delta, delta) * 5.6);
+          float resolved = 1. - smoothstep(.086,.24,max(boxWidth.x,boxWidth.y));
+          vec3 opal = mix(vec3(.45,.285,.141),vec3(1.13,1.08,.94),source);
+          totalEmissiveRadiance *= mix(vec3(.68,.58,.46), shadow * opal, resolved);
+          diffuseColor.rgb *= mix(.92,.49 + .48 * shadow,resolved);
+        }`;
 
 /**
  * Neon tube signs: the board's own print as emissive, flickering a little and
@@ -693,7 +827,7 @@ function lampMaterial(): THREE.MeshStandardMaterial {
  * letter from the left, 3 from the top of a vertical sign), each sign held,
  * flashed and dark before it starts again.
  */
-function neonSignMaterial(texture: THREE.Texture): THREE.MeshStandardMaterial {
+function neonSignMaterial(texture: THREE.Texture, real: boolean): THREE.MeshStandardMaterial {
   const material = new THREE.MeshStandardMaterial({ map: texture, emissiveMap: texture, emissive: '#ffffff', emissiveIntensity: 0, roughness: .4 });
   material.name = 'period-city-neon';
   material.onBeforeCompile = shader => {
@@ -719,7 +853,7 @@ function neonSignMaterial(texture: THREE.Texture): THREE.MeshStandardMaterial {
           float along = vNeon.y > 2.5 ? (${VNEON_TOP_V.toFixed(6)} - vMapUv.y) / ${(VNEON_TOP_V - VNEON_BOTTOM_V).toFixed(6)} : fract(vMapUv.x * 4.);
           float t = fract(cityTime / 3.4 + vNeon.x);
           lit = t < .55 ? step(along, t / .55) : t < .78 ? 1. : t < .84 ? 0. : t < .92 ? 1. : 0.;
-        }
+        }${real ? SHOP_BOX : ''}
         totalEmissiveRadiance *= flicker * mix(1., dropout, .75) * lit;
       }`);
   };
@@ -740,8 +874,10 @@ const bannerGlow = { value: 0 };
 function bannerMaterial(texture: THREE.Texture): THREE.MeshStandardMaterial {
   const material = new THREE.MeshStandardMaterial({ map: texture, side: THREE.DoubleSide, roughness: .9 });
   material.name = 'period-city-banners';
+  const cloth = isRealPicture();
   material.onBeforeCompile = shader => {
     shader.uniforms.cityTime = time; shader.uniforms.cityBannerGlow = bannerGlow;
+    if (cloth) return bannerClothShader(shader);
     shader.vertexShader = shader.vertexShader
       .replace('void main() {', 'attribute vec3 color; uniform float cityTime; varying float vBannerColumns;\nvoid main() {')
       .replace('#include <begin_vertex>', /* glsl */ `#include <begin_vertex>
@@ -762,7 +898,7 @@ function bannerMaterial(texture: THREE.Texture): THREE.MeshStandardMaterial {
       }`)
       .replace('#include <emissivemap_fragment>', '#include <emissivemap_fragment>\ntotalEmissiveRadiance += diffuseColor.rgb * cityBannerGlow;');
   };
-  material.customProgramCacheKey = () => 'period-city-banners-v3';
+  material.customProgramCacheKey = () => cloth ? 'real-city-banners-v2' : 'period-city-banners-v3';
   return material;
 }
 
@@ -805,13 +941,18 @@ function awningMaterial(texture: THREE.Texture): THREE.MeshStandardMaterial {
  * (leafShadeGolden), in clusters about 3.4 m across of leaves about 0.3-0.8 m with sunlit gaps, anchored in the world.
  */
 function floodlitMaterial(leafy = false): THREE.MeshStandardMaterial {
+  const realWall = leafy && isRealPicture(), filmed = !leafy && isRealPicture();
   const material = new THREE.MeshStandardMaterial({ vertexColors: true, ...scannedSurface('beige_wall_001'),
     normalScale: new THREE.Vector2(.8, .8), roughness: .94, metalness: 0 });
   material.name = leafy ? 'period-city-tsuiji' : 'period-city-floodlit';
   material.onBeforeCompile = shader => {
     shader.uniforms.cityFlood = flood; shader.uniforms.cityWallGoldenCut = wallGoldenCut;
+    // (The photographed courses: no floodlight stands at a bridge pier. The fixed glow lit it as an even card in the rain,
+    // so the street's own lamps light it, with a third of the glow left, and the stone's scan shows nearly whole.)
+    if (filmed) shader.uniforms.soraFloodPhoto = photoCourse;
     if (leafy) {
       shader.uniforms.cityLeafShade = leafShade; shader.uniforms.cityTsuijiCut = tsuijiGoldenCut; shader.uniforms.cityLeafCover = leafShadeCover;
+      if (realWall) shader.uniforms.tsuijiWet = { get value() { return THREE.MathUtils.clamp(realLight.wet, 0, 1); } };
       sharePavingUniforms(shader);
       shader.vertexShader = shader.vertexShader
         .replace('void main() {', 'varying vec3 vTsuijiWorld; varying vec3 vTsuijiNormal;\nvoid main() {')
@@ -820,6 +961,7 @@ function floodlitMaterial(leafy = false): THREE.MeshStandardMaterial {
   vTsuijiNormal = normalize(mat3(modelMatrix) * objectNormal);`);
       shader.fragmentShader = shader.fragmentShader
         .replace('void main() {', /* glsl */ `uniform float cityLeafShade; uniform float cityTsuijiCut; uniform float cityLeafCover;
+${realWall ? 'uniform float tsuijiWet;' : ''}
 varying vec3 vTsuijiWorld; varying vec3 vTsuijiNormal;
 uniform vec2 soraPavingTravel; // the camera's travel per simulation tick (m), shared with the paving joints
 float tsuijiHash(vec2 p) { return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
@@ -841,21 +983,36 @@ void main() {`)
         // their full shade instead, so at speed the wall stays dappled in soft patches a metre or more across.
         vec2 step = fwidth(q);
         float travel = length(soraPavingTravel);
+        ${realWall ? `// At full resolution keep the silhouette of the smaller
+        // branches between clusters, with the gaps opening on the lit side.
+        float branch = tsuijiNoise(q / vec2(.79, .32) + 39.);
+        float detail = 1. - smoothstep(.12, .47, max(step.x, step.y * 2.5));
+        crown += (branch - .46) * .56 * detail * (1. - smoothstep(.55, 1.65, travel));
+        crown = .57 + (crown - .51) * 1.52;` : ''}
         float leaf = (1. - smoothstep(.25, .6, max(step.x / .5, step.y / .19))) * (1. - smoothstep(.3, .6, travel / .5));
         float vein = (1. - smoothstep(.25, .6, max(step.x / .22, step.y / .09))) * (1. - smoothstep(.3, .6, travel / .22));
         float leaves = mix(.5, tsuijiNoise(q / vec2(.5, .19)), leaf) * .6 + mix(.5, tsuijiNoise(q / vec2(.22, .09) + 13.), vein) * .4;
         float dappled = mix(.95, smoothstep(.42, .54, leaves), max(leaf, vein));
+        ${realWall ? `// The near wall is resolved more finely than one art cell.
+        // Blend the leaf edges into the branches as the car gathers speed.
+        float nearLeaves = (1. - smoothstep(.08, .26, max(step.x, step.y * 2.5)))
+          * (1. - smoothstep(.24, .93, travel));
+        float limb = tsuijiNoise(q / vec2(.31, .15) + 5.);
+        dappled = mix(dappled, smoothstep(.405, .481, mix(limb, branch, .31)), nearLeaves);` : ''}
         float shade = cityLeafShade * smoothstep(.33 + cityLeafCover, .52 + cityLeafCover, crown) * dappled * smoothstep(.5, .9, 1. - abs(n.y));
         reflectedLight.directDiffuse *= 1. - shade;
         // In the shade the sky's cool light shows (the repaint's shadows on the wall are violet-brown).
-        reflectedLight.indirectDiffuse *= mix(vec3(1.), vec3(.9, .9, 1.12), shade);
+        // In Real the sky fills most of the plaster. Carry the broken
+        // crown silhouette through that fill as well as the direct light.
+        reflectedLight.indirectDiffuse *= mix(vec3(1.), ${realWall ? 'vec3(.21, .25, .51)' : 'vec3(.9, .9, 1.12)'}, shade);
+        ${realWall ? 'reflectedLight.indirectSpecular *= 1. - .63 * shade;' : ''}
       }`);
     }
     shader.fragmentShader = shader.fragmentShader
-      .replace('void main() {', 'uniform float cityFlood; uniform float cityWallGoldenCut;\nvoid main() {')
+      .replace('void main() {', `uniform float cityFlood; uniform float cityWallGoldenCut;${filmed ? ` uniform float soraFloodPhoto;\n${CAST_CONCRETE_GLSL}` : ''}\nvoid main() {`)
       .replace('#include <map_fragment>', THREE.ShaderChunk.map_fragment.replace('diffuseColor *= sampledDiffuseColor;', /* glsl */ `
         sampledDiffuseColor.rgb /= vec3(0.339758, 0.262138, 0.188094);
-        diffuseColor.rgb *= clamp(mix(vec3(1.0), sampledDiffuseColor.rgb, 0.4), 0.0, 1.6);
+        ${realWall ? TSUIJI_GLSL : `diffuseColor.rgb *= clamp(mix(vec3(1.0), sampledDiffuseColor.rgb, 0.4${filmed ? ' + .5 * soraFloodPhoto' : ''}), 0.0, 1.6);
         {
           // Dressed stone in staggered blocks, its joints drawn while they span an art cell (refine round 4).
           vec3 up = normalize((viewMatrix * vec4(0., 1., 0., 0.)).xyz);
@@ -866,8 +1023,11 @@ void main() {`)
             float cell = max(fwidth(m.x), fwidth(m.y));
             float fade = 1. - smoothstep(.1, .26, cell);
             float shade = fract(sin(floor(along) * 37.17 + row * 101.31) * 43758.5453) - .5;
-            diffuseColor.rgb *= 1. + (shade * .07 - (1. - smoothstep(.035, .035 + cell, d)) * .24) * fade;
+            diffuseColor.rgb *= 1. + (shade * .07 - (1. - smoothstep(.035, .035 + cell, d)) * .24) * fade${filmed ? ' * (1. - soraFloodPhoto)' : ''};
+            ${filmed ? 'if (soraFloodPhoto > 0.) diffuseColor.rgb *= mix(1., castConcrete(m, vColor.rgb), soraFloodPhoto);' : ''}
           }
+        }`}
+        {
           // As the walls (pigmented): at night the stone loses half its colour toward a cool grey-brown, so the
           // floodlights' warmth reads at the foot and the upper facade stays dark tile.
           float night = clamp(cityFlood * 2., 0., 1.);
@@ -880,7 +1040,7 @@ void main() {`)
         // The floodlights stand at the foot: the wash is brightest on the lower floors and gone by about 16 m,
         // so a landmark reads lit from below against a dark upper facade, not washed orange to the roof.
         float wash = mix(.55, 0., smoothstep(0., 14., vMapUv.y * 3.));
-        totalEmissiveRadiance += diffuseColor.rgb * cityFlood * upright * wash * vec3(1., .8, .58);
+        totalEmissiveRadiance += diffuseColor.rgb * cityFlood * upright * wash * vec3(1., .8, .58)${filmed ? ' * (1. - .68 * soraFloodPhoto)' : ''};
       }`)
       // As on the walls: after dark the dusk sky map's warm band stops lighting the stone, and in the golden hours the
       // low key lights its upright faces less.
@@ -892,7 +1052,7 @@ void main() {`)
         reflectedLight.directDiffuse *= 1. - goldenCut${leafy ? ' * cityTsuijiCut' : ''};
       }`);
   };
-  material.customProgramCacheKey = () => leafy ? 'period-city-tsuiji-v2' : 'period-city-floodlit-v5';
+  material.customProgramCacheKey = () => realWall ? 'period-city-tsuiji-real-v3' : filmed ? 'period-city-floodlit-real-v7' : leafy ? 'period-city-tsuiji-v2' : 'period-city-floodlit-v5';
   return material;
 }
 
@@ -1084,6 +1244,23 @@ let shared: Record<CityMaterialKey, THREE.Material> | undefined;
  * Picture draws the new picture's set, never the old one's with the new geometry. Each keeps its own sign and neon.
  */
 const sets = new Map<'real' | 'legacy', { materials: Record<CityMaterialKey, THREE.Material>; sign: THREE.MeshStandardMaterial; neon: THREE.MeshStandardMaterial }>();
+
+/** A single cutout pass for the low boughs and hydrangeas on the Hakone climb.
+ * Their Cycles bake carries the shadow within a spray, the vertices its pool
+ * of light under the nearest lamp. The underlying bush survives a lost map. */
+function hakoneFlowers() {
+  const material = new THREE.MeshBasicMaterial({
+    name: 'Hakone • ajisai and oak sprays', side: THREE.DoubleSide, vertexColors: true,
+    alphaTest: .38, visible: false, toneMapped: false,
+  });
+  const url = `${import.meta.env.BASE_URL}assets/models/ajisai.webp`;
+  const { map, ready } = new ManagedTextureLoader().loadOptional(url, () => { material.visible = true; });
+  map.colorSpace = THREE.SRGBColorSpace;
+  map.anisotropy = 4;
+  material.map = map;
+  material.userData.ready = ready;
+  return material;
+}
 /** One set of materials for every chunk (for the picture the page draws now; the city asks again at each course);
  * `interiorsUrl` gives the lit windows their rooms, `shopfrontsUrl` the painted shop fronts and `shopfrontsDayUrl` the
  * same fronts painted in daylight. */
@@ -1161,28 +1338,36 @@ export function periodCityMaterials(emblemUrl: string, interiorsUrl?: string, sh
   const ground = new THREE.MeshStandardMaterial({ vertexColors: true, ...scannedSurface('forest_ground_04'),
     normalScale: new THREE.Vector2(.7, .7), roughness: 1, metalness: 0 });
   ground.name = 'period-city-grass-and-soil';
+  const real = family === 'real';
   const neon = neonAtlasTexture(emblemUrl).texture;
-  neonMaterial = neonSignMaterial(neon);
-  sharpPrints(neonMaterial, 'period-city-neon-v3');
+  neonMaterial = neonSignMaterial(neon, real);
+  sharpPrints(neonMaterial, real ? 'period-city-neon-v4' : 'period-city-neon-v3');
   // Round 23: the world's bounce light on the city's other lit surfaces (world-gi.ts); the walls carry their own.
   // Scanned stone and soil are dark, so they take more of the fill than a wall's pigment does.
   // Roofs and metalwork take the fill alone (no gather); stone and soil also the shops' and the lamps' spill.
   decorateWorldGi(stone, { fill: 2.4, shops: 1, lamps: 1, floor: .04, key: 'stone-v2' });
   decorateWorldGi(roof, { fill: 1.6, key: 'roof-v2' });
+  // Bridge piers and landmark plinths stand beside the road: without the street's bounce their near side was a black slab.
+  const floodlit = floodlitMaterial();
+  if (real) decorateWorldGi(floodlit, { fill: 1.8, shops: 1, lamps: 1, floor: .04, key: 'floodlit' });
   decorateWorldGi(metal, { fill: 1, key: 'metal-v2' });
   decorateWorldGi(ground, { fill: 1.2, shops: 1, lamps: 1, key: 'ground-v2' });
-  // Round 26: the real picture draws the city with photographic materials (real/city.ts) and loads none of the paintings.
-  const real = isRealPicture();
+  // Only the real picture needs the separate ink details on the mountain inns.
+  let ajisai: THREE.Material | undefined, forecourt: THREE.Material | undefined;
+  const litGranite = () => { const granite = graniteMaterial(); decorateWorldGi(granite, { fill: 1.05, shops: 1, lamps: 1.3, floor: .03, key: 'granite-2' }); return granite; };
   shared = { wall, stone, roof, metal, glass: glassMaterial(interiorsUrl && !real ? interiorsTexture(interiorsUrl) : null), sign: signMaterial, lamp: lampMaterial(), water, ground,
-    floodlit: floodlitMaterial(), neon: neonMaterial, flag: bannerMaterial(neon), awning: awningMaterial(awningAtlas()),
+    get forecourt() { return forecourt ??= real ? serviceFinish(cityNight) : metal; },
+    get ajisai() { return ajisai ??= hakoneFlowers(); },
+    floodlit, neon: neonMaterial, flag: bannerMaterial(neon), awning: awningMaterial(awningAtlas()),
     tsuiji: floodlitMaterial(true), leaf: fallenLeafMaterial(), shop: shopTileMaterial(real ? undefined : shopfrontsUrl, shopfrontsDayUrl, shopPeopleUrl),
-    pool: shopPoolMaterial(cityNight, real) };
+    granite: real ? litGranite() : stone, steam: real ? steamMaterial(time) : metal,
+    flower: real ? flowerMaterial(time, cityNight) : metal, painted: metal, pool: shopPoolMaterial(cityNight, real) };
   if (real) Object.assign(shared, realCityMaterials(shared, { windows, cityNight, windowLook, upperGain, lobbyShare, lampHeads: cityLampHeads, lampWash,
     groundLights: cityGroundLights, wallGi, windowLitGlsl: WINDOW_LIT_GLSL, shopLight: shopTileLight, shopRoom, shopRoomFit, shopRoomDay, signs: cityNight }, shopPeopleUrl));
   // Round 26 NATURE: the fallen leaves lie dull, curled at the rim and wet in the rain (real/nature-litter.ts).
   if (real) decorateRealLitter(shared.leaf);
   // And the moat (real/nature-water.ts; the world asks for it too when it starts in the real picture: once either way).
-  if (real) decorateRealWater(shared.water);
+  if (real) decorateRealWater(shared.water, cityNight);
   sets.set(family, { materials: shared, sign: signMaterial, neon: neonMaterial });
   shared.pool.visible = cityNight.value > 0;
   return shared;

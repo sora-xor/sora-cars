@@ -1,6 +1,12 @@
 import * as THREE from 'three';
 import { DecalGeometry } from 'three/addons/geometries/DecalGeometry.js';
 
+// With +Z forward, a transfer on the bonnet reads from the nose and the
+// roof reads from the chase camera. Bake both directions into the UVs so
+// the garage, reflections and detached panels all sample the same artwork.
+export const BONNET_FACING = new THREE.Euler(-Math.PI / 2, 0, 0);
+export const ROOF_FACING = new THREE.Euler(-Math.PI / 2, Math.PI, 0, 'YXZ');
+
 /** Project onto a surface already baked into car space. Retain source triangle order for Three's clipper. */
 export function projectCarDecal(surface: THREE.BufferGeometry, at: THREE.Vector3, rotation: THREE.Euler, size: THREE.Vector3): THREE.BufferGeometry {
   const projector = new THREE.Matrix4().makeRotationFromEuler(rotation).setPosition(at);

@@ -38,6 +38,9 @@ export class TreeBatch {
   private readonly instance = new THREE.Matrix4();
   private readonly captureView = new THREE.Frustum();
   private readonly captureCenter = new THREE.Vector3();
+  private readonly captureClip = new THREE.Matrix4();
+  private readonly captureStates: Uint32Array[] = [];
+  private captureDepth = 0;
   private enabled = true;
   /** Source trees with nothing of their own the renderer draws: every mesh in them is a batch source. */
   private readonly sourceOnly = new Set<THREE.Object3D>();
@@ -157,14 +160,26 @@ export class TreeBatch {
   /** The full buffer stays on the GPU. A cube face only needs the prefix through its last possible tree. */
   renderReflectionFace(camera: THREE.PerspectiveCamera, draw: () => void): void {
     if (!this.enabled) { draw(); return; }
-    const saved = this.batches.map(({ beauty, shadow }) => ({ count: beauty.count, beauty: beauty.visible, shadow: shadow.visible }));
+    // Reuse one state buffer per nested draw. Batch membership is fixed at construction.
+    const saved = this.captureStates[this.captureDepth] ??= new Uint32Array(this.batches.length * 3);
+    this.captureDepth++;
+    let used = 0;
     try {
+      this.projection.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse);
+      let previous: THREE.Matrix4 | undefined;
       for (const batch of this.batches) {
-        batch.shadow.visible = false; // The probe reuses the race camera's completed shadow map.
         const mesh = batch.beauty;
+        saved[used++] = mesh.count;
+        saved[used++] = +mesh.visible;
+        saved[used++] = +batch.shadow.visible;
+        batch.shadow.visible = false; // The probe reuses the race camera's completed shadow map.
         if (!mesh.visible) continue;
-        this.projection.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse).multiply(mesh.matrixWorld);
-        this.captureView.setFromProjectionMatrix(this.projection, camera.coordinateSystem, camera.reversedDepth);
+        // Surface batches normally share the same world transform.
+        if (!previous || !previous.equals(mesh.matrixWorld)) {
+          this.captureClip.multiplyMatrices(this.projection, mesh.matrixWorld);
+          this.captureView.setFromProjectionMatrix(this.captureClip, camera.coordinateSystem, camera.reversedDepth);
+          previous = mesh.matrixWorld;
+        }
         const sphere = mesh.geometry.boundingSphere!;
         while (mesh.count > batch.uncullablePrefix) {
           mesh.getMatrixAt(mesh.count - 1, this.instance);
@@ -175,10 +190,13 @@ export class TreeBatch {
       }
       draw();
     } finally {
-      this.batches.forEach(({ beauty, shadow }, i) => {
-        const state = saved[i]!;
-        beauty.count = state.count; beauty.visible = state.beauty; shadow.visible = state.shadow;
-      });
+      this.captureDepth--;
+      for (let i = 0, j = 0; j < used; i++) {
+        const { beauty, shadow } = this.batches[i]!;
+        beauty.count = saved[j++]!;
+        beauty.visible = !!saved[j++];
+        shadow.visible = !!saved[j++];
+      }
     }
   }
 

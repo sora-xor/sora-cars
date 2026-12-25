@@ -5,7 +5,7 @@ import * as THREE from 'three';
 import { runnerImport } from 'vite';
 import { carGrid, gridClipRemap } from '../src/game/three/real/car-fallback';
 import { realGlossFragment, realGlossKey } from '../src/game/three/real/gloss';
-import { cubeUvSize, GRAIN_BYTES_PER_UNIT, grainTile, jitterTerms, reprojectUv, shadowUnlit } from '../src/game/three/real/pass-math';
+import { cubeUvSize, GRAIN_BYTES_PER_UNIT, grainTile, jitterTerms, reprojectUv, shadowUnlit, temporalWeights } from '../src/game/three/real/pass-math';
 import { realGroundSlope, setRealGroundSlope } from '../src/game/three/real/ground-detail';
 import { REAL_GRADE_GLSL, reflectFragment } from '../src/game/three/real/pipeline-glsl';
 import { createScaleController, haltonJitter, QUALITY_LADDER, rungCost } from '../src/game/three/real/scale';
@@ -186,6 +186,27 @@ test('jitter: Halton(2,3) centred sub-pixel offsets, cycle of 8, mean near zero'
 
 test('cube-UV defines match three r186 for a 256-high PMREM', () => {
   assert.deepEqual(cubeUvSize(256, new THREE.Vector3()).toArray(), [1 / 336, 1 / 256, 6]);
+});
+
+test('temporal: native weights match the clamped 3×3 gather and retain the centre gloss at every phase', () => {
+  const weights = new THREE.Matrix3();
+  for (let frame = 0; frame < 8; frame++) {
+    const [jx, jy] = haltonJitter(frame);
+    temporalWeights(jx, jy, weights);
+    for (const [w, h] of [[1, 1], [1440, 810], [1903, 941]]) {
+      for (const x of [0, w >> 1, w - 1]) for (const y of [0, h >> 1, h - 1]) {
+        const centre = weights.elements[4];
+        for (let j = -1; j <= 1; j++) for (let i = -1; i <= 1; i++) {
+          const u = Math.min(w - 1, Math.max(0, Math.floor(x + .5 + jx) + i));
+          const v = Math.min(h - 1, Math.max(0, Math.floor(y + .5 + jy) + j));
+          const d2 = (u + .5 - jx - (x + .5)) ** 2 + (v + .5 - jy - (y + .5)) ** 2;
+          const weight = weights.elements[(v - y + 1) * 3 + u - x + 1]!;
+          assert.ok(Math.abs(weight - Math.exp(-2.29 * d2)) < 1e-12);
+          assert.ok(weight <= centre && (weight < centre || (u === x && v === y)));
+        }
+      }
+    }
+  }
 });
 
 test('temporal: the jitter terms move a projected point by exactly the jitter in world pixels', () => {

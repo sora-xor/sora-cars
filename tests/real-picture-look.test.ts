@@ -166,12 +166,22 @@ test('E1: the real picture\'s lamp lens glows with its fixture and is dark by da
   try {
     setPicture('pixel');
     const palette = lens(createStreetLamp());
+    assert.equal(lens(createStreetLamp('kyoto-1986')), palette);
     assert.notEqual(palette.name, 'real-street-lamp-lens');
     for (const cd of [0, 480]) assert.equal(glowAt(palette, cd), 5, 'the pixel lens is lit whatever the hour, as merged');
     setPicture('real');
     const real = lens(createStreetLamp());
     assert.equal(real.name, 'real-street-lamp-lens'); assert.notEqual(real, palette);
     assert.equal(lens(createStreetLamp()), real, 'one lens material shared by every real lamp');
+    const standard = createStreetLamp(), kyoto = createStreetLamp('kyoto-1986'), aizu = createStreetLamp('aizu-wakamatsu-1986');
+    assert.equal(lens(kyoto), real);
+    assert.deepEqual(kyoto.userData.lightPosition, standard.userData.lightPosition);
+    assert.equal(kyoto.children.length, 2);
+    const parts = (group: THREE.Group) => group.children.map(part => (part as THREE.Mesh).geometry);
+    for (const [i, geometry] of parts(standard).entries()) {
+      assert.notEqual(parts(kyoto)[i], geometry);
+      assert.equal(parts(aizu)[i], geometry, 'leaving Kyoto restores the original batched geometry');
+    }
     // The night (420-480 cd) and dusk (400 cd) keys light it fully; it fades with the lamps and is dark by day (0 cd).
     assert.equal(LAMP_LENS_FULL, 400);
     assert.deepEqual([0, 200, 400, 420, 480].map(cd => glowAt(real, cd)), [0, 2.5, 5, 5, 5]);

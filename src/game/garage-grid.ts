@@ -1,6 +1,6 @@
 import { DRIVER_SKILLS, type DriverSkill } from './drive/ai';
 import { driverStyle } from './drive/drivers';
-import { fieldRivals, storyRivals, type FieldId, type Rival } from './garage-tech';
+import { PRACTICE_FIELDS, fieldRivals, storyRivals, type FieldId, type Rival } from './garage-tech';
 import { CHAPTERS, CREW, storyGrid } from './story';
 import { STOCK_TUNE, type CarTune } from './tuned-engine';
 
@@ -56,3 +56,11 @@ export function garageRace(race: { readonly story: number } | { readonly field: 
   const tunes = names.map((_, slot) => equalCars ? STOCK_TUNE : slot === playerSlot ? player : rivals[slot]?.tune ?? STOCK_TUNE);
   return { names, playerSlot, rivals, tunes, drivers: garageDrivers(names, rivals) };
 }
+
+
+/** Compare fitted parts only. A rival may have money left after buying its build. */
+const values = new Map(PRACTICE_FIELDS.map(field => {
+  const fitted = fieldRivals(field.id, PRACTICE_NAMES.length, PLAYER_SLOT).flatMap(rival => rival ? [rival.value] : []);
+  return [field.id, { min: Math.min(...fitted), max: Math.max(...fitted) }] as const;
+}));
+export const practiceBuilds = (field: FieldId) => values.get(field)!;

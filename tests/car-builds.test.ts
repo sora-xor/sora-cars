@@ -119,6 +119,18 @@ test('rivals’ cars are the same every race, more modified in tougher fields, a
   assert.notDeepEqual(practiceCars('club', 8, 6, player)[0], grid[0], 'each field has its own regulars');
 });
 
+test('Club regulars use distinct garage paints and leave the player’s own build intact', () => {
+  const player = validateCarBuild({ ...stockBuild(), body: 'raimei', paint: 'wine', stripe: 'pin', wheels: 'mesh' });
+  const cars = practiceCars('club', 8, 6, player);
+  assert.equal(cars[6], player);
+  const rivals = cars.filter(car => car !== player);
+  const colours = new Set(rivals.map(car => car.paint));
+  assert.equal(colours.size, 7);
+  for (const paint of ['akai', 'midori', 'kiiro', 'midnight']) assert.ok(colours.has(paint));
+  assert.ok(new Set(rivals.map(car => car.body)).size >= 5);
+  for (const build of rivals) assert.deepEqual(validateCarBuild(build), build);
+});
+
 test('the crew drive the hachiroku the cutscenes draw; rivals and guests bring their own cars', () => {
   for (const member of CREW.slice(1)) {
     const car = storyCar(member.name.ja);

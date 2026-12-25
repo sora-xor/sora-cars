@@ -1,3 +1,4 @@
+import { fixturePqKey, fixturePqSeed } from './helpers/peer-pq';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { ed25519 } from '@noble/curves/ed25519';
@@ -18,9 +19,9 @@ const scope: RaceScope = {
   networkId: NetworkId.fromBytes(new Uint8Array(32).fill(3)).toString(), raceId: raceHashLiteralV1(new Uint8Array(32).fill(1)), profileId: RACE_PROFILE_ID,
   activeScope: { manifest: formatGameCommitmentLiteralV1(new Uint8Array(48).fill(5)), admission: formatGameCommitmentLiteralV1(new Uint8Array(48).fill(7)) },
   track: { kind: 'neon_tokyo', value: null }, epoch: 0,
-  participants: keys.map((key, slot) => ({ slot, account: `test-account-${slot}`, inputKeyHex: hex(ed25519.getPublicKey(key)) })),
+  participants: keys.map((key, slot) => ({ slot, account: `test-account-${slot}`, pqKeyHex: fixturePqKey(slot), inputKeyHex: hex(ed25519.getPublicKey(key)) })),
 };
-const sessionScope = new RacePeerSession(scope, -1, null).scope;
+const sessionScope = new RacePeerSession(scope, -1, null, null).scope;
 const tokyoGt = validateCarBuild({ ...stockBuild(0, 'hokuto'), paint: 'midnight', wheels: 'mesh', spoiler: 'wing', stance: 'low', neon: 'cyan', number: 86, banner: true });
 const raimei = rivalCar(11, 1, 'raimei');
 
@@ -85,7 +86,7 @@ test('live racers keep each other’s builds, and their replay keeps them as pre
     close() {}
   }
   const transport = new Transport();
-  const controller = new MultiplayerRaceController({ scope, slot: 0, privateKey: keys[0]!, input: () => 1, transport, build: tokyoGt });
+  const controller = new MultiplayerRaceController({ scope, slot: 0, privateKey: keys[0]!, pqSeed: fixturePqSeed(0), input: () => 1, transport, build: tokyoGt });
   try {
     assert.deepEqual(controller.builds, [tokyoGt, null], 'a racer without an announcement draws the factory car');
     // The mesh delivers a peer's build only after verifyBuild (mesh.ts); a racer cannot overwrite their own.

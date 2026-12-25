@@ -1,0 +1,13 @@
+{
+  "profileId": "28cc0657f9694795c2058bc3810e93b879fb837972b352b28b091441affc68e3",
+  "commitment": "28cc0657f9694795c2058bc3810e93b879fb837972b352b28b091441affc68e380448fa9352f785ddf0ffc5b033ee116",
+  "sources": {
+    "native/stock/profile.txt": "f6b56de05e270521cab6ea5aceb4d61b7e79015cc805c9947d5c30a0a46be318123000f1fffb5c235b74326310882efa",
+    "native/stock/src/lib.rs": "bc771e3ca7814091d329d8dec87080d7cf70fe4d13e7869eb81c2e8d205e2c85816774a308c804dc7c8d5bd62de43f9d",
+    "native/stock/src/commitments.rs": "9572378aa5ba5e0ef02f22eab0e4f84f039dd9a022c62fbf5869596dfab038973724f320a6175993f99cf83ac8b140d9",
+    "native/stock/src/source.rs": "8a44c35f326e12147c268dd63d5a3ea83b0d7e7b3a59bdfc54689ba9fa38636f7a74ea7d4f81e0f64c7c0184537317df",
+    "vendor/iroha/crates/iroha_execution_stark/src/games/race_v1.rs": "c569ffd840bef79c4e15e5918ce8627feeaf57dbd444072915bbfe433b70ddec3d8a7139752e7eb93d2ca7768e372dc8",
+    "vendor/iroha/crates/iroha_execution_stark/src/games/race_v1_roads.rs": "05823785b6d75829489fae2eea19d521b6cbbbacbd88e2e67eb08d2dd7789df6f867f325d8d6e6f72f27f9711948a605"
+  },
+  "cryptographicQualification": false
+}

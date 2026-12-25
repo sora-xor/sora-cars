@@ -4,6 +4,15 @@ This directory prepares the requested 1986 world expansion outside the maintaine
 
 [The 49-location index](catalog-1986.md) covers 47 prefectures, Pyongyang and Moscow. Its source catalogs distinguish sourced geographic/history facts, proposed vehicle corridors, later landmarks to exclude, and remaining evidence. Each actual road must still be authored, checked against dated maps/photos, given its own artwork/music and tested in the new driving relation. Both circuits and sprints now have explicit topology; sprint routes retain their real endpoints.
 
+The [1986 road widths and lanes](research/road-widths-1986.md) document the
+local driving geometry, historical sources and remaining estimates. The
+compiled street bundles keep their original dimensions for native play and
+older recordings.
+
+The [1986 streetscape notes](research/streetscape-1986.md) explain the building
+frontages, vegetation and road clearance across the eight playable roads,
+with the historical references and the limits of the reconstruction.
+
 ## Arcade courses
 
 The three Arcade courses (Midnight Circuit, Harbor Run, Sakura Pass) are each set on one real road of 1986 at true

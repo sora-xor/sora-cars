@@ -1,6 +1,7 @@
 import { formatGameNonceLiteralV1, encodeGameCertificateFrameV1, gameCertificateCommitmentV1 } from '@iroha/iroha-js/game-certificates';
 import { certificateContext, certificateScope, activeScope, gameCommitment, keyBytes, manifestCommitment, admissionCommitment, inputDigest, inputSigningFrame, prepareRaceTranscript, type GameContext } from './certificates';
 import { RACE_PROFILE_ID } from '../game/environment';
+import { terminalAwards } from './history';
 import { ed25519 } from '@noble/curves/ed25519';
 import { encodeRaceValueV1, decodeRaceValueV1, encodeRaceFrameV1, decodeRaceFrameV1, raceGameTranscriptV1, raceHashLiteralV1, raceInputPayloadV1, raceControlsFromPayloadV1 } from '@iroha/iroha-js/race';
 import type { RaceTrackV1, RaceReplayV1, RaceStateV1, RaceSettlementResultV1 } from '@iroha/iroha-js/race';
@@ -12,8 +13,18 @@ import { RULES } from '../game/rules';
 const BATCHES = RULES.maxTicks / 6;
 /** The most public input commitments or reveals one race can have: every slot, every batch (10,800 at 8,100 ticks). */
 export const PUBLIC_INPUT_HISTORY_LIMIT = BATCHES * RULES.maxCars;
-import { createInputKey, hex } from '../network/session';
+import { createInputKey, hex, unhex } from '../network/session';
 import type { RaceParticipant, InputKeyPair } from '../network/session';
+
+const ADMISSION_BYTES = 1 + 1952;
+type GameplayPublicKeys = Pick<InputKeyPair, 'publicKeyHex' | 'pqKeyHex'>;
+
+/** Join and invitation signatures must authorize the same verification keys. */
+export function stockAdmissionData(car: number, pqKeyHex: string): number[] {
+  if (!Number.isInteger(car) || car < 0 || car > 5) throw new Error('Unknown car skin.');
+  if (typeof pqKeyHex !== 'string' || !/^[0-9a-f]{3904}$/.test(pqKeyHex) || /^0+$/.test(pqKeyHex)) throw new Error('Missing ML-DSA-65 gameplay key.');
+  return [car, ...unhex(pqKeyHex)];
+}
 
 const TRACKS: RaceTrackV1['kind'][] = ['neon_tokyo', 'harbor', 'sakura'];
 export function nativeTrack(trackId: number): RaceTrackV1 {
@@ -34,27 +45,27 @@ export function checkpointTranscriptRoot(context: GameContext, replay: RaceRepla
 export function newRaceId(): string { const bytes = crypto.getRandomValues(new Uint8Array(32)); bytes[31] = bytes[31]! | 1; return raceHashLiteralV1(bytes); }
 /** A gameplay-only key; the JoinGameSessionV1 wallet transaction binds it to exactly this roster. */
 export function newRaceInputKey(): InputKeyPair { return createInputKey(); }
-export function inputKeyLiteral(key: InputKeyPair | string): string {
+export function inputKeyLiteral(key: Pick<InputKeyPair, 'publicKeyHex'> | string): string {
   const value = typeof key === 'string' ? key : key.publicKeyHex;
   if (!/^[0-9a-f]{64}$/.test(value)) throw new Error('Expected a canonical Ed25519 gameplay public key.');
   return `ed0120${value.toUpperCase()}`;
 }
 export function raceManifest(input: { trackId: number; maxRacers: number; applicationId: string; profileId: string; access?: GameAccessV1 }): GameManifestV1 {
   if (!Number.isInteger(input.maxRacers) || input.maxRacers < 2 || input.maxRacers > 8) throw new Error('SORA CARS supports 2–8 racers.');
-  const manifest: GameManifestV1 = { version: 1, application_id: input.applicationId, profile_id: input.profileId, application_parameters: Array.from(encodeRaceValueV1('RaceTrackV1', nativeTrack(input.trackId))), min_participants: 2, max_participants: input.maxRacers, batch_ticks: 6, max_ticks: RULES.maxTicks, max_input_bytes: 12, max_participant_data_bytes: 1, access: input.access ?? { kind: 'public', public_key: null }, payout_policy: { kind: 'equal_winners_or_refund', value: null } };
+  const manifest: GameManifestV1 = { version: 1, application_id: input.applicationId, profile_id: input.profileId, application_parameters: Array.from(encodeRaceValueV1('RaceTrackV1', nativeTrack(input.trackId))), min_participants: 2, max_participants: input.maxRacers, batch_ticks: 6, max_ticks: RULES.maxTicks, max_input_bytes: 12, max_participant_data_bytes: ADMISSION_BYTES, access: input.access ?? { kind: 'public', public_key: null }, payout_policy: { kind: 'equal_winners_or_refund', value: null } };
   return decodeGameValueV1('GameManifestV1', encodeGameValueV1('GameManifestV1', manifest)) as GameManifestV1;
 }
 export function openRace(input: { raceId: string; trackId: number; maxRacers: number; applicationId: string; profileId: string; access?: GameAccessV1; assetDefinition: string; stake: string; joinDeadlineHeight: string | number | bigint }): object {
   return buildGameInstructionV1('OpenGameSessionV1', { session_id: input.raceId, manifest: raceManifest(input), asset_definition: input.assetDefinition, stake: input.stake, join_deadline_height: input.joinDeadlineHeight });
 }
-export function raceInvitation(networkId: string, raceId: string, manifest: string, wallet: string, key: InputKeyPair | string, carId: number, invitationKey: Uint8Array): string {
+export function raceInvitation(networkId: string, raceId: string, manifest: string, wallet: string, key: GameplayPublicKeys, carId: number, invitationKey: Uint8Array): string {
   if (!Number.isInteger(carId) || carId < 0 || carId > 5) throw new Error('Unknown car skin.');
-  const body = { manifest: gameCommitment(manifest), wallet, input_key: keyBytes(inputKeyLiteral(key)), application_data: Uint8Array.of(carId), resources: [] };
+  const body = { manifest: gameCommitment(manifest), wallet, input_key: keyBytes(inputKeyLiteral(key)), application_data: Uint8Array.from(stockAdmissionData(carId, key.pqKeyHex)), resources: [] };
   return hex(ed25519.sign(encodeGameCertificateFrameV1(certificateContext(networkId, raceId), 106, body), invitationKey)).toUpperCase();
 }
-export function joinRace(terms: Pick<RaceRecord, 'race_id' | 'manifest_commitment' | 'asset_definition' | 'stake'>, key: InputKeyPair | string, carId: number, invitation: string | null = null): object {
+export function joinRace(terms: Pick<RaceRecord, 'race_id' | 'manifest_commitment' | 'asset_definition' | 'stake'>, key: GameplayPublicKeys, carId: number, invitation: string | null = null): object {
   if (!Number.isInteger(carId) || carId < 0 || carId > 5) throw new Error('Unknown car skin.');
-  return buildJoinGameSessionV1({ session_id: terms.race_id, input_key: inputKeyLiteral(key), application_data: [carId], resources: [], invitation,
+  return buildJoinGameSessionV1({ session_id: terms.race_id, input_key: inputKeyLiteral(key), application_data: stockAdmissionData(carId, key.pqKeyHex), resources: [], invitation,
     expected_manifest_commitment: terms.manifest_commitment, expected_asset_definition: terms.asset_definition, expected_stake: terms.stake });
 }
 export function stakeRaceItem(raceId: string, nftId: string, manifestHash: string): object {
@@ -158,7 +169,7 @@ export function settleRace(raceId: string, proof: ExecutionProofEnvelopeV1, outc
 }
 
 export type RacePhase = 'lobby' | 'racing' | 'selecting_checkpoint' | 'forced_commit' | 'forced_reveal' | 'awaiting_proof' | 'settled' | 'cancelled';
-export interface NativeParticipant { account: string; input_key: string; car_id: number; dnf_at_tick: number | null }
+export interface NativeParticipant { pqKeyHex: string; account: string; input_key: string; car_id: number; dnf_at_tick: number | null }
 export interface ForcedBatch { epoch: string; start_tick: number; controls: number[][]; dnf_slots: number[]; certified_frontier_id: string | null }
 export interface RaceSummary { manifest: GameManifestV1; race_id: string; rules: { version: 1; track: RaceTrackV1; max_racers: number }; stake: string; payout_scale: number; payout_claims: GamePayoutClaimV1[]; item_stakes: GameItemStakeV1[]; resources: GameResourceReservationRecordV1[]; verification_id: string | null; terminal_at_height: string | null; asset_definition: string; participants: NativeParticipant[]; phase: { kind: RacePhase }; revision: string; deadline_height: string; result: RaceSettlementResultV1 | null }
 export interface RaceRecord extends RaceSummary {
@@ -195,9 +206,15 @@ function raceView(value: unknown): Record<string, unknown> {
   if (Object.hasOwn(raw, 'settled_at_height')) throw new Error('Obsolete native session field.');
   const manifest = decodeGameValueV1('GameManifestV1', encodeGameValueV1('GameManifestV1', raw.manifest)) as GameManifestV1;
   if (manifest.profile_id !== RACE_PROFILE_ID) throw new Error('この対戦の実行規則は現在のゲームと一致しません。 / Session profile differs from the compiled game.');
-  if (manifest.min_participants !== 2 || manifest.max_participants > 8 || manifest.batch_ticks !== 6 || manifest.max_ticks !== RULES.maxTicks || manifest.max_input_bytes !== 12 || manifest.max_participant_data_bytes !== 1 || manifest.payout_policy.kind !== 'equal_winners_or_refund') throw new Error('This game manifest is not the SORA CARS input profile.');
+  if (manifest.min_participants !== 2 || manifest.max_participants > 8 || manifest.batch_ticks !== 6 || manifest.max_ticks !== RULES.maxTicks || manifest.max_input_bytes !== 12 || manifest.max_participant_data_bytes !== ADMISSION_BYTES || manifest.payout_policy.kind !== 'equal_winners_or_refund') throw new Error('This game manifest is not the SORA CARS input profile.');
   const track = decodeRaceValueV1('RaceTrackV1', Uint8Array.from(manifest.application_parameters));
-  const participants = list(raw.participants, 8, value => { const p = object(value), data = list(p.application_data, 1, byte => bounded(byte, 5)); if (data.length !== 1) throw new Error('Missing SORA CARS participant data.'); return { account: p.account, input_key: p.input_key, car_id: data[0], dnf_at_tick: p.dnf_at_tick }; });
+  const participants = list(raw.participants, 8, value => {
+    const p = object(value), data = list(p.application_data, ADMISSION_BYTES, byte => bounded(byte, 255));
+    if (data.length !== ADMISSION_BYTES || !data.slice(1).some(Boolean)) throw new Error('Missing Stock car or ML-DSA-65 key.');
+    return { account: p.account, input_key: p.input_key, car_id: bounded(data[0], 5),
+      pqKeyHex: hex(Uint8Array.from(data.slice(1))), dnf_at_tick: p.dnf_at_tick };
+  });
+  if (new Set(participants.map(p => p.pqKeyHex)).size !== participants.length) throw new Error('Duplicate ML-DSA-65 gameplay keys.');
   const phase = object(raw.phase);
   if (Object.keys(phase).sort().join(',') !== 'kind,value' || phase.value !== null) throw new Error('Invalid native phase encoding.');
   let result: RaceSettlementResultV1 | null = null;
@@ -218,8 +235,14 @@ export function parseRaceSummary(value: unknown, expectedNetworkId?: string): Ra
   const v = raceView(value), phase = object(v.phase);
   assertManifestBinding(v, v.manifest as GameManifestV1, expectedNetworkId);
   if (Object.keys(phase).length !== 1 || !['lobby', 'racing', 'selecting_checkpoint', 'forced_commit', 'forced_reveal', 'awaiting_proof', 'settled', 'cancelled'].includes(String(phase.kind))) throw new Error('Unknown native race phase.');
-  const participants = list(v.participants, 8, p => { const item = object(p), key = text(item.input_key); if (!/^ed0120[0-9A-F]{64}$/.test(key)) throw new Error('Race roster requires Ed25519 keys.'); return { account: text(item.account), input_key: key, car_id: bounded(item.car_id, 5), dnf_at_tick: item.dnf_at_tick === null ? null : bounded(item.dnf_at_tick, RULES.maxTicks) }; });
+  const participants = list(v.participants, 8, p => { const item = object(p), key = text(item.input_key); if (!/^ed0120[0-9A-F]{64}$/.test(key)) throw new Error('Race roster requires Ed25519 keys.'); return { account: text(item.account), input_key: key, pqKeyHex: item.pqKeyHex as string, car_id: bounded(item.car_id, 5), dnf_at_tick: item.dnf_at_tick === null ? null : bounded(item.dnf_at_tick, RULES.maxTicks) }; });
   if (new Set(participants.map(p => p.account)).size !== participants.length || new Set(participants.map(p => p.input_key)).size !== participants.length) throw new Error('Duplicate native race identities.');
+  const result = v.result as RaceSettlementResultV1 | null;
+  if (result) {
+    if (v.next_tick !== undefined && result.accepted_through_tick !== v.next_tick) throw new Error('Settlement frontier differs from accepted history.');
+    terminalAwards({ ticks: result.physical_terminal_tick, standings: result.standings, winners: result.winners },
+      result.accepted_through_tick, participants.map(p => p.dnf_at_tick));
+  }
   const terminalAtHeight = v.terminal_at_height === null ? null : decimal(v.terminal_at_height);
   if (terminalAtHeight === '0' || (['settled', 'cancelled'].includes(String(phase.kind))) !== (terminalAtHeight !== null)) throw new Error('Terminal height does not match the reported session phase.');
   const resources = validateGameResourceRecordsV1(v.resources as GameResourceReservationRecordV1[], participants.map(p => p.account));
@@ -253,7 +276,7 @@ export function parseRaceRecord(value: unknown, expectedNetworkId?: string, expe
 /** Exact original admission body; mutable outcome/height fields are not part of this type. */
 export function raceAdmission(record: Pick<RaceSummary, 'participants' | 'item_stakes' | 'resources'>): GameAdmissionBodyV1 {
   return validateGameAdmissionBodyV1({ version: 1,
-    participants: record.participants.map(p => ({ account: p.account, input_key: p.input_key, application_data: [p.car_id] })),
+    participants: record.participants.map(p => ({ account: p.account, input_key: p.input_key, application_data: stockAdmissionData(p.car_id, p.pqKeyHex) })),
     wagers: record.item_stakes.map(item => ({ slot: item.slot, nft_id: item.nft_id, metadata_hash: item.metadata_hash })),
     resources: record.resources.map(resource => ({ slot: resource.slot, nft_id: resource.nft_id, metadata_hash: resource.metadata_hash, role_id: resource.role_id, policy: resource.policy })),
   });
@@ -272,7 +295,7 @@ export function parseRaceList(value: unknown, expectedNetworkId: string): { item
   const v = object(value); if (v.version !== 1 || v.network_id !== expectedNetworkId) throw new Error('Native race list network mismatch.');
   return { items: list(v.items, 100, item => parseRaceSummary(item, expectedNetworkId)), nextCursor: v.next_cursor === null ? null : nativeHash(v.next_cursor) };
 }
-export function raceRoster(record: RaceSummary): RaceParticipant[] { return record.participants.map((p, slot) => ({ slot, account: p.account, inputKeyHex: p.input_key.slice(6).toLowerCase() })); }
+export function raceRoster(record: RaceSummary): RaceParticipant[] { return record.participants.map((p, slot) => ({ slot, account: p.account, inputKeyHex: p.input_key.slice(6).toLowerCase(), pqKeyHex: p.pqKeyHex })); }
 
 /** Create one new active-slot commitment for the current consensus-forced input phase. */
 export function forcedRaceInput(record: RaceRecord, slot: number, key: InputKeyPair, controls: number[]): { commitment: GameInputCommitmentV1; reveal: GameInputRevealV1 } {

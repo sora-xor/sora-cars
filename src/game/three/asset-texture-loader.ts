@@ -2,6 +2,19 @@ import * as THREE from 'three';
 
 /** TextureLoader semantics, with image bytes sharing the scene's progress/retry/download queue. */
 export class ManagedTextureLoader extends THREE.TextureLoader {
+  /** An optional scene texture. Finish preparation on decode, failure or
+   * disposal, without showing a late image on an obsolete course. */
+  loadOptional(url: string, show: (map: THREE.Texture<HTMLImageElement>) => void) {
+    let disposed = false, finish!: () => void;
+    const ready = new Promise<void>(resolve => { finish = resolve; });
+    const map = this.load(url, texture => {
+      if (!disposed) show(texture);
+      finish();
+    }, undefined, finish);
+    map.addEventListener('dispose', () => { disposed = true; finish(); });
+    return { map, ready };
+  }
+
   override load(url: string, onLoad?: (texture: THREE.Texture<HTMLImageElement>) => void, onProgress?: (event: ProgressEvent) => void, onError?: (error: unknown) => void): THREE.Texture<HTMLImageElement> {
     const texture = new THREE.Texture<HTMLImageElement>(), resolved = this.manager.resolveURL(this.path + url);
     this.manager.itemStart(resolved);

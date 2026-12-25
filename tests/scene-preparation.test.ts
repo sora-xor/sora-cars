@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { readSceneReadiness, sceneDownloadPresentation } from '../src/ui/scene-preparation';
+import { readSceneReadiness, sceneDownloadPresentation, updateSceneDownloadProgress } from '../src/ui/scene-preparation';
 
 const complete = {
   renderer: 'webgl-3d', carAsset: 'detailed', sceneryAsset: 'detailed',
@@ -49,6 +49,12 @@ test('readiness follows the current frame and never mutates or caches the datase
 
 const downloading = { loadedBytes: 5_000_000, totalBytes: 20_000_000, completed: 2, total: 8, active: 3, failed: 0, retrying: false };
 const loading = { status: 'loading' as const, message: '' };
+
+test('racing without a download panel skips all progress calculations', () => {
+  const screen = { querySelectorAll: () => [] } as unknown as ParentNode;
+  const progress = new Proxy(downloading, { get() { throw new Error('download counters read after loading'); } });
+  updateSceneDownloadProgress(screen, readSceneReadiness(canvas(complete)), progress);
+});
 
 test('download progress reflects received bytes and current file counts', () => {
   const state = sceneDownloadPresentation(downloading, loading);

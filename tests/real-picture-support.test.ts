@@ -14,6 +14,7 @@ test('a picture is drawable only where every one of its framebuffer layouts rend
   for (const layout of PICTURE_NEEDS.pixel) assert.ok(PICTURE_NEEDS.real.includes(layout), layout);
   for (const layout of PICTURE_NEEDS.clean) assert.ok(PICTURE_NEEDS.pixel.includes(layout), layout);
   assert.deepEqual(picturesFor({ ...every(true), hdrTriple: false }), ['pixel', 'clean']);
+  assert.deepEqual(picturesFor({ ...every(true), hdrTrace: false }), ['pixel', 'clean']);
 });
 
 test('the race draws the chosen picture where the GPU can, else pixel, else clean, else none', () => {

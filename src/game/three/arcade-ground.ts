@@ -7,7 +7,7 @@ export interface ArcadeGroundPose { x: number; y: number; z: number; heading: nu
  * a sea wall, a gorge under a bridge; Infinity where it runs on), and a `flat` side stays at the road's level (quays,
  * harbour, a gorge's banks) where other sides keep the 18 m strip and then rise or fall with the banks
  * (terrain.ts `terrainHeightAt`, shaped by the course's relief). */
-export interface ArcadeGroundSide { readonly edge: number; readonly flat: boolean }
+export interface ArcadeGroundSide { readonly edge: number; readonly flat: boolean; readonly paved?: boolean }
 export type ArcadeGroundShape = (p: number, side: -1 | 1) => ArcadeGroundSide;
 
 export interface ArcadeGroundField {
@@ -15,7 +15,7 @@ export interface ArcadeGroundField {
   heightAt(x: number, z: number): number | null;
   /** The height and whether the point lies on the level strip or a flat side (the strip's material), not the banks;
    * `beyond`, how far past the nearest road edge it lies (the canopy's share, terrain.ts `terrainCanopyAt`). */
-  sample(x: number, z: number): { height: number | null; strip: boolean; beyond?: number };
+  sample(x: number, z: number): { height: number | null; strip: boolean; beyond?: number; pavingDistance?: number };
   /** Whether a point stands clear of every stretch of road but the one at `p`, by `margin` metres past its edge. */
   clearOfOtherLegs(x: number, z: number, p: number, margin: number): boolean;
 }
@@ -112,7 +112,7 @@ function indexGroundStations(roadCells: Iterable<RoadCell>, stationCount: number
  * one stretch of road alone keeps its own banks and two stretches meet in one hillside between them. Within a few
  * metres of a road's edge the ground is that road's own level.
  */
-export function createArcadeGroundField(poses: readonly ArcadeGroundPose[], shape: ArcadeGroundShape): ArcadeGroundField {
+export function createArcadeGroundField(poses: readonly ArcadeGroundPose[], shape: ArcadeGroundShape, outerDrop = 0): ArcadeGroundField {
   const grid = new Map<number, RoadCell>();
   const stations: Station[] = [];
   let last = -Infinity;
@@ -136,7 +136,7 @@ export function createArcadeGroundField(poses: readonly ArcadeGroundPose[], shap
     if (beyond > side.edge) return null;
     return beyond < 18 || side.flat ? -0.08 : terrainBankAt(beyond, station.p, across < 0 ? -1 : 1, across < 0 ? station.rightBank : station.leftBank);
   };
-  const sample = (x: number, z: number): { height: number | null; strip: boolean; beyond?: number } => {
+  const sample: ArcadeGroundField['sample'] = (x, z) => {
     const ix = Math.floor(x / CELL), iz = Math.floor(z / CELL), range = sampleColumns.get(ix)?.get(iz);
     if (!range) return { height: null, strip: true, beyond: NaN };
     let station: Station | undefined, nearest = REACH;
@@ -156,7 +156,10 @@ export function createArcadeGroundField(poses: readonly ArcadeGroundPose[], shap
     if (own === null) return { height: null, strip, beyond };
     // Smoothstep is zero through one metre beyond the road. The nearest station is
     // in its own blend with positive weight, so this interval takes its grade exactly.
-    if (beyond <= 1) return { height: station.y + Math.min(own, -0.08), strip, beyond };
+    // A paved shopfront can face a wooded bank on the same stretch. Use
+    // the nearest road leg for both the grade and the material at a hairpin.
+    const pavingDistance = (across < 0 ? station.right : station.left).paved ? Math.abs(across) : undefined;
+    if (beyond <= 1) return { height: station.y + Math.min(own, -0.08), strip, beyond, pavingDistance };
     let sum = 0, weight = 0;
     const radius = nearest + BLEND, radius2 = radius * radius + DISTANCE_PAD;
     for (let i = range.blendStart; i < range.end; i++) {
@@ -174,7 +177,12 @@ export function createArcadeGroundField(poses: readonly ArcadeGroundPose[], shap
     if (!weight) return { height: null, strip, beyond };
     // Beside the road the ground keeps to its own level, then the blend of the land round it takes over.
     const away = THREE.MathUtils.smoothstep(beyond, 1, 9);
-    return { height: THREE.MathUtils.lerp(station.y + Math.min(own, -0.08), sum / weight, away), strip, beyond };
+    // From the lower switchbacks the outside edge of an uphill bank can
+    // otherwise appear above the trees as a floating shelf. Roll that edge
+    // down continuously, using the distance to the nearest leg so both roads
+    // keep their own shoulders. Trees sample this same descending hillside.
+    const fall = outerDrop ? outerDrop * THREE.MathUtils.smoothstep(nearest, 80, REACH) : 0;
+    return { height: THREE.MathUtils.lerp(station.y + Math.min(own, -0.08), sum / weight, away) - away * fall, strip, beyond, pavingDistance };
   };
   const heightAt = (x: number, z: number): number | null => sample(x, z).height;
   const clearOfOtherLegs = (x: number, z: number, p: number, margin: number) => {
@@ -202,6 +210,54 @@ export interface ArcadeGroundMaterials {
 const GRID = 8, CHUNK = 192;
 const ROAD_MARGIN = 0.08;
 
+type GroundPoint = { p: Point; y: number };
+type Shoulder = { vertices: Point[]; a: number; b: number; c: number };
+// The gutter ribbon is 1.65 m wider than the asphalt and sits 15 mm below it.
+// Keep the ground under it, so the outside edge still meets the slope.
+function shoulderPlane(vertices: Point[], heights: number[]): Shoulder | null {
+  const [u, v, w] = vertices as [Point, Point, Point], det = area2(vertices);
+  if (Math.abs(det) < 1e-8) return null;
+  const dv = heights[1]! - heights[0]!, dw = heights[2]! - heights[0]!;
+  const a = (dv * (w.z - u.z) - dw * (v.z - u.z)) / det;
+  const b = (dw * (v.x - u.x) - dv * (w.x - u.x)) / det;
+  if (det < 0) vertices.reverse();
+  return { vertices, a, b, c: heights[0]! - .015 - .04 - a * u.x - b * u.z };
+}
+
+/** Clip in plan view, carrying the weights of each ground vertex. The largest
+ * height differences occur at corners of the overlap, often midway along an
+ * 8 m bank edge. Lower only the vertices supporting each protruding corner. */
+function clearShoulder(piece: GroundPoint[], road: Shoulder, lower: (p: Point, by: number) => void) {
+  const excess = piece.map(v => v.y - road.a * v.p.x - road.b * v.p.z - road.c);
+  if (Math.max(...excess) <= 0) return;
+  let poly = piece.map(({ p }, i) => ({ x: p.x, z: p.z, u: i === 0 ? 1 : 0, v: i === 1 ? 1 : 0 }));
+  for (let i = 0; i < 3; i++) {
+    const a = road.vertices[i]!, b = road.vertices[(i + 1) % 3]!;
+    const side = (p: Point) => (b.x - a.x) * (p.z - a.z) - (b.z - a.z) * (p.x - a.x);
+    const clipped: typeof poly = [];
+    let prev = poly.at(-1)!, d = side(prev);
+    for (const p of poly) {
+      const next = side(p);
+      if ((d < 0) !== (next < 0)) {
+        const t = d / (d - next);
+        clipped.push({ x: prev.x + t * (p.x - prev.x), z: prev.z + t * (p.z - prev.z),
+          u: prev.u + t * (p.u - prev.u), v: prev.v + t * (p.v - prev.v) });
+      }
+      if (next >= 0) clipped.push(p);
+      prev = p; d = next;
+    }
+    if (!clipped.length) return;
+    poly = clipped;
+  }
+  for (const { u, v } of poly) {
+    const w = 1 - u - v, rise = u * excess[0]! + v * excess[1]! + w * excess[2]!;
+    if (rise <= 0) continue;
+    // The weighted sum of the three drops is exactly the excess height.
+    const drop = rise / (u * u + v * v + w * w);
+    lower(piece[0]!.p, drop * u); lower(piece[1]!.p, drop * v); lower(piece[2]!.p, drop * w);
+  }
+}
+
 /**
  * The ground of an Arcade course on its real road: a grid of `GRID` metre cells out to the field's reach, with the
  * asphalt of every stretch of road cut out exactly (urban-ground.ts), so it can neither fold over a hairpin nor rise
@@ -213,13 +269,20 @@ export function createArcadeGround(poses: readonly ArcadeGroundPose[], field: Ar
   const group = new THREE.Group(); group.name = 'Arcade ground round the real road';
   if (poses.length < 2) return group;
   const cuts = new SpatialIndex<Cut>(32);
-  const edge = (pose: ArcadeGroundPose, sign: number): Point => ({ x: pose.x + Math.cos(pose.heading) * pose.width * sign,
-    z: pose.z - Math.sin(pose.heading) * pose.width * sign });
+  const shoulders = new SpatialIndex<Shoulder>(GRID);
+  const edge = (pose: ArcadeGroundPose, sign: number, extra = 0): Point => ({ x: pose.x + Math.cos(pose.heading) * (pose.width + extra) * sign,
+    z: pose.z - Math.sin(pose.heading) * (pose.width + extra) * sign });
   for (let i = 0; i < poses.length - 1; i++) {
     const a = poses[i]!, b = poses[i + 1]!, corners = [edge(a, -1), edge(a, 1), edge(b, 1), edge(b, -1)];
+    const outer = [edge(a, -1, 1.65), edge(a, 1, 1.65), edge(b, 1, 1.65), edge(b, -1, 1.65)];
     for (const indices of [[0, 2, 1], [0, 3, 2]]) {
       const cut = roadCut(indices.map(index => corners[index]!));
       if (cut) cuts.add(cut, cut.minX - ROAD_MARGIN, cut.maxX + ROAD_MARGIN, cut.minZ - ROAD_MARGIN, cut.maxZ + ROAD_MARGIN);
+      const kerb = shoulderPlane(indices.map(j => outer[j]!), indices.map(j => j < 2 ? a.y : b.y));
+      if (kerb) {
+        const xs = kerb.vertices.map(v => v.x), zs = kerb.vertices.map(v => v.z);
+        shoulders.add(kerb, Math.min(...xs), Math.max(...xs), Math.min(...zs), Math.max(...zs));
+      }
     }
   }
   // The cells within the field's reach of the road: discs round every fourth station, so the open land beyond is
@@ -244,7 +307,7 @@ export function createArcadeGround(poses: readonly ArcadeGroundPose[], field: Ar
     }
     previousX = cx; previousZ = cz;
   }
-  type Site = { sample: ReturnType<ArcadeGroundField['sample']> };
+  type Site = { sample: ReturnType<ArcadeGroundField['sample']>; drop?: number };
   type MeshPoint = Point & { site?: Site };
   const samples = new Map<string, Site>();
   const corners = new Map<number, Map<number, MeshPoint>>();
@@ -264,6 +327,10 @@ export function createArcadeGround(poses: readonly ArcadeGroundPose[], field: Ar
     return site;
   };
   const height = (p: Point): number | null => at(p).sample.height;
+  const lower = (p: Point, by: number) => {
+    const site = at(p);
+    site.drop = Math.max(site.drop ?? 0, by);
+  };
   // Where the ground ends along a side from a point with ground to one without: halved seven times (8 m / 128). A side
   // shared by two triangles gives both the same point, so the clipped edge has no cracks.
   const edges = new Map<string, { p: Point; y: number }>();
@@ -287,6 +354,7 @@ export function createArcadeGround(poses: readonly ArcadeGroundPose[], field: Ar
     // The cuts were indexed with an extra margin. Even a cut that only touches
     // the far edge of this 8 m tile is present in its starting 32 m bucket.
     const fragments = clipGroundTile(tile, cuts.at(x, z));
+    const kerbs = shoulders.at(x, z);
     for (const polygon of fragments) for (let i = 1; i < polygon.length - 1; i++) {
       const triangle = [polygon[0]!, polygon[i + 1]!, polygon[i]!]; // +Y winding
       if (Math.abs(area2(triangle)) < 1e-8) continue;
@@ -302,6 +370,7 @@ export function createArcadeGround(poses: readonly ArcadeGroundPose[], field: Ar
       for (let k = 1; k + 1 < kept.length; k++) {
         const piece = [kept[0]!, kept[k]!, kept[k + 1]!];
         if (Math.abs(area2(piece.map(v => v.p))) < 1e-8) continue;
+        for (const kerb of kerbs) clearShoulder(piece, kerb, lower);
         // The strip's material where most of the piece's corners lie on the strip.
         const strips = piece.filter(v => at(v.p).sample.strip).length;
         const key = `${strips >= 2 ? 'strip' : 'bank'}:${Math.floor(x / CHUNK)}:${Math.floor(z / CHUNK)}`;
@@ -325,7 +394,9 @@ export function createArcadeGround(poses: readonly ArcadeGroundPose[], field: Ar
       }
     }
   }
-  for (const [key, { positions, indices, canopy: shares }] of batches) {
+  for (const [key, { local, positions, indices, canopy: shares }] of batches) {
+    // A site may lie on multiple triangles, material batches and chunk boundaries.
+    for (const [site, index] of local) if (site.drop) positions[index * 3 + 1]! -= site.drop;
     const strip = key.startsWith('strip:');
     const normals = new Array<number>(positions.length).fill(0), uvs: number[] = [], colors: number[] = [], blends: number[] = [];
     const canopy: number[] = [];
@@ -358,6 +429,12 @@ export function createArcadeGround(poses: readonly ArcadeGroundPose[], field: Ar
     geometry.setAttribute('color', new THREE.Float32BufferAttribute(colors, 3));
     geometry.setAttribute('terrainBlend', new THREE.Float32BufferAttribute(blends, 2));
     geometry.setAttribute('terrainCanopy', new THREE.Float32BufferAttribute(canopy, 1));
+    if (strip && materials.strip.userData.urbanPaving) {
+      const distance = new Float32Array(local.size);
+      const soil = materials.strip.userData.urbanPaving.soilDistance;
+      for (const [site, index] of local) distance[index] = Math.min(soil, site.sample.pavingDistance ?? soil);
+      geometry.setAttribute('roadDistance', new THREE.BufferAttribute(distance, 1));
+    }
     geometry.computeBoundingBox(); geometry.computeBoundingSphere();
     const mesh = new THREE.Mesh(geometry, strip ? materials.strip : materials.bank);
     mesh.name = `Arcade ground ${key}`; mesh.receiveShadow = true; group.add(mesh);

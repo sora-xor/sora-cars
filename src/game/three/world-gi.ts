@@ -29,12 +29,40 @@ const emitterData = new Float32Array(GI_EMITTERS * 3 * 4);
 const emitterTexture = new THREE.DataTexture(emitterData, GI_EMITTERS, 3, THREE.RGBAFormat, THREE.FloatType);
 emitterTexture.name = 'World GI emitters';
 let emittersDirty = true;
+const shopExtent = new THREE.Vector4(), lampExtent = new THREE.Vector4();
+let extentDirty = true;
+
+// Bound the actual spheres in the shared float texture, not the camera's
+// search radius. The upper storeys, distant streets and most leaves are
+// outside both sets. A zero uniform (independent shader previews) means
+// unknown, reversed limits mean an empty set. Round outwards at the edge.
+function fitExtent(out: THREE.Vector4, first: number, end: number) {
+  let left = Infinity, near = Infinity, right = -Infinity, far = -Infinity;
+  for (let i = first * 4; i < end * 4; i += 4) {
+    const r = emitterData[i + 3]!;
+    if (!(r > 0)) continue;
+    const x = emitterData[i]!, z = emitterData[i + 2]!;
+    left = Math.min(left, x - r); right = Math.max(right, x + r);
+    near = Math.min(near, z - r); far = Math.max(far, z + r);
+  }
+  if (left > right) out.set(1, 1, -1, -1);
+  else out.set(left - .01, near - .01, right + .01, far + .01);
+}
+function extent(out: THREE.Vector4) {
+  if (extentDirty) {
+    fitExtent(shopExtent, 0, GI_SHOPS);
+    fitExtent(lampExtent, GI_SHOPS, GI_EMITTERS);
+    extentDirty = false;
+  }
+  return out;
+}
 
 function writeEmitter(row: number, slot: number, x: number, y: number, z: number, w: number): void {
   const offset = (row * GI_EMITTERS + slot) * 4;
   x = Math.fround(x); y = Math.fround(y); z = Math.fround(z); w = Math.fround(w);
   if (emitterData[offset] === x && emitterData[offset + 1] === y && emitterData[offset + 2] === z && emitterData[offset + 3] === w) return;
   emitterData[offset] = x; emitterData[offset + 1] = y; emitterData[offset + 2] = z; emitterData[offset + 3] = w;
+  if (row === 0) extentDirty = true;
   emittersDirty = true;
 }
 
@@ -44,6 +72,8 @@ export const worldGi = {
   level: { value: new THREE.Vector4(0, 0, 0, 0) },
   /** The fill's colour (scene-linear light on a white wall). */
   fill: { value: new THREE.Vector3(.1, .108, .22) },
+  shops: { get value() { return extent(shopExtent); } },
+  lamps: { get value() { return extent(lampExtent); } },
   emitters: { get value(): THREE.DataTexture | null {
     if (!(worldGi.level.value.x > 0 || worldGi.level.value.w > 0)) return null;
     if (emittersDirty) { emitterTexture.needsUpdate = true; emittersDirty = false; }
@@ -60,6 +90,15 @@ export const worldGi = {
 export const WORLD_GI_GLSL = /* glsl */ `
 uniform vec4 soraGiLevel; uniform vec3 soraGiFill;
 uniform highp sampler2D soraGiEmitters;
+uniform vec4 soraShopExtent, soraLampExtent;
+bool soraGiOutside(vec3 world, vec4 box) {
+  return box.x != box.z && (any(lessThan(world.xz,box.xy)) || any(greaterThan(world.xz,box.zw)));
+}
+#ifdef SORA_GI_DIRECTION
+// First angular moment of the incoming light, before the cosine term.
+// Only materials that need a moving highlight pay for this accumulator.
+vec3 soraGiDirection = vec3(0.);
+#endif
 /** One emitter's light on a point (world position and unit normal). wrap: the share a face turned away still takes. */
 vec3 soraGiEmitter(int i, vec3 world, vec3 normal, float wrap) {
   vec4 at = texelFetch(soraGiEmitters, ivec2(i, 0), 0);
@@ -74,11 +113,19 @@ vec3 soraGiEmitter(int i, vec3 world, vec3 normal, float wrap) {
   float facing = mix(max(dot(normal, l), 0.), 1., wrap);
   // Only the side the emitter throws its light to (a shop lights the street, not the rooms behind its wall).
   float side = mix(1., smoothstep(-.3, .45, -dot(l, aim.xyz)), aim.w);
+  #ifdef SORA_GI_DIRECTION
+  vec3 incoming = texelFetch(soraGiEmitters, ivec2(i, 1), 0).rgb * (fall * side);
+  float gain = i < ${GI_SHOPS} ? soraGiLevel.x : soraGiLevel.w;
+  soraGiDirection += l * (gain * dot(incoming,vec3(.2126,.7152,.0722)));
+  return incoming * facing;
+  #else
   return texelFetch(soraGiEmitters, ivec2(i, 1), 0).rgb * (fall * facing * side);
+  #endif
 }
 /** The lit shop fronts' light on a point, times their level. */
 vec3 soraGiShops(vec3 world, vec3 normal, float wrap) {
   vec3 sum = vec3(0.);
+  if (soraGiOutside(world,soraShopExtent)) return sum;
   if (soraGiLevel.x <= 0.) return sum;
   for (int i = 0; i < ${GI_SHOPS}; i++) sum += soraGiEmitter(i, world, normal, wrap);
   return sum * soraGiLevel.x;
@@ -86,6 +133,7 @@ vec3 soraGiShops(vec3 world, vec3 normal, float wrap) {
 /** The lamp heads' light on a point, times their level. */
 vec3 soraGiLamps(vec3 world, vec3 normal, float wrap) {
   vec3 sum = vec3(0.);
+  if (soraGiOutside(world,soraLampExtent)) return sum;
   if (soraGiLevel.w <= 0.) return sum;
   for (int i = ${GI_SHOPS}; i < ${GI_EMITTERS}; i++) sum += soraGiEmitter(i, world, normal, wrap);
   return sum * soraGiLevel.w;
@@ -94,6 +142,7 @@ vec3 soraGiLamps(vec3 world, vec3 normal, float wrap) {
 /** Shares the live uniforms with a material's program (call from its onBeforeCompile). */
 export function shareWorldGiUniforms(shader: { uniforms: Record<string, THREE.IUniform> }): void {
   shader.uniforms.soraGiLevel = worldGi.level; shader.uniforms.soraGiFill = worldGi.fill;
+  shader.uniforms.soraShopExtent = worldGi.shops; shader.uniforms.soraLampExtent = worldGi.lamps;
 }
 
 /** A material's share of the bounce light. */
@@ -203,16 +252,20 @@ export const STREET_LAMP = { spacing: 22, clearance: 1.8, headHeight: 6.58, arm:
 /** The same two lamp stations the scenery pool visits every step, indexed along X once per course. All legs of
  * a switchback participate even when the visible instance window recycles stations on just one leg. */
 export function courseGiLampHeads(course: { length: number; circuit: boolean; poses: readonly { p: number }[] },
-  pose: (p: number) => GiCandidate & { heading: number; width: number }): THREE.Vector3[] {
+  pose: (p: number) => GiCandidate & { heading: number; width: number },
+  lampStation: (p: number, side: number) => number | null = p => p, posts?: { x: number; z: number }[]): THREE.Vector3[] {
   const count = Math.max(1, Math.ceil(course.length / STREET_LAMP.spacing));
   const step = course.circuit ? course.length / count : STREET_LAMP.spacing;
   const first = course.circuit ? 0 : Math.ceil(course.poses[0]!.p / step);
   const last = course.circuit ? count - 1 : Math.floor(course.poses.at(-1)!.p / step);
   const heads: THREE.Vector3[] = [];
   for (let station = first; station <= last; station++) {
-    const at = pose(station * step);
     for (const side of [-1, 1]) {
-      const lateral = side * (at.width + STREET_LAMP.clearance - STREET_LAMP.arm);
+      const p = lampStation(station * step, side);
+      if (p === null) continue;
+      const at = pose(p);
+      const base = side * (at.width + STREET_LAMP.clearance), lateral = base - side * STREET_LAMP.arm;
+      posts?.push({ x: at.x + Math.cos(at.heading) * base, z: at.z - Math.sin(at.heading) * base });
       heads.push(new THREE.Vector3(at.x + Math.cos(at.heading) * lateral, at.y + STREET_LAMP.headHeight,
         at.z - Math.sin(at.heading) * lateral));
     }

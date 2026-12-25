@@ -48,6 +48,54 @@ test('the city keeps one material set per picture family and lights the set in u
     // The real set's in-place decorations (stone, roof, neon, awning) never reach the pixel set's materials.
     assert.deepEqual(keys(pixel), pixelKeys, 'the pixel set is as it was');
     assert.notEqual(real.stone.customProgramCacheKey(), pixel.stone.customProgramCacheKey());
+    const compiled = (material: THREE.Material) => {
+      const shader = { ...THREE.ShaderLib.standard, uniforms: {} } as THREE.WebGLProgramParametersWithUniforms;
+      material.onBeforeCompile(shader, {} as THREE.WebGLRenderer);
+      return shader;
+    };
+    const roof = compiled(real.roof), stone = compiled(real.stone);
+    // The stone grid is for dressed masonry alone. It must not cut the
+    // plaster bands on Nara's enclosure into 1.2 m long blocks.
+    const plaster = compiled(real.tsuiji);
+    assert.ok('tsuijiWet' in plaster.uniforms);
+    assert.match(plaster.fragmentShader, /tsuijiNoise\(clay/);
+    assert.match(plaster.fragmentShader, /float shade = cityLeafShade/);
+    assert.doesNotMatch(plaster.fragmentShader, /floor\(m.y \/ .6\)/);
+    for (const original of [pixel.tsuiji, pixel.floodlit, real.floodlit]) {
+      const rock = compiled(original);
+      assert.match(rock.fragmentShader, /floor\(m.y \/ .6\)/);
+      assert.ok(!('tsuijiWet' in rock.uniforms));
+    }
+    // On the photographed courses (photo-course.ts) no floodlight stands at a bridge pier: Real's masonry can drop most of
+    // its fixed glow, and the pixel stone never sees the switch.
+    const filmed = compiled(real.floodlit), drawn = compiled(pixel.floodlit);
+    assert.ok('soraFloodPhoto' in filmed.uniforms && !('soraFloodPhoto' in drawn.uniforms));
+    assert.match(filmed.fragmentShader, /wash \* vec3\(1\., \.8, \.58\) \* \(1\. - \.68 \* soraFloodPhoto\);/);
+    assert.match(drawn.fragmentShader, /wash \* vec3\(1\., \.8, \.58\);/);
+    assert.doesNotMatch(drawn.fragmentShader, /soraFloodPhoto/);
+    // Nor are Hakone's poured arches built from blocks: the joints go there, and the marks of the forms and the rain come.
+    assert.match(filmed.fragmentShader, /\* \.24\) \* fade \* \(1\. - soraFloodPhoto\);/);
+    assert.match(filmed.fragmentShader, /if \(soraFloodPhoto > 0\.\) diffuseColor\.rgb \*= mix\(1\., castConcrete\(m, vColor\.rgb\), soraFloodPhoto\);/);
+    assert.doesNotMatch(drawn.fragmentShader, /castConcrete/);
+    const cloth = compiled(real.flag);
+    assert.notEqual(real.flag.customProgramCacheKey(), pixel.flag.customProgramCacheKey());
+    assert.match(cloth.vertexShader, /attribute vec4 cityCloth/);
+    assert.match(cloth.vertexShader, /transformed \+= normal \* \(travel \* wave\)/);
+    assert.match(cloth.fragmentShader, /fwidth\(vCloth.xy\)/);
+    assert.doesNotMatch(compiled(pixel.flag).vertexShader, /cityCloth/);
+    assert.match(roof.vertexShader, /vTile = vec3/);
+    assert.match(roof.fragmentShader, /rcBump\(-vViewPosition/);
+    assert.doesNotMatch(compiled(pixel.roof).vertexShader, /vTile/);
+    assert.match(compiled(pixel.stone).fragmentShader, /float course = \.9/);
+    assert.doesNotMatch(stone.fragmentShader, /float course = \.9/, 'only the scan defines the joints');
+    assert.equal((real.stone as THREE.MeshStandardMaterial).aoMap, (real.stone as THREE.MeshStandardMaterial).roughnessMap);
+    assert.match(stone.fragmentShader, /texelRoughness\.r/);
+    for (const { fragmentShader, uniforms } of [roof, stone]) {
+      assert.ok('rcWeather' in uniforms && 'soraRealSsrOn' in uniforms);
+      const finish = fragmentShader.lastIndexOf('rcGlossOut =');
+      assert.ok(finish > fragmentShader.indexOf('#include <normal_fragment_maps>'));
+      assert.ok(finish < fragmentShader.indexOf('#include <lights_physical_fragment>'));
+    }
     // Back and forth: the same sets; the clean picture shares the pixel picture's.
     m.setPicture('clean'); assert.equal(m.periodCityMaterials('emblem.png'), pixel);
     m.setPicture('real'); assert.equal(m.periodCityMaterials('emblem.png'), real);

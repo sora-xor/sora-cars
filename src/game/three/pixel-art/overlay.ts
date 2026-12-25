@@ -116,6 +116,23 @@ export function dashedCellLine(ctx: CanvasRenderingContext2D, grid: PixelArtGrid
   }
 }
 
+const SNOW_LAYERS = [
+  { sway: 6, drift: 4, fall: 22 },
+  { sway: 10, drift: 7, fall: 38 },
+  { sway: 16, drift: 11, fall: 62 },
+] as const;
+const PETAL_LAYERS = [
+  { wind: 10, drift: 16, fall: 14, sway: 6 },
+  { wind: 18, drift: 30, fall: 24, sway: 10 },
+] as const;
+const REAL_SNOW = ['rgba(197,212,255,.44)', 'rgba(197,212,255,.44)', 'rgba(255,237,208,.69)'] as const;
+const CLEAN_SNOW = ['rgba(170,178,220,.55)', 'rgba(210,214,240,.7)', 'rgba(246,244,252,.85)'] as const;
+const PETAL_COLOURS = {
+  leaves: ['#c8402a', '#e07a2c', '#e8b440', '#8a3a2a'],
+  blossom: ['#f6c0d2', '#e88fb2', '#ffffff', '#f9d8e4'],
+} as const;
+const mod = (v: number, n: number) => (v % n + n) % n;
+
 /**
  * Atmosphere particles over a race frame: snowfall, sakura petals or maple
  * leaves on the wind. Presentation only, on the render clock. On a pixel-art frame every
@@ -127,21 +144,30 @@ export function drawAtmosphere(ctx: CanvasRenderingContext2D, canvas: HTMLCanvas
   kind: 'snow' | 'blossom' | 'leaves', time: number, wind: number, amount = 1): void {
   if (amount <= 0) return;
   const grid = pixelOverlayGrid(canvas), sx = grid ? grid.artWidth / width : 0, sy = grid ? grid.artHeight / height : 0;
-  const mod = (v: number, n: number) => (v % n + n) % n;
+  const illustrated = canvas.dataset.renderStyle === 'real';
+  // Adjacent particles can share a style. Keep a separate fill for each so overlaps still accumulate.
+  let lastColour = '';
   if (grid) { ctx.save(); ctx.setTransform(1, 0, 0, 1, 0, 0); }
   if (kind === 'snow') {
     // Three depth layers: far flakes are single dim cells drifting slowly,
     // near ones larger, brighter and faster, all swaying on the wind.
-    const count = Math.round(220 * amount);
+    const count = Math.round(220 * amount), colours = grid ? PIXEL_OVERLAY_COLOURS.snow : illustrated ? REAL_SNOW : CLEAN_SNOW;
+    const rotation = -.18 * wind;
     for (let i = 0; i < count; i++) {
-      const layer = i % 3, sway = Math.sin(time * (.5 + layer * .2) + i * 1.37) * [6, 10, 16][layer]!;
-      const x = mod(i * 127.1 + time * wind * [4, 7, 11][layer]! + sway, width + 20) - 10;
-      const y = mod(i * 53.7 + time * [22, 38, 62][layer]!, height + 10) - 5;
+      const layer = i % 3, motion = SNOW_LAYERS[layer]!, colour = colours[layer]!;
+      const sway = Math.sin(time * (.5 + layer * .2) + i * 1.37) * motion.sway;
+      const x = mod(i * 127.1 + time * wind * motion.drift + sway, width + 20) - 10;
+      const y = mod(i * 53.7 + time * motion.fall, height + 10) - 5;
+      if (lastColour !== colour) ctx.fillStyle = lastColour = colour;
       if (grid) {
-        ctx.fillStyle = PIXEL_OVERLAY_COLOURS.snow[layer]!;
         fillArtCells(ctx, grid, x * sx, y * sy, layer === 2 ? 2 : 1, layer === 2 ? 2 : 1);
+      } else if (illustrated) {
+        // Small flecks catch the streetlight. Leave the distant flakes dim.
+        const r = (.34 + .32 * layer) * (1 + .23 * Math.sin(i * 12.8 + time));
+        ctx.beginPath();
+        ctx.ellipse(x, y, r, r * 1.35, rotation, 0, Math.PI * 2);
+        ctx.fill();
       } else {
-        ctx.fillStyle = ['rgba(170,178,220,.55)', 'rgba(210,214,240,.7)', 'rgba(246,244,252,.85)'][layer]!;
         ctx.fillRect(Math.round(x), Math.round(y), 1 + layer, 1 + layer);
       }
     }
@@ -150,17 +176,23 @@ export function drawAtmosphere(ctx: CanvasRenderingContext2D, canvas: HTMLCanvas
     // Maple leaves are fewer, heavier and slower, and spin more lazily.
     const leaves = kind === 'leaves', direction = wind < 0 ? -1 : 1;
     const count = Math.round((leaves ? 70 : 150) * amount), pace = leaves ? .7 : 1;
-    const clean = leaves ? ['#c8402a', '#e07a2c', '#e8b440', '#8a3a2a'] : ['#f6c0d2', '#e88fb2', '#ffffff', '#f9d8e4'];
+    const colours = grid ? PIXEL_OVERLAY_COLOURS[kind] : PETAL_COLOURS[kind];
     for (let i = 0; i < count; i++) {
-      const layer = i % 2, gust = 1 + .5 * Math.sin(time * .7 + i * .37);
-      const x = mod(i * 97.3 + time * direction * (Math.abs(wind) * [10, 18][layer]! + [16, 30][layer]!) * gust * pace, width + 30) - 15;
-      const y = mod(i * 61.1 + time * [14, 24][layer]! * pace + Math.sin(time * 2.3 * pace + i) * [6, 10][layer]!, height + 10) - 5;
+      const layer = i % 2, motion = PETAL_LAYERS[layer]!, colour = colours[(i + layer) % 4]!;
+      const gust = 1 + .5 * Math.sin(time * .7 + i * .37);
+      const x = mod(i * 97.3 + time * direction * (Math.abs(wind) * motion.wind + motion.drift) * gust * pace, width + 30) - 15;
+      const y = mod(i * 61.1 + time * motion.fall * pace + Math.sin(time * 2.3 * pace + i) * motion.sway, height + 10) - 5;
       const turn = Math.sin(time * (leaves ? 3.5 : 6) + i * 2.1), w = turn > .3 ? 2 : 1, h = turn < -.3 ? 2 : 1;
+      if (lastColour !== colour) ctx.fillStyle = lastColour = colour;
       if (grid) {
-        ctx.fillStyle = PIXEL_OVERLAY_COLOURS[leaves ? 'leaves' : 'blossom'][(i + layer) % 4]!;
         fillArtCells(ctx, grid, x * sx, y * sy, w + layer, h + layer * (turn < 0 ? 1 : 0));
+      } else if (illustrated) {
+        // The projected width of a turning petal varies continuously, including edge-on.
+        const span = (leaves ? 2.35 : 1.42) + .84 * layer;
+        ctx.beginPath();
+        ctx.ellipse(x, y, span, span * (.13 + .49 * Math.abs(turn)), i + turn * 1.2, 0, Math.PI * 2);
+        ctx.fill();
       } else {
-        ctx.fillStyle = clean[(i + layer) % 4]!;
         ctx.fillRect(Math.round(x), Math.round(y), (w + layer) * 2, h * 2);
       }
     }

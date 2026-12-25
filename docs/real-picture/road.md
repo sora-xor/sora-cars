@@ -19,6 +19,26 @@ before.
 
 ## The asphalt
 
+### Painted asphalt and reflected street lights
+
+On dry roads, broad cool shadow patches deepen toward the kerb and finer flecks pick out the aggregate.
+On soaked streets, an indigo wash holds the darker values between the lamps. Paint wears away in small chips
+across both surfaces. The marks follow the ribbon in metres, so they stay on the asphalt through camera turns.
+
+The soaked street picks up broken reflections from up to twelve street lamps and five lit shop windows ahead.
+`updateRealRoadLamps` projects their bearings from the race camera after it moves. The shader draws the amber
+reflection and its narrow red rim together. The shops also contribute their own colours. The strokes blend
+between sizes as the road recedes, with less variation at speed.
+The shader limits this effect to the race view so the car's local reflection probe never sees the camera's glints.
+The aerial view skips the effect. The reflections use the existing road material and noise texture.
+
+The reflection trace gives less weight to the bright horizon where the film is seen from a low angle. Open water
+and the standing water in puddles keep their own reflection strength. For a live comparison, set
+`window.__soraReal.configure('road', { lampScatter: 0 })` to switch off the lamp and shop glints.
+Set `strokes` (default 1) to 0 to remove the pigment treatment independently.
+
+### Surface
+
 - Road space from the ribbon's UVs (lateral and progress metres) plus a `roadWidth` attribute (half width) added to the
   road ribbon in the real picture only.
 - `asphalt_02` at its authored 3 m (3.2 m across), sampled twice at two scales/offsets blended by a 7 m world field, so
@@ -319,11 +339,11 @@ as a false colour), `paintRetro` (3) and
 `paintGlow` (.5): the paint's glass beads and its sky-glow floor (0 and 0 for the A/B), `paintRetroSoaked` (1) and
 `paintGlowSoaked` (.2) theirs on a soaked road; `sparkle` (1, 0-1) and `fine`
 (1): the stones' glints and the fine break-up band (0 skips their fetches; `fine` sets the shared
-`soraRealFineGain`, so PIPELINE's reflections and CARS's streaks follow it); `motion` (1, 0-1: the shutter, as a share
+`soraRealFineGain`, so PIPELINE's reflections and CARS's streaks follow it); `motion` (.42, 0-1: the shutter, as a share
 of a 60 Hz frame; 0 ignores the travel, the A/B's before); `wetAlbedo` (.21), `dense` (1, 0-1), `glints` (1: the tops' and the ridges', 0
 skips the second facet fetch) and `ridges` (3: a ring's ridge against a glinting top; 1 barely showed, 6 read as
-glitter). Round 27: `pockets` (1), `pocketTail` (4), `lampMirror` (6), `filmLobe` (1, 0-1), `sheen` (2), `sheenRough`
-(.3), `sheenCap` (.05), `soakedTail` (2), `soakedTailCap` (.5), `missRough` (.15), `oneWay` (1), `periodPaint` (1: the
+glitter). The wet film uses `pockets` (1), `pocketTail` (4), `lampMirror` (6), `lampScatter` (1), `filmLobe` (1, 0-1), `sheen` (.24), `sheenRough`
+(.3), `sheenCap` (.05), `soakedTail` (.46), `soakedTailCap` (.5), `missRough` (.15), `oneWay` (1), `periodPaint` (1: the
 fourth pass's paint, furniture and dry-road detail; 0 the BEFORE); `debugGloss` 2-6 (above). Fifth pass: `dryLift`
 (1.4), `mountainAge` (1.12), `paintWear` (.86), `dryAo` (.45), `dayGlow` (.15), `bounce` (.04 since the seventh pass), `paintSoakedBase` (1),
 `paintSheen` (0), `paintSoakedRough` (.35); the BEFORE is 1, 1, 1, 1, 1, 0, .84, 1, .1. Sixth pass: `wetOnset` (.5 s; 0 snaps).

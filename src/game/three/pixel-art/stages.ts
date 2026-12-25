@@ -67,6 +67,7 @@ export interface PixelArtSharedUniforms {
   resolvedColor: U<THREE.Texture | null>;
   /** x: linear depth (m); y: coverage of the owning set; z: nearest depth in the cell; w: sky fraction. */
   resolvedData: U<THREE.Texture | null>;
+  artSignedDepth: U<boolean>;
   /** R8: asphalt sample count in the low nibble, water sample count in the high nibble. */
   materialCoverage: U<THREE.Texture | null>;
   /** xyz: world-space normal reconstructed at art resolution; w: 1 on geometry, 0 on sky. */
@@ -138,6 +139,7 @@ export function createSharedUniforms(): PixelArtSharedUniforms {
     artCameraWorld: { value: new THREE.Matrix4() },
     artPreviousViewProjection: { value: new THREE.Matrix4() }, artHasPrevious: { value: 0 }, artTime: { value: 0 },
     sceneColor: { value: null }, sceneDepth: { value: null }, resolvedColor: { value: null }, resolvedData: { value: null },
+    artSignedDepth: { value: false },
     materialCoverage: { value: null },
     normals: { value: null }, hdr: { value: null }, graded: { value: null }, accumulated: { value: null }, artAccumReady: { value: 0 }, artAccumOffset: { value: 0 }, image: { value: null }, marks: { value: null },
     anchors: { value: null }, surfaceFields: { value: null }, artSurfaceReady: { value: 0 }, history: { value: null },

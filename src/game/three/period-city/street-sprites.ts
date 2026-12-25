@@ -22,6 +22,17 @@ export const SPRITE_PIXELS_PER_METRE = 78 * SPRITE_SCALE / 1.7;
 export const SPRITE_BASELINE = 140;
 
 /**
+ * Signed offset of the stance from the centre of each double-width frame, in
+ * full-size texels. The sheets were centred on the top quarter of the drawing,
+ * which follows the flag or signalling arm. Use the midpoint of the shoes
+ * instead. The atlas and both size ladders share these cuts.
+ */
+export const SPRITE_STANCE = {
+  cheer: [34, 13, -28, 7, 30, -32, -23, -23],
+  signal: [11, 11, -14, -10, -10, 1],
+} as const;
+
+/**
  * How a row's columns are laid out, as the sprite shader reads them.
  * walker: 0 front, 1-4 front walk, 5 back, 6-9 back walk, 10 side, 11-14 side walk.
  * cheer (double-width cells): 0-7 front, 8-11 back, 12-15 side. squat: 0 front, 1 side, 2 back, 3 arms folded.

@@ -78,10 +78,15 @@ test('far ridges by day: violet masses darker than their haze, on wooded hills s
 test('a temple wall takes leaf shade in the golden hours, calm at speed, and its own material', async () => {
   const [ground, materials, geometry] = await Promise.all([source('game/three/period-city/open-ground.ts'),
     source('game/three/period-city/materials.ts'), source('game/three/period-city/geometry.ts')]);
-  // Only the temple's earthen wall and its white lines take the new key; the 77 floodlit landmark parts keep theirs.
-  assert.ok(geometry.includes("| 'tsuiji' | 'leaf';") && geometry.includes('floodlit: 3, tsuiji: 3'));
+  // The temple's earthen wall and white lines share the plaster shader
+  // with the Real Tsuruga and Nijō parapets. Other moat walls keep their masonry.
+  assert.ok(geometry.includes("| 'tsuiji' | 'leaf'") && geometry.includes('floodlit: 3, tsuiji: 3'));
   assert.ok(ground.includes("strip(b, 'tsuiji', s0, s1, () => wall, .45, () => wall, 3.4, toRoad);"));
-  assert.equal((ground.match(/'tsuiji'/g) ?? []).length, 2);
+  assert.equal((ground.match(/strip\(b, 'tsuiji'/g) ?? []).length, 2);
+  assert.ok(ground.includes('const tsuruga = real && b.signs === SIGN_REGIONS.aizu;'));
+  assert.ok(ground.includes('const nijo = real && b.signs === SIGN_REGIONS.kyoto;'));
+  assert.ok(ground.includes('const tiled = tsuruga || nijo;'));
+  assert.equal((ground.match(/tiled \? 'tsuiji' : 'wall'/g) ?? []).length, 1);
   assert.ok(materials.includes('tsuiji: floodlitMaterial(true)') && materials.includes("leafy ? 'period-city-tsuiji-v2' : 'period-city-floodlit-v5'"));
   // November 12: the wall keeps its full sun in the golden hours (none of the walls' cut) and the shade covers less of it,
   // so it reads as sunlit golden plaster dappled with shade, as the repaint paints it (wall band L .46 to .58; repaint .58).
@@ -198,8 +203,9 @@ test('round lamps deepen toward their limb, and a canopy’s underside is a warm
   assert.ok(materials.includes('if (vLampAnimation.x > 1.5 && vLampAnimation.y < .5) {') && materials.includes('export const lampLimb = { value: .85 };'));
   // The shopping streets' globes wear a dark cap and collar; no canopy keeps the flat cream sheet.
   assert.ok(street.includes("b.cylinder('metal', x + dx, 3.93, z, .235, .07, 10); b.cylinder('metal', x + dx, 3.49, z, .12, .06, 10, false);"));
-  // (13: round 27's glass office adds its entrance canopy's soffit, buildings.ts glassOffice.)
-  assert.ok(!/flat\('lamp', [^;]*, -1\)/.test(landmarks + buildings) && (landmarks + buildings).split('b.soffit(').length === 13);
+  // Twelve existing canopies plus Daimaru, the Miyako Hotel and the station arcade.
+  assert.doesNotMatch(landmarks + buildings, /flat\('lamp', [^;]*, -1\)/);
+  assert.equal((landmarks + buildings).match(/b\.soffit\(/g)?.length, 15);
 });
 
 test('fallen leaves are cut into maple leaves near the camera and stay diamonds far off, without shadows', async () => {
@@ -208,7 +214,8 @@ test('fallen leaves are cut into maple leaves near the camera and stay diamonds 
   // Lobes thinner than an art cell fill out to the diamond, which alone remains far off and at cityLeafShape 0.
   assert.ok(materials.includes('float inside = cityLeafShape > .5 ? max(maple - 1.5 * smoothstep(.16, .26, span), diamond - (1. - fill) * 1.2) : diamond;'));
   assert.ok(materials.includes('if (inside < 0.) discard;'));
-  assert.ok(index.includes("new Set(['glass', 'lamp', 'sign', 'water', 'neon', 'flag', 'leaf'])"));
+  const shadowless = index.match(/const SHADOWLESS[^;]*;/)?.[0];
+  for (const key of ['glass', 'lamp', 'sign', 'water', 'neon', 'flag', 'leaf', 'flower']) assert.ok(shadowless?.includes(`'${key}'`), key);
   // The square holds the old diamond at its old length (the diamond's half-length .8 of the square's, 1 / 1.25).
   assert.ok(street.includes('const LEAF_SQUARE = 1.25;') && materials.includes('float diamond = 1. - abs(vLeaf.y) / .8 - abs(vLeaf.x) / .52;'));
   // The outline itself, as the shader cuts it: seven lobes round a hub, a notch where the stalk joins.

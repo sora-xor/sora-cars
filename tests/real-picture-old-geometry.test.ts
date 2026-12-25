@@ -16,8 +16,11 @@ import { createPeriodCityLayout, type PeriodDistrict } from '../src/game/three/p
 
 const DISTRICTS: readonly PeriodDistrict[] = ['kanda', 'residential', 'town', 'office', 'government', 'moat', 'park', 'shrine',
   'temple', 'pond', 'onsen', 'rural', 'nikko', 'harbour', 'freight-yard', 'forest', 'quay'];
-/** sha256 of each lot's geometry hash, lot by lot, as c69e000 builds the street (pixel and clean share a world). */
-const BASE = '21e65f27deae94d33841a71bb4652a34b1d64b55726f4f20c5b080adbd5667be';
+/** sha256 of each lot's geometry hash, lot by lot, as c69e000 builds the street (pixel and clean share a world).
+ * Renewed on 2026-12-23: the pennant sheet had four identical club cloths, and three of those cells now hold the town's
+ * cloths of the photographed courses, so every club pick is the first cell. The base's own source, made to pick only
+ * that cell, hashes to this same value; as shipped it was 21e65f27deae94d3. The drawn cloth is the same print. */
+const BASE = 'e96ec4cf02fd9d8907361eb56f4146e1b1d21721f4e86925a36144016b00550c';
 
 function streetDigest(picture: Picture): { digest: string; lots: number; typologies: Set<string> } {
   const length = DISTRICTS.length * 400;

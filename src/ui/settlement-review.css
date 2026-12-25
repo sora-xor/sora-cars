@@ -1,0 +1,26 @@
+.settlement-review {
+  width: min(40rem, calc(100vw - 1.5rem));
+  max-width: calc(100vw - 1.5rem);
+  max-height: calc(100dvh - 2rem);
+  margin: auto;
+  color: var(--cream);
+  background: #211a2b;
+  border: 1px solid #78697f;
+  padding: clamp(1rem, 4vw, 2rem);
+  overscroll-behavior: contain;
+  overflow: auto;
+}
+.settlement-review::backdrop { background: #0d0814dd; }
+.settlement-review h2 { font-size: 1.4rem; line-height: 1.4; }
+.settlement-review small { display: block; font-size: .8rem; color: #d7cbd9; }
+.settlement-review dl { margin: 1.5rem 0; }
+.settlement-review dt { margin: .9rem 0 .2rem; font-size: .85rem; color: #ddcfe1; }
+.settlement-review dd { margin: 0; overflow-wrap: anywhere; font: .9rem/1.5 monospace; }
+.settlement-review dd strong { display: block; font-size: 1rem; }
+.settlement-review .settlement-winner { color: #ffe9a3; }
+.settlement-review p { font-size: .9rem; line-height: 1.6; border-top: 1px solid #56495b; padding-top: 1rem; }
+.settlement-review footer { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: .5rem; margin-top: 1.25rem; }
+.settlement-review footer button { margin: 0; min-height: 44px; padding: .75rem; font-size: .85rem; line-height: 1.5; }
+@media (max-width: 32rem) {
+  .settlement-review footer button { width: 100%; }
+}

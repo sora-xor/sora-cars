@@ -139,8 +139,12 @@ test('round 27 light pass 5: a golden hour\'s shade is lit by the low sun\'s who
   // The sky's term (all an up-facing road gets from the fill): still cool, no longer the zenith's blue (pass 3: blue
   // twice the red, the road in shade blue-grey without ROAD's bounce).
   assert.ok(low.fillSky[2] > low.fillSky[0] && low.fillSky[2] / low.fillSky[0] < 1.6, `sky ${low.fillSky}`);
-  // The ground's term (walls, trunks, car sides): the key's colour at more than three quarters of its luminance.
-  assert.ok(lum(low.fillGround) > 0.75 * lum(low.keyColour) && low.fillGround[0] > low.fillGround[2], `ground ${low.fillGround}`);
+  // The ground bounce keeps wall detail, with enough shade for the first lit rooms to stand out.
+  const bounce = lum(low.fillGround) / lum(low.keyColour);
+  assert.ok(bounce > .35 && bounce < .55 && low.fillGround[0] > low.fillGround[2], `ground ${low.fillGround}`);
+  const day = realLightFrame({ ...golden, golden: 0 });
+  assert.ok(low.windowsGround > day.windowsGround && low.windowGain > day.windowGain);
+  assert.ok(low.shopIntensity > day.shopIntensity && low.keyIntensity < day.keyIntensity);
   // The sunrise's own bounce unchanged.
   assert.ok(Math.abs(lum(dawn.fillGround) - 0.55 * lum(dawn.keyColour)) < 1e-9, `dawn ground ${dawn.fillGround}`);
 });

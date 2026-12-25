@@ -1,9 +1,14 @@
-# Canonical first-release race outcomes
+# Stock race outcomes
 
-The SDK exposes one `RaceV1` result policy through `deriveRaceResultV1` and `deriveRaceOutcomeV1`. Every eligible racer ranks ahead of every forfeited racer, including a racer who finished before forfeiting. Eligible finish ties split the prize. A sole eligible survivor wins technically; at the time limit the greatest eligible progress wins, including exact distance ties. All-forfeit sessions have no winners and refund original stakes.
+The ranking uses the physical race state at the [earliest terminal boundary](game-terminal-history.md), including removals at that boundary. A later timeout only marks an inactive input key in the ledger. It leaves the standings and awards intact.
 
-`isRaceTerminalStateV1` checks the native terminal predicate. Result derivation validates exact native state shapes and bounded integers; it does not establish reachability, accepted inputs, ledger inclusion or finality. Native execution proof verification and authenticated ledger verification remain separate requirements.
+Eligible racers rank ahead of forfeited racers, even if a removed racer finished first. Within each group, finishers rank by increasing finish tick, followed by unfinished cars in order of decreasing distance. Equal results display in original slot order. This order never breaks an award tie.
 
-The game uses this same policy for HUD positions, result places, replay/history and generic outcome construction. There are no old-policy aliases or profile-selected historical result fallbacks. Source changes during first-release development invalidate prior profile qualification; native-origin outcome fixtures must be regenerated from the current reference. Standalone replay files require the current rules commitment rather than silently accepting obsolete driving semantics.
+- If an eligible car finished, all eligible racers tied for the earliest finish share the win.
+- If only one eligible car remains, it wins even without reaching the finish.
+- At the time limit, if no eligible car finished, all eligible cars tied for the greatest progress win.
+- If every racer forfeited by the terminal boundary, there are no winners and the original stakes are refunded.
 
-SDK source: `../iroha/javascript/iroha_js/src/raceOutcomes.js`. Native source: `../iroha/crates/iroha_core/src/execution_proofs/race.rs`. Current native-origin vectors: `../iroha/javascript/iroha_js/test/fixtures/race-outcomes-v1.json`.
+The browser uses the pinned SDK's [RaceV1 outcome derivation](../vendor/iroha/javascript/iroha_js/src/raceOutcomes.js) on the simulated terminal state. [Stock history validation](../src/chain/history.ts) checks eligibility, order and winner slots against the full accepted history. The result records both `physical_terminal_tick` and `accepted_through_tick` so a longer dispute history is visible.
+
+A well-formed result alone cannot establish reachability, input acceptance, ledger inclusion or finality. Settlement requires the public replay, original roster's checkpoint certificates and authenticated ledger record for the exact Stock profile.

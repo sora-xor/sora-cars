@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import test from 'node:test';
+import { shutterFraction } from '../src/game/three/real/shutter';
 import * as THREE from 'three';
 import { materialTextures, programsNearUnitLimit, releaseRendererHolds } from '../src/game/three/shader-warmup';
 
@@ -58,21 +59,27 @@ test('review 2 #8: a disposed world\'s renderer is let go by the shared material
 });
 
 
-test('the output: halation from the near glare, a one-step dither, and neither nor the grain on the pixel cars', () => {
+test('the finish shares near glare with the cars and keeps dither and grain in the scenery', () => {
   const glsl = readFileSync(new URL('../src/game/three/real/pipeline-glsl.ts', import.meta.url), 'utf8');
   const pass = readFileSync(new URL('../src/game/three/real/pass.ts', import.meta.url), 'utf8');
   const output = glsl.slice(glsl.indexOf('export function outputFragment'), glsl.indexOf('The reflection trace buffer at'));
   // Halation reuses the near levels the core glare reads (no new lookups), in the emulsion's red, scaled by the spread
-  // that is 0 over the pixel cars.
+  // that attenuates the glare over the car layer.
   assert.match(output, /vec3 near = bicubic\(bloom1, vUv\) \+ bicubic\(bloom2, vUv\);/);
   assert.match(output, /glare \+= spread \* halation \* realGradeLuma\(near\) \* halationTint;/);
   assert.equal(output.split('bicubic(bloom1').length - 1, 1, 'the 1/4 level is read once');
-  // The car mask is found whenever grain or dither draws, and both leave the car cells alone.
-  assert.match(output, /\|\| grain > 0\.0 \|\| dither > 0\.0/);
-  assert.equal(output.match(/\* \(1\.0 - onCar\)/g)?.length, 5, 'the veil, the chroma toe, both grains and the dither');
+  // Edge reconstruction needs the car depth even when grain and dither are off.
+  assert.match(output, /float carZ = carLayerDistanceAt\(gl_FragCoord\.xy\);/);
+  assert.match(output, /if \(onCar > \.5\) \{\s*source = resolveVehicle\(source,carZ\);/);
+  assert.match(output, /wide \/= 1\. \+ [\d.]+ \* innStreet\(\) \* gradeShare \* realGradeLuma\(wide\);/,
+    'only compress the broad lamp halo over the inn street, leaving the car palette alone');
+  assert.match(output, /splitTone \* \(1\.0 - onCar\)/, 'the colour split should leave the car palette intact');
+  assert.equal(output.match(/\* \(1\.0 - onCar\)/g)?.length, 6, 'the veil, the chroma toe, the colour split, both grains and the dither');
   assert.match(output, /colour \+= dither \* \(1\.0 - onCar\) \* \(hash\(seed \* 0\.71\) \+ hash\(seed \* 1\.13 \+ 19\.0\) - 1\.0\) \/ 255\.0;/);
   // The options, and their uniforms set each frame (halation follows the core glare's strength; no bloom, none).
-  assert.match(pass, /\n  halation: 3,\n/);
+  assert.match(pass, /\n  halation: 0\.64,\n/);
+  assert.match(pass, /\n  carGlare: 0\.54,\n/);
+  assert.match(output, /float spread = mix\(1\.0, carGlare, onCar\);/);
   assert.match(pass, /\n  dither: 1,\n/);
   assert.match(pass, /output\.uniforms\.halation!\.value = Math\.max\(0, pipelineOptions\.halation\) \* output\.uniforms\.bloomCore!\.value;/);
   assert.match(pass, /output\.uniforms\.dither!\.value = Math\.max\(0, pipelineOptions\.dither\);/);
@@ -127,4 +134,16 @@ test('third pass (review 3): the warm-up names the programs within a texture uni
   const near = programsNearUnitLimit(gl as unknown as WebGL2RenderingContext, list);
   assert.deepEqual(near, [{ name: 'road', units: 16, max: 16 }]);
   assert.deepEqual(programsNearUnitLimit(gl as unknown as WebGL2RenderingContext, list, 3).map(entry => entry.name), ['road', 'light']);
+});
+
+test('world shutter is frame-rate independent and never exposes a skipped pose', () => {
+  const s = 1 / 210;
+  for (const hz of [24,30,60,90,120]) {
+    const frame = 1 / hz;
+    assert.ok(Math.abs(shutterFraction(s,frame,true) * frame - s) < 1e-8);
+  }
+  for (const dt of [NaN,-1,0,.1,1]) assert.equal(shutterFraction(s,dt,true),0);
+  assert.equal(shutterFraction(s,1 / 60,false),0);
+  assert.equal(shutterFraction(0,1 / 60,true),0);
+  assert.ok(shutterFraction(s,1 / 360,true) < 1);
 });

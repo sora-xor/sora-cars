@@ -104,6 +104,11 @@ test('on a cold dawn an idling car breathes exhaust, a moving one none; the stre
     effects.setPainted(false); effects.setRealSpray(true, light, .5, 0, 6);
     const lamps = (puffs.material as THREE.ShaderMaterial).uniforms.sprayLamps!.value as THREE.Vector4[];
     assert.equal(lamps[0]!.w, 6);
+    const density = (puffs.material as THREE.ShaderMaterial).uniforms.sprayDensity!;
+    effects.setRealSpray(true, light, .5, 0, 6, 0);
+    assert.ok(density.value > 0 && density.value < .2, 'just a trace of mist on a clearing street');
+    effects.setRealSpray(true, light, .5, 0, 6, 1);
+    assert.equal(density.value, 1, 'full spray during a downpour');
     // No dawn: no exhaust.
     for (let t = 1; t < 3; t += 1 / 30) effects.update([car(0)], t, false, false, 0);
     assert.equal(exhaustPuffs(), 0);
@@ -172,7 +177,7 @@ test('at night a dark paint catches the lamps in one warm stepped line where its
 });
 
 test('a far car facing the camera lays its head-lamp tracks down the road, white-hot under the lamp and gold beyond', async () => {
-  const { realHeadSpan, HEAD_CLEAR, TailStreaks } = await import('../src/game/three/tail-streaks');
+  const { realHeadSpan, realTailSpan, HEAD_CLEAR, TailStreaks } = await import('../src/game/three/tail-streaks');
   const { CARS_DEFAULTS } = await import('../src/game/three/real/car-layer');
   const { getPicture, setPicture } = await import('../src/game/three/graphics');
   const options = { headGrow: CARS_DEFAULTS.headGrow };
@@ -184,6 +189,12 @@ test('a far car facing the camera lays its head-lamp tracks down the road, white
   for (let d = 5; d < 80; d += 5) assert.ok(realHeadSpan(d + 5, options) >= realHeadSpan(d, options));
   assert.equal(realHeadSpan(25, { headGrow: 0 }), 1);
   assert.equal(realHeadSpan(NaN, options), 1);
+  // Rivals' red reflections must stay visible down the road, without reaching over a hill crest.
+  assert.equal(realTailSpan(6), 1);
+  assert.ok(realTailSpan(16) > 1 && realTailSpan(16) < 2);
+  assert.equal(realTailSpan(50), 2);
+  assert.equal(realTailSpan(NaN), 1);
+  for (const d of [10, 20, 25, 40, 80]) assert.ok(realTailSpan(d) <= realHeadSpan(d, options));
   assert.ok(CARS_DEFAULTS.headReach > 1 && CARS_DEFAULTS.headCore > 0);
   // The real program: the span stretches the head quad's metres and its fade; the core turns white past the hot level.
   const before = getPicture();
@@ -200,6 +211,6 @@ test('a far car facing the camera lays its head-lamp tracks down the road, white
     streaks.dispose();
   } finally { setPicture(before); }
   assert.ok(fragment.includes('float past = vStreak.y * 7.900 * span - 0.900'));
-  assert.ok(fragment.includes('float reach = max(tailShape.z * tailWet.y * mix(1., tailHead.x * span, headTrack), .05);'));
+  assert.ok(fragment.includes('tailShape.z * tailWet.y * span') && fragment.includes(', tailHead.x, headTrack)'));
   assert.ok(fragment.includes('headTint = mix(headTint, vec3(1., .99, .96), tailHead.y * smoothstep(tailHot.w, tailHot.w * 2.5, energy));'));
 });

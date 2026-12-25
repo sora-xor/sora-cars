@@ -1,8 +1,8 @@
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
-import { constants } from 'node:fs';
-import { copyFile, lstat, mkdir, readdir, readFile, writeFile } from 'node:fs/promises';
+import { lstat, mkdir, readdir, readFile, stat, writeFile } from 'node:fs/promises';
 import { dirname, relative, resolve, sep } from 'node:path';
+import { cloneFiles, digestFile, mapParallel } from './lib/release-files.mjs';
 import { MUSIC_ITEMS, MUSIC_LICENSE } from '../src/game/music-catalog';
 import { STORY_ANGLE_ART, STORY_BEAT_ART, STORY_CUT_ART, STORY_SCENES } from '../src/game/story-scenes';
 import { CHAPTERS } from '../src/game/story';
@@ -58,9 +58,13 @@ const entryHtml = await readFile(resolve(input, 'index.html'), 'utf8');
 const entryBundles = new Set([...entryHtml.matchAll(/(?:src|href)="\.\/(assets\/index-[^"]+\.(?:js|css))"/g)].map(match => match[1]));
 assert.ok([...entryBundles].some(path => path?.endsWith('.js')), 'cannot identify the frozen JavaScript entrypoint');
 const sourceNames = new Set(inputFiles.map(file => relative(input, file).split(sep).join('/')));
+// Every input is read and hashed once. The checks below share these results.
+const inputEntries = new Map((await mapParallel(inputFiles, async file => ({
+  path: relative(input, file).split(sep).join('/'), bytes: (await stat(file)).size, sha256: await digestFile(file),
+}))).map(entry => [entry.path, entry]));
 for (const [path, pin] of music) {
-  const bytes = await readFile(resolve(input, path));
-  assert.ok((pin.bytes === undefined || bytes.length === pin.bytes) && sha(bytes) === pin.sha256, `catalog hash mismatch: ${path}`);
+  const entry = inputEntries.get(path);
+  assert.ok(entry && (pin.bytes === undefined || entry.bytes === pin.bytes) && entry.sha256 === pin.sha256, `catalog hash mismatch: ${path}`);
 }
 for (const name of story) assert.ok(sourceNames.has(`assets/story/${name}`), `missing runtime story image: ${name}`);
 for (const destination of Object.values(optimizedDrivingAssets)) assert.ok(sourceNames.has(`assets/${destination}`), `missing optimized driving asset: ${destination}`);
@@ -71,9 +75,8 @@ if (reuseArchive) {
   const javascript = await Promise.all(inputFiles.filter(path => path.endsWith('.js')).map(path => readFile(path, 'utf8')));
   assert.ok(javascript.some(text => text.includes(archive.origin)), 'build does not contain the explicit retained publication; build with VITE_SORA_CARS_REUSE_ARCHIVE=1');
 }
-for (const file of inputFiles) {
-  const path = relative(input, file).split(sep).join('/');
-  const bytes = await readFile(file), entry = { path, bytes: bytes.length, sha256: sha(bytes) };
+for (const entry of inputEntries.values()) {
+  const { path } = entry;
   let reason = '';
   const pinnedArchive = (archive.files as Record<string, { bytes: number; sha256: string }>)[path];
   if (reuseArchive && pinnedArchive) {
@@ -98,10 +101,6 @@ await mkdir(dirname(output), { recursive: true });
 await writeFile(`${output}.inventory.json`, `${JSON.stringify(report, null, 2)}\n`, { flag: 'wx' });
 if (maximumArg) assert.ok(Number.isSafeInteger(Number(maximumArg)) && total <= Number(maximumArg), `runtime payload ${total} exceeds budget ${maximumArg}; full feature assets were preserved`);
 await mkdir(output);
-for (const entry of included) {
-  const target = resolve(output, entry.path);
-  await mkdir(dirname(target), { recursive: true });
-  await copyFile(resolve(input, entry.path), target, constants.COPYFILE_EXCL | constants.COPYFILE_FICLONE);
-  assert.equal(sha(await readFile(target)), entry.sha256, `release copy differs: ${entry.path}`);
-}
+await cloneFiles(included.map(entry => ({ source: resolve(input, entry.path), target: resolve(output, entry.path) })));
+await mapParallel(included, async entry => assert.equal(await digestFile(resolve(output, entry.path)), entry.sha256, `release copy differs: ${entry.path}`));
 console.log(JSON.stringify({ output, inventory: `${output}.inventory.json`, payloadBytes: total, excludedBytes: report.excludedBytes, files: included.length, catalogFilesVerified: music.size }));

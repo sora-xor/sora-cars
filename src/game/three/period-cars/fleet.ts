@@ -4,6 +4,7 @@ import { BUILD_KEYS, isFactoryHachiroku, type CarBuild } from '../../car-builds'
 import { addDissolve, carNight, loadDetailedCar } from '../asset-car';
 import type { CarModel } from '../car';
 import { createDetailedDriver } from '../driver';
+import { isRealPicture } from '../graphics';
 import { createPeriodCar, type CarDecals } from './model';
 
 /**
@@ -62,8 +63,10 @@ export class CarFleet {
       const driver = this.drivers.pop();
       this.topUp();
       if (!driver && !this.driversFailed) return null;
-      // Round 22: each slot's own plate (its serial matches the pixel-art plate's).
-      return createPeriodCar(build.body, build, { ...this.decals, plate: plateTexture(slot) ?? this.decals.plate }, HOOKS, driver);
+      // Round 22: each slot's own plate (its serial matches the pixel-art plate's). The real picture prints its rear
+      // plates with this office and kana (real/car-layer.ts), and a car carries one registration.
+      const plate = (isRealPicture() ? plateTexture(slot, '群 55', 'ね') : plateTexture(slot)) ?? this.decals.plate;
+      return createPeriodCar(build.body, build, { ...this.decals, plate }, HOOKS, driver, undefined, slot);
     }
     const job = `${slot}|${key}`, done = this.finished.get(job);
     if (done) { this.finished.delete(job); return done; }

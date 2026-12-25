@@ -8,7 +8,7 @@ import * as THREE from 'three';
  * also estimates each texel's occlusion from that depth (a few samples of the scalable ambient obscurance estimator about
  * the depth normal, turned a little every frame), blends it with the last frame's estimate reprojected (camera motion
  * only: the world pass holds no cars, so its depth never moves on its own) and writes the result beside the trace (a
- * second colour target: occlusion and the texel's view distance). The next frame's world pass reads it in every lit,
+ * second colour target: visibility, distance and two bands of incoming diffuse light). The next frame's world pass reads it in every lit,
  * opaque built-in material: a depth-aware bilinear lookup at the fragment's place in that frame, reprojected, that
  * multiplies only the indirect light (three's `reflectedLight.indirectDiffuse`, the clearcoat's and the environment's
  * specular through three's specular occlusion). One frame late is invisible for a still world; a texel whose depth no
@@ -33,7 +33,7 @@ export const realAoMap = shared(new THREE.ExternalTexture());
 export const REAL_AO_LIBS = ['standard', 'physical', 'lambert', 'phong', 'toon'] as const;
 
 export const realAoUniforms = {
-  /** x strength (0 off: outside the world pass, before the first estimate), y unused, zw 1 / the map's size in texels. */
+  /** x strength (0 off: outside the world pass, before the first estimate), y diffuse return, zw 1 / the map's size in texels. */
   soraRealAo: { value: shared(new THREE.Vector4(0, 0, 1, 1)) },
   /** This frame's view space to the clip space of the frame the map was estimated in. */
   soraRealAoReproject: { value: shared(new THREE.Matrix4()) },
@@ -42,11 +42,12 @@ export const realAoUniforms = {
 
 /**
  * GLSL shared by the material lookup and the trace pass's history: the depth-aware bilinear lookup of an occlusion map
- * (r occlusion, g the texel's view distance) at a clip position of the map's frame. Texels whose distance disagrees
+ * (r occlusion, g the texel's view distance, ba reflected warm and cool light) at a clip position of the map's frame. Texels whose distance disagrees
  * with the expected one drop out; with none left the point stays open (1). Pure function of its inputs.
  */
 export const REAL_AO_LOOKUP_GLSL = /* glsl */ `
-float soraAoLookup( sampler2D map, vec4 clip, vec2 texel, float open ) {
+vec3 soraAoLookup( sampler2D map, vec4 clip, vec2 texel, float fallback ) {
+  vec3 open = vec3(fallback, 0., 0.);
   if ( clip.w <= 0.0 ) return open;
   vec2 uv = clip.xy / clip.w * 0.5 + 0.5;
   if ( uv.x <= 0.0 || uv.y <= 0.0 || uv.x >= 1.0 || uv.y >= 1.0 ) return open;
@@ -54,13 +55,14 @@ float soraAoLookup( sampler2D map, vec4 clip, vec2 texel, float open ) {
   vec2 p = uv * size - 0.5;
   ivec2 base = ivec2( floor( p ) ), last = ivec2( size ) - 1;
   vec2 f = p - floor( p );
-  float sum = 0.0, weights = 0.0, tolerance = 0.03 * clip.w + 0.05;
+  vec3 sum = vec3(0.);
+  float weights = 0.0, tolerance = 0.019 * clip.w + 0.045;
   for ( int k = 0; k < 4; k ++ ) {
     ivec2 o = ivec2( k & 1, k >> 1 );
-    vec2 s = texelFetch( map, clamp( base + o, ivec2( 0 ), last ), 0 ).rg;
+    vec4 s = texelFetch( map, clamp( base + o, ivec2( 0 ), last ), 0 );
     float w = ( o.x == 1 ? f.x : 1.0 - f.x ) * ( o.y == 1 ? f.y : 1.0 - f.y ) + 1e-4;
     w *= clamp( 1.0 - abs( s.g - clip.w ) / tolerance, 0.0, 1.0 );
-    sum += w * s.r; weights += w;
+    sum += w * s.rba; weights += w;
   }
   return weights > 1e-3 ? sum / weights : open;
 }
@@ -89,7 +91,15 @@ ${REAL_AO_LOOKUP_GLSL}
 export const REAL_AO_APPLY = /* glsl */ `
 ${GATE}
 	if ( soraRealAo.x > 0.0 ) {
-		float soraAo = mix( 1.0, soraAoLookup( soraRealAoMap, soraRealAoReproject * vec4( - vViewPosition, 1.0 ), soraRealAo.zw, 1.0 ), soraRealAo.x );
+		vec3 soraIndirect = soraAoLookup( soraRealAoMap, soraRealAoReproject * vec4( - vViewPosition, 1.0 ), soraRealAo.zw, 1.0 );
+		float soraAo = mix( 1.0, soraIndirect.x, soraRealAo.x );
+		// Broad spectral bands preserve tungsten and skylight through history.
+		// Only a diffuse surface returns colour. Do not tint the glass or coat.
+		vec3 soraReturn = vec3(soraIndirect.y, dot(soraIndirect.yz, vec2(.46, .54)), soraIndirect.z);
+		#ifdef STANDARD
+			soraReturn *= 1.0 - metalnessFactor;
+		#endif
+		reflectedLight.indirectDiffuse += soraReturn * diffuseColor.rgb * (soraRealAo.x * soraRealAo.y);
 		reflectedLight.indirectDiffuse *= soraAo;
 		#if defined( USE_CLEARCOAT )
 			clearcoatSpecularIndirect *= soraAo;
@@ -160,7 +170,7 @@ export function realAoHolders(): number { return holders; }
 /**
  * GLSL for the trace pass (needs COMMON's viewDistance / depthUv and the trace pass's uniforms worldDepth, worldRect,
  * depthJitter, projection, traceSize): `soraAoEstimate(uv, distance, pixel)` is the texel's raw occlusion (1 open) by the
- * scalable ambient obscurance estimator (McGuire et al. 2012): `AO_SAMPLES` points on a spiral within `aoParams.x`
+ * scalable ambient obscurance estimator (McGuire et al. 2012): `AO_SAMPLES` staggered points within `aoParams.x`
  * metres about the depth-normal plane, falloff (r^2 - d^2)^3, turned per texel and per frame.
  */
 export const AO_SAMPLES = 6;
@@ -175,7 +185,11 @@ float aoDistance( vec2 uv ) {
   vec2 at = depthUv( uv, worldRect, depthJitter ) / worldRect.zw - 0.5;
   return viewDistance( texelFetch( worldDepth, ivec2( floor( at + 1e-3 ) ), 0 ).r, projection );
 }
-float soraAoEstimate( vec2 uv, float d, vec2 pixel ) {
+uniform sampler2D aoSource;
+vec3 soraAoEstimate( vec2 uv, float d, vec2 pixel ) {
+  float radius = aoParams.x, r2 = radius * radius;
+  float reach = min( radius * aoProjection.y * 0.5 * traceSize.y / d, aoMaxPixels );
+  if ( reach < 1.0 ) return vec3(1.,0.,0.);
   vec2 texel = 1.0 / traceSize;
   vec3 p = aoView( uv, d );
   // The depth normal from the nearer neighbour on each axis (no bleeding across silhouettes).
@@ -185,23 +199,36 @@ float soraAoEstimate( vec2 uv, float d, vec2 pixel ) {
   vec3 dy = abs( t - d ) < abs( b - d ) ? aoView( uv + vec2( 0.0, texel.y ), t ) - p : p - aoView( uv - vec2( 0.0, texel.y ), b );
   vec3 n = normalize( cross( dx, dy ) );
   if ( dot( n, p ) > 0.0 ) n = -n;
-  float radius = aoParams.x, r2 = radius * radius;
-  float reach = min( radius * aoProjection.y * 0.5 * traceSize.y / d, aoMaxPixels );
-  if ( reach < 1.0 ) return 1.0;
   // Interleaved gradient noise plus the frame's turn: neighbours and frames sample different directions.
   float turn = 6.2831853 * fract( 52.9829189 * fract( dot( pixel, vec2( 0.06711056, 0.00583715 ) ) ) + aoParams.w );
   float sum = 0.0, bias = aoParams.z * d;
+  vec2 bounce = vec2(0.);
   for ( int i = 0; i < ${AO_SAMPLES}; i ++ ) {
     float a = ( float( i ) + 0.5 ) / ${AO_SAMPLES}.0;
-    float angle = a * ${(2 * Math.PI * 3).toFixed(6)} + turn;
+    // Two offset triangles. Six samples over three full revolutions
+    // landed on one diameter, printing the noise pattern on curved skin.
+    float angle = turn + 2.0943951 * float(i) + (i < 3 ? 0.0 : 1.04719755);
     vec2 at = uv + vec2( cos( angle ), sin( angle ) ) * ( a * reach ) * texel;
     if ( at.x <= 0.0 || at.y <= 0.0 || at.x >= 1.0 || at.y >= 1.0 ) continue;
     vec3 v = aoView( at, aoDistance( at ) ) - p;
     float vv = dot( v, v ), vn = dot( v, n );
     float f = max( r2 - vv, 0.0 );
-    sum += f * f * f * max( ( vn - bias ) / ( vv + 0.01 * r2 ), 0.0 );
+    if (vn <= bias || f <= 0.) continue;
+    float weight = (vn - bias) / (vv + .008 * r2);
+    sum += f * f * f * weight;
+    // The same visible patch that blocks the sky also returns light.
+    // Use its linear world colour at precisely the sampled depth texel,
+    // excluding the car overlay, bloom and screen-space reflections.
+    ivec2 cell = ivec2(floor(depthUv(at, worldRect, depthJitter) / worldRect.zw - .5 + 1e-3));
+    vec3 incoming = max(texelFetch(aoSource, cell, 0).rgb, vec3(0.));
+    // Bound feedback from hot lamps and subpixel highlights. The cosine
+    // and radial falloff keep light on surfaces facing a nearby source.
+    incoming /= 1. + .46 * max(incoming.r, max(incoming.g, incoming.b));
+    float cosine = (vn - bias) * inversesqrt(vv + .008 * r2);
+    bounce += (.78 * incoming.rb + .22 * incoming.gg) * cosine * (f / r2);
   }
-  return max( 0.0, 1.0 - sum * aoParams.y * 5.0 / ( r2 * r2 * r2 * ${AO_SAMPLES}.0 ) );
+  float visibility = max( 0.0, 1.0 - sum * aoParams.y * 5.0 / ( r2 * r2 * r2 * ${AO_SAMPLES}.0 ) );
+  return vec3(visibility, bounce / ${AO_SAMPLES}.0);
 }
 `;
 

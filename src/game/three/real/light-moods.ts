@@ -378,19 +378,20 @@ const NIGHT_KEYS: Record<RealLightInput['night'], MoodKey> = {
   },
   mountain: {
     cloud: 0.15, rain: 0, alto: 0.25, cirrus: 0.1, key: 0.05, fill: 0.012, fillSky: [0.55, 0.65, 0.95], fillGround: [0.3, 0.3, 0.3],
-    skyGain: 2, overcast: [0.006, 0.007, 0.01], cityGlow: [0.004, 0.0035, 0.0035],
-    fogDensity: 0.0016, mist: 0.005, lamp: 'mercury', lampIntensity: 480, halo: 0.6, shop: 1, shopPool: 0.8, shopPoolFall: 1.5, shopPoolKerb: 0.2,
-    windowsUpper: 0.55, windowsGround: 0.85, windowGain: 2.6, windowCool: 0.2, diffuser: 3, signs: 0.5,
-    // A clear, dry night under the moon: no rain has fallen, so the road is dry (world.ts's damp .6 is the pixel art's
-    // painted sheen; it gave the arcade's moonlit mountain full mirror tail-lamp tracks).
-    giFill: [0.025, 0.03, 0.05], giFillShare: 0.3, damp: 0, exposure: 1.05, kelvin: 4800, bloom: 0.7,
+    // A trace of pink under the broken cloud above the spa. Keep the
+    // moonlit upper slopes and the open sky blue above the last shops.
+    skyGain: 2.25, overcast: [0.012, 0.008, 0.036], cityGlow: [0.032, 0.009, 0.064],
+    fogDensity: 0.0016, mist: 0.004, lamp: 'sodium', lampIntensity: 480, halo: 0.63, shop: 1.44, shopPool: 1.27, shopPoolFall: 1.4, shopPoolKerb: 0.35,
+    windowsUpper: 0.83, windowsGround: 0.97, windowGain: 3.65, windowCool: 0.09, diffuser: 3.7, signs: 0.65,
+    // Clear air after the rain. The water still on the pass is set in realRoadWetness.
+    giFill: [0.026, 0.03, 0.064], giFillShare: 0.34, damp: 0, exposure: 1.05, kelvin: 4650, bloom: 0.78,
   },
   harbor: {
     cloud: 0.8, rain: 0, alto: 0, cirrus: 0, key: 0.01, fill: 0.016, fillSky: [0.55, 0.65, 0.9], fillGround: [0.36, 0.34, 0.33],
     // Yokohama's deck: like Tokyo's, a little thinner and warmer-lit from the port's sodium below.
     skyGain: 1, overcast: [0.03, 0.035, 0.046], cityGlow: [0.018, 0.017, 0.017],
     fogDensity: 0.0032, mist: 0.003, lamp: 'sodium', lampIntensity: 480, halo: 0.85, shop: 1.15, shopPool: 0.8, shopPoolFall: 1.5, shopPoolKerb: 0.2,
-    windowsUpper: 0.65, windowsGround: 0.9, windowGain: 3, windowCool: 0.3, diffuser: 3.4, signs: 0.6,
+    windowsUpper: 0.78, windowsGround: 0.94, windowGain: 3.4, windowCool: 0.22, diffuser: 3.6, signs: 0.6,
     giFill: [0.03, 0.034, 0.05], giFillShare: 0.35, damp: 1, exposure: 1, kelvin: 4300, bloom: 0.9,
   },
 };
@@ -438,19 +439,10 @@ export const GOLDEN_SUN = 2 * Math.PI / 180;
 /** The golden hours' air: clear evening air, the haze thinned by this share (pass 1's read milky over the far land). */
 const GOLDEN_CLEAR_AIR = 0.45;
 /**
- * The golden hours' shade (pass 3): the hemisphere fill at GOLDEN_FILL, its sky a clear evening's blue and its ground the
- * sunlit ground's warm bounce (the key's colour at GOLDEN_BOUNCE of its luminance), so the shade falls blue with its
- * texture, not black. The key's colour is normalised and its strength the table's, so a 2-degree sun stands some ten
- * times too strong against its own sky (the air passes .08 of its light at 2 degrees, .76 at 30), the sun's shade
- * crushed six stops under its light (pass 2: 9-14% of Irohazaka's pixels under 2%): the fill is the sky light a real
- * sunset's shade has, about a fifth of the sun's on a wall turned away (2.6 / 4.6, the sky's own .1 of it). Pass 5: a
- * low sun's whole sky as an up-facing surface sees it (its warm band toward the sun with the blue overhead), not the
- * zenith's blue alone: the road in shade read blue-grey (Irohazaka 0:0.3 blue/red 1.15-1.21 without ROAD's `bounce`, .99
- * now), and the ground's bounce GOLDEN_GROUND of the key's luminance on the walls, trunks and car sides (the ground term
- * reaches only faces turned from the sky; the dawn's stays GOLDEN_BOUNCE). With ROAD's `bounce` at .04 the shaded road
- * reads a touch warm (.91, Nara .84); at its .08 brown (.85, .81).
+ * At sunset a violet sky lights the shaded asphalt. Keep the warm bounce on the walls and tree trunks
+ * weaker than at dawn, so the last sunlight and the lit windows stand out against the surrounding shade.
  */
-const GOLDEN_FILL = 1.4, GOLDEN_FILL_SKY: Rgb = [0.62, 0.68, 0.92], GOLDEN_BOUNCE = 0.55, GOLDEN_GROUND = 0.85;
+const GOLDEN_FILL = 1.12, GOLDEN_FILL_SKY: Rgb = [0.59, 0.54, 0.91], GOLDEN_BOUNCE = 0.55, GOLDEN_GROUND = 0.44;
 /**
  * The camera opened up for the golden hours' low sun, metered for the sky and the sunlit faces (their highlights kept;
  * the shade falls): a third of a stop more than the day's (pass 1's full stop washed the sky white).
@@ -670,8 +662,6 @@ export function realLightFrame(input: RealLightInput, override: { rain?: number;
   const moonKey = NIGHT_KEYS[input.night]?.key ?? 0;
   const keyIntensity = (moon ? moonKey * (1 - smoothstep(MOON_UNTIL - 0.12, MOON_UNTIL - 0.02, daylight)) : key.key * sunUp)
     * direct * (1 - rain * (1 - RAIN.key));
-  // Golden hours and dawn keep the world.ts schedule's warmth: a little more key, a warmer white balance (a camera set
-  // to a higher colour temperature renders the light warmer; a lower one, as at night, cools it).
   const fogDensity = key.fogDensity * (1 + (RAIN.fogDensity - 1) * rain) * (1 + 0.35 * dawn) * (1 - GOLDEN_CLEAR_AIR * golden);
   // The ground mist: rain's spray over the road, and dawn's mist lying in the valleys and over water (three times the
   // hour's own), not on a city street at eye height: there half again (critique 2's C3: Tokyo's sunrise was a mint wash).
@@ -691,10 +681,14 @@ export function realLightFrame(input: RealLightInput, override: { rain?: number;
   // How far the blue hour has gone (the sun 2 to 4.5 degrees down): the camera opens and the grad holds more.
   const deep = smoothstep(-2 * DEG, -4.5 * DEG, skyElevation);
   const skyHold = SKY_HOLD * Math.max(twilightSky * lerp(DUSK_HOLD, 1, deep), DAWN_HOLD * sunrise);
-  const kelvin = key.kelvin + 700 * golden + 400 * dawn;
+  // Cool the white balance as the low sun reddens to retain the blues in open shade.
+  const kelvin = key.kelvin - 280 * golden + 100 * dawn;
   // A low sun's sky (a late route's golden hours, a spring dawn): a mackerel field of altocumulus and high cirrus, the
   // clouds that catch its colour (the courses' mock-ups paint every evening and morning so).
   const lowSun = Math.max(golden, dawn);
+  // In the evening the shopkeepers have turned on the lights before the street lamps come on.
+  // Keep glass readable against the raking sunlight on the upper floors.
+  const litFronts = Math.max(DAWN_ROOMS * sunrise, 0.72 * golden);
   const rooms = 1 + DUSK_ROOMS * blueHour;
   const exposure = key.exposure * (1 + GOLDEN_EXPOSURE * golden) * (1 + DUSK_OPEN * deep * (1 - night)) * (1 - RAIN_DAY_EXPOSURE * rainDay);
   // The lamps' pools under the twilight's camera at most as bright as under DUSK_POOL's (their lens and halo whole; the
@@ -703,7 +697,7 @@ export function realLightFrame(input: RealLightInput, override: { rain?: number;
   return {
     night, cloud, rain, skyElevation, moon,
     alto: lerp(lerp(lerp(key.alto, LOW_SUN_ALTO, lowSun), DAWN_ALTO, dawn), DUSK_ALTO, clearing), cirrus: lerp(key.cirrus, LOW_SUN_CIRRUS, lowSun),
-    keyColour, keyIntensity: keyIntensity * (1 + 0.25 * golden),
+    keyColour, keyIntensity: keyIntensity * (1 - 0.44 * golden),
     fillSky: lerp3(lerp3Into(lerp3Into(key.fillSky, DUSK_FILL_SKY, blueHour, scratchDusk), GOLDEN_FILL_SKY, golden, scratchFill), DAWN_FILL_SKY, sunrise),
     fillGround: lerp3(key.fillGround, scale3(keyColour, golden + sunrise > 0 ? (GOLDEN_GROUND * golden + GOLDEN_BOUNCE * sunrise) / (golden + sunrise) : GOLDEN_BOUNCE, scratchBounce),
       Math.max(golden, sunrise)),
@@ -725,12 +719,12 @@ export function realLightFrame(input: RealLightInput, override: { rain?: number;
     ao: lerp(1, GOLDEN_AO, Math.max(golden, sunrise)),
     // The halo's gain (its light also scales with the lamp's intensity, which carries lampsOn: applied once).
     lampHalo: Math.max(key.halo, RAIN_DAY_HALO * rainDay, GOLDEN_HALO * Math.max(golden, sunrise)) * (1 + (RAIN.halo - 1) * rain),
-    shopColour: lampColour('incandescent'), shopIntensity: lerp(key.shop, DUSK_KEY.shop, DAWN_ROOMS * sunrise) * rooms,
+    shopColour: lampColour('incandescent'), shopIntensity: lerp(key.shop, DUSK_KEY.shop, litFronts) * rooms,
     shopPool: key.shopPool, shopPoolFall: key.shopPoolFall, shopPoolKerb: key.shopPoolKerb,
-    windowsUpper: lerp(key.windowsUpper, DUSK_KEY.windowsUpper, DAWN_ROOMS * sunrise),
-    windowsGround: lerp(key.windowsGround, DUSK_KEY.windowsGround, DAWN_ROOMS * sunrise),
-    windowGain: lerp(key.windowGain, DUSK_KEY.windowGain, DAWN_ROOMS * sunrise) * rooms, windowCool: key.windowCool,
-    diffuser: lerp(key.diffuser, DUSK_KEY.diffuser, DAWN_ROOMS * sunrise) * rooms, signs: key.signs, flood: key.signs * FLOOD * (1 - DUSK_FLOOD_CUT * blueHour),
+    windowsUpper: lerp(key.windowsUpper, DUSK_KEY.windowsUpper, litFronts),
+    windowsGround: lerp(key.windowsGround, DUSK_KEY.windowsGround, litFronts),
+    windowGain: lerp(key.windowGain, DUSK_KEY.windowGain, litFronts) * rooms, windowCool: key.windowCool,
+    diffuser: lerp(key.diffuser, DUSK_KEY.diffuser, litFronts) * rooms, signs: key.signs, flood: key.signs * FLOOD * (1 - DUSK_FLOOD_CUT * blueHour),
     giFill: copy3(key.giFill), giFillShare: key.giFillShare * (1 + DUSK_FILL * blueHour * lerp(DUSK_SHALLOW_FILL, 1, deep)), damp: key.damp,
     exposure, white: whiteBalance(kelvin), bloom: key.bloom * (1 + (RAIN.bloom - 1) * rain),
   };
@@ -739,10 +733,19 @@ export function realLightFrame(input: RealLightInput, override: { rain?: number;
 /**
  * The road's wetness in the photograph (0 dry .. 1 soaked): world.ts's damp road `wet` (its weather already in) at the
  * hour's share (`damp`), the race's `weather` and the rain falling in the picture wetting it whatever the share.
+ * The two Arcade nights, Kyoto and Aizu start just after a shower. A film remains under the clearing sky, without
+ * adding falling rain or changing the simulation's weather.
  */
-export function realRoadWetness(wet: number, weather: number, frame: Pick<RealLightFrame, 'damp' | 'rain'>): number {
+export function realRoadWetness(wet: number, weather: number,
+  frame: Pick<RealLightFrame, 'damp' | 'rain'> & Partial<Pick<RealLightFrame, 'night'>>, route?: string): number {
   const share = clamp01(frame.damp), rain = clamp01(weather);
-  return clamp01(Math.max(clamp01(wet) * share + (1 - share) * rain, Math.min(1, 1.25 * clamp01(frame.rain))));
+  // Only street courses have a route ID. The sunrise on Arcade's Sakura Pass stays dry.
+  const film = route === undefined ? smoothstep(.25, .95, frame.night ?? 0)
+    // The pass starts dry in sunlight. The mountain mist settles into the
+    // foreground ruts as the route's own dusk moisture rises.
+    : route === 'irohazaka-1986' ? .958 * smoothstep(.31, .65, wet)
+    : route === 'kyoto-1986' || route === 'aizu-wakamatsu-1986' ? 0.98 : 0;
+  return clamp01(Math.max(film, clamp01(wet) * share + (1 - share) * rain, 1.25 * clamp01(frame.rain)));
 }
 
 /**

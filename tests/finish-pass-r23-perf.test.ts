@@ -153,7 +153,7 @@ test('round twenty-three: the coupe takes its levels last in the template and ea
   const sort = car.indexOf('const breakage = prepareBreakage(surfaces, left);'), levels = car.indexOf('await addDetailLevels(surface.geometry, { lockBorder: true, keepSourceIndex: castsCoupeShadow(surface.material.name) })');
   const check = car.indexOf('shadow.sourceIndexCount === geometry.index?.count'), decal = car.lastIndexOf('projectCarDecal(');
   assert.ok(check > 0 && decal > check && sort > decal && levels > sort);
-  assert.ok(car.indexOf('return { surfaces, wheels, decals, decalRuns', levels) > levels);
+  assert.ok(car.indexOf('return { surfaces, wheels, column, decals, decalRuns', levels) > levels);
   // Small surfaces keep one level.
   assert.ok(car.includes('const CAR_DETAIL_MIN_INDICES = 4500;') && car.includes('if (surface.geometry.index!.count < CAR_DETAIL_MIN_INDICES) continue;'));
   assert.ok(car.includes('if (detailLevels(surface.geometry)) selectDetailByScreen(mesh, CAR_DETAIL);'));
@@ -251,7 +251,9 @@ test('round twenty-three: the sky shader measures its filters in scene pixels th
   // Begun inside the try whose finally ends the sky cells (and brings the batch's source trees back first).
   const begun = world.indexOf('skyCells = this.pixelArtActive'), opened = world.lastIndexOf('try {', begun);
   assert.match(world.slice(world.lastIndexOf('let skyCells = false;', opened), opened), /^let skyCells = false;\s*$/);
-  assert.ok(world.indexOf('} finally { this.treeBatch?.showSources(); if (skyCells) this.paintedSky.endArtCells(); }', begun) > begun);
+  // The same finally must unbind the live mirror before restoring trees and sky.
+  const cleanup = world.slice(begun).match(/} finally \{([^{}]*)\}/)?.[1] ?? '';
+  assert.match(cleanup, /rearUniforms\.soraRearImage\.value = null;\s*rearUniforms\.soraRearMount\.value\.w = 0;\s*this\.treeBatch\?\.showSources\(\);\s*if \(skyCells\) this\.paintedSky\.endArtCells\(\);/);
   assert.ok(world.indexOf('this.treeBatch?.hideSources();', opened) > opened && world.indexOf('this.treeBatch?.hideSources();', opened) < begun,
     'the trees are hidden inside the same try');
   assert.ok(world.includes('if (this.pixelArtActive) warming.push(this.paintedSky.compileArtCells(this.renderer, this.camera, this.scene));'));

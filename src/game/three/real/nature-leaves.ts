@@ -21,7 +21,7 @@ import { natureUniforms } from './nature-trees';
  * Laid by stretches of road (LEAF_CHUNK metres) as they come within the window round the camera, into slots of one
  * instanced mesh: a stretch's leaves are worked out once, as it comes in, and nothing is allocated per frame. Far off,
  * where a leaf lying flat would cover less than a pixel's height and only sparkle, fewer leaves lie, each larger
- * (LEAF_GROW_FROM: the cover stays the same), and each leaf shrinks away rather than going at once; past LEAF_FADE_FROM
+ * (LEAF_GROW_FROM, with extra spread for the low viewing angle), and each leaf shrinks away; past LEAF_FADE_FROM
  * they all shrink to nothing by LEAF_FADE_TO.
  */
 export interface LeafSite {
@@ -29,6 +29,8 @@ export interface LeafSite {
   readonly pose: (p: number) => { readonly x: number; readonly y: number; readonly z: number; readonly heading: number; readonly width: number };
   /** The stretches (progress, m) where leaves lie: the period city's autumn stretches. */
   readonly ranges: readonly (readonly [number, number])[];
+  /** A mountain parapet takes the place of both the walkway and its verge. */
+  readonly walkwayAt?: (p: number) => boolean;
   /** What grows beside the road (a wood's floor, open grass, or nothing: pavement, buildings). */
   readonly cover?: (p: number, side: -1 | 1) => 'wood' | 'open' | null;
   /** Ground height at a world point (null where there is none), for the verges' leaves. */
@@ -84,7 +86,7 @@ export function leafHeap(p: number, x: number): number {
 export const SCATTER_TRIES = 30, TAIL_LAG = 3, LARGE_SHARE = .3, LARGE_MOST = 1.5;
 
 /** Leaf colours (linear): the maples' crimson to gold, then a browned one; zelkova and beech; ginkgo. */
-export const MAPLE: readonly (readonly number[])[] = [[.55, .02, .015], [.72, .045, .015], [.85, .11, .02], [.9, .22, .03], [.88, .36, .04], [.8, .5, .06]];
+export const MAPLE: readonly (readonly number[])[] = [[.59, .005, .012], [.8, .012, .008], [.94, .024, .006], [.95, .078, .009], [.94, .2, .012], [.88, .43, .028]];
 const MAPLE_BROWN = [.34, .12, .035];
 export const OVATE: readonly (readonly number[])[] = [[.6, .2, .04], [.7, .32, .05], [.52, .25, .07], [.36, .14, .05]];
 export const GINKGO: readonly (readonly number[])[] = [[.82, .62, .07], [.86, .72, .18]];
@@ -151,10 +153,11 @@ export function planLeafChunk(site: LeafSite, chunk: number, out: Float32Array):
     const fall = leafFall(p), gold = leafGold(p);
     // What grows each side, looked up once a station (sixth pass: it was asked again for every leaf).
     const coverLeft = site.cover?.(p, -1), coverRight = site.cover?.(p, 1);
+    const walk = site.walkwayAt?.(p) ?? true;
     const leaf = (k: number, x: number, y: number, side: number, size: number, level: boolean) => {
       if (n >= LEAF_PER_CHUNK) return;
       const r = hash(station, k, 41), wood = (side < 0 ? coverLeft : coverRight) === 'wood';
-      const kind = r < (wood ? .26 : .1) ? LEAF_OVATE : r > .975 ? LEAF_GINKGO : LEAF_MAPLE;
+      const kind = r < (wood ? .15 : .08) ? LEAF_OVATE : r > .975 ? LEAF_GINKGO : LEAF_MAPLE;
       const pick = hash(station, k, 43);
       const colour = kind === LEAF_OVATE ? OVATE[Math.min(3, Math.floor(pick * 4))]! : kind === LEAF_GINKGO ? GINKGO[pick < .5 ? 0 : 1]!
         : pick < .05 ? MAPLE_BROWN : MAPLE[THREE.MathUtils.clamp(Math.floor(pick * 6 + (gold - .5) * 2.4), 0, 5)]!;
@@ -180,13 +183,14 @@ export function planLeafChunk(site: LeafSite, chunk: number, out: Float32Array):
     }
     for (const side of [-1, 1] as const) {
       const base = side < 0 ? 100 : 200;
-      // The drift in the gutter, packed against the kerb's face; on the inside of a hairpin deeper, reaching into the lane.
-      const inner = side === bend.inner ? hairpin : 0, reach = .75 + 1.5 * inner;
-      const drift = leafDrift(p, side) * (1 + 1.2 * inner);
+      // The wind pushes a ragged fringe past the edge stripe. Keep a thread of leaves tight to the
+      // kerb, then let the rest spread into the outer shoulder, especially on the inside of the bend.
+      const inner = side === bend.inner ? hairpin : 0, reach = .78 + .24 * along(p, 2.7, side + 28) + 1.3 * inner;
+      const drift = leafDrift(p, side) * (1 + .92 * inner);
       for (let k = base; k < base + 40; k++) {
         if (hash(station, k, 23) > fall * drift * .8) continue;
-        const u = hash(station, k, 29), x = side * (half + KERB - .05 - reach * u * u);
-        leaf(k, x, at.y + LIFT, side, size(k), false);
+        const u = hash(station, k, 29), x = side * (half + KERB - .05 - reach * u * (.55 + .45 * u));
+        leaf(k, x, at.y + LIFT, side, size(k) * THREE.MathUtils.lerp(larger(k), 1, inner), false);
       }
       // Blown on from the drift (fifth pass): a few metres past where it lay thick, a tail of leaves into the lane, in
       // heaps, the wheel tracks still swept.
@@ -198,6 +202,7 @@ export function planLeafChunk(site: LeafSite, chunk: number, out: Float32Array):
         if (hash(station, k, 31) > leafAcross(x, half, oneWay) * (.5 + leafHeap(p, x))) continue;
         leaf(k, x, at.y + LIFT, side, size(k) * larger(k), false);
       }
+      if (!walk) continue;
       // The kerb's walkway, drifted toward its far edge (the foot of the rail or the wall beyond).
       for (let k = base + 50; k < base + 55; k++) {
         if (hash(station, k, 23) > fall * .45) continue;
@@ -226,7 +231,9 @@ vec2 leafGinkgo(vec2 p) {
   vec2 v = p - vec2(0., -.95);
   float r = length(v), a = atan(v.x, v.y);
   float fan = min(1.75 + .05 * cos(a * 16.) - r, (.8 - abs(a)) * r);
-  float notch = max(.06 + .12 * (r - 1.2) - abs(v.x), r - 1.2);
+  // Cut the notch only where both edges overlap. Cutting the union of
+  // the two masks clipped the entire fan at the start of the notch.
+  float notch = min(.015 + .18 * (r - 1.37) - abs(v.x), r - 1.37);
   float stalk = min(.035 - abs(v.x), min(v.y, .6 - v.y));
   return vec2(max(min(fan, -notch), stalk), abs(v.x));
 }
@@ -262,7 +269,11 @@ function leafMaterial(): THREE.MeshStandardMaterial {
     float leafDistance = distance(leafAt, cameraPosition);
     float leafGrow = clamp(leafDistance / ${LEAF_GROW_FROM.toFixed(1)}, 1., ${LEAF_GROW_MAX.toFixed(2)});
     float leafKeep = natureRoadLeaves / (leafGrow * leafGrow);
-    transformed *= leafGrow * smoothstep(leafKeep, leafKeep * .8, leafShape.y)
+    // Let small groups read as a single cluster beyond the cars. The growth in projected area offsets
+    // the lost silhouette when a horizontal leaf is only a fraction of a pixel high.
+    float cluster = 1. + .2 * smoothstep(9., 28., leafDistance);
+    float visibility = 1. - smoothstep(.8, 1., leafShape.y / max(leafKeep, 1e-6));
+    transformed *= leafGrow * cluster * visibility
       * (1. - smoothstep(${LEAF_FADE_FROM.toFixed(1)}, ${LEAF_FADE_TO.toFixed(1)}, leafDistance));
   }`);
     shader.fragmentShader = shader.fragmentShader
@@ -271,22 +282,39 @@ function leafMaterial(): THREE.MeshStandardMaterial {
   {
     // Every derivative before the discard. Leaf units a pixel: lobes and stalk while a leaf spans a dozen pixels, an
     // oval from a few down (its lobes would only shimmer).
-    float leafSpan = max(fwidth(vLeafUv.x), fwidth(vLeafUv.y));
-    vec2 leafOutline = vLeafShape.x < .5 ? mapleLeaf(vLeafUv) : vLeafShape.x < 1.5 ? leafGinkgo(vLeafUv) : leafOvate(vLeafUv);
-    float leafStalk = vLeafShape.x < .5 ? step(abs(vLeafUv.x), max(.035, leafSpan * .5)) * step(-.98, vLeafUv.y) * step(vLeafUv.y, -.4) * (1. - smoothstep(.06, .1, leafSpan)) : 0.;
-    float leafInside = mix(max(leafOutline.x, leafStalk - .5), (1. - length(vLeafUv / vec2(.6, .8))) * .6, smoothstep(.22, .45, leafSpan));
+    vec2 leafPixel = fwidth(vLeafUv);
+    float leafSpan = max(leafPixel.x, leafPixel.y);
+    float age = fract(vLeafShape.y * 27.13);
+    float grain = fract(vLeafShape.y * 11.41);
+    // Curling shortens one edge more than the other. Work in leaf
+    // space so an old leaf retains the same shape as the car passes.
+    vec2 blade = vLeafUv * (1. + vec2(.18 * grain, .08 * age));
+    blade.x += (.14 * age - .07) * (blade.y + .22);
+    blade.y += (.11 * grain - .055) * blade.x * blade.x;
+    vec2 leafOutline = vLeafShape.x < .5 ? mapleLeaf(blade) : vLeafShape.x < 1.5 ? leafGinkgo(blade) : leafOvate(blade);
+    float leafStalk = vLeafShape.x < .5 ? step(abs(blade.x), max(.035, leafSpan * .5)) * step(-.98, blade.y) * step(blade.y, -.4) * (1. - smoothstep(.06, .1, leafSpan)) : 0.;
+    float leafInside = mix(max(leafOutline.x, leafStalk - .5), (1. - length(blade / vec2(.6, .8))) * .6, smoothstep(.31, .65, leafSpan));
     if (leafInside < 0.) discard;
     // A paler midrib and a darker half while the leaf spans enough pixels to show them; each leaf its own shade.
-    float leafFine = 1. - smoothstep(.06, .14, leafSpan);
+    float leafFine = 1. - smoothstep(.12, .3, leafSpan);
     float leafRib = (1. - smoothstep(0., max(.035, leafSpan * .7), leafOutline.y)) * leafFine;
-    diffuseColor.rgb *= natureRoadLeafTone * (.84 + .3 * fract(vLeafShape.y * 37.1)) * (1. + .3 * leafRib)
-      * mix(1., vLeafUv.x > 0. ? .84 : 1.06, leafFine * (1. - leafRib));
+    // The edges dry and brown first. Keep pigment variation in the
+    // distance while letting the finer fold and vein disappear.
+    float margin = (1. - smoothstep(.0, .085, leafOutline.x)) * leafFine;
+    float umber = smoothstep(.48, .98, age) * .77 + margin * .22;
+    float red = diffuseColor.r;
+    vec3 rust = vec3(.31, .098, .026) * (.56 + .62 * red);
+    diffuseColor.rgb = mix(diffuseColor.rgb, rust, umber);
+    float fold = smoothstep(-.17, .17, blade.x);
+    diffuseColor.rgb *= natureRoadLeafTone * (.68 + .34 * fract(vLeafShape.y * 37.1))
+      * (1. + .41 * leafRib - .21 * margin)
+      * mix(1., mix(1.05, .71, fold), leafFine * (1. - leafRib));
     // Wet: water fills the leaf, darker and deeper in colour.
     diffuseColor.rgb = pow(max(diffuseColor.rgb, vec3(0.)), vec3(1. + .3 * natureWet)) * (1. - .45 * natureWet);
   }`)
       .replace('#include <roughnessmap_fragment>', '#include <roughnessmap_fragment>\n  roughnessFactor = mix(roughnessFactor, .22, natureWet);');
   };
-  material.customProgramCacheKey = () => 'r27-fallen-leaves-v3';
+  material.customProgramCacheKey = () => 'r27-fallen-leaves-v5';
   return material;
 }
 

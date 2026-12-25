@@ -79,6 +79,10 @@ if (soraKerbEdge > .2 && soraKerbEdge < 1.7) {
   float soraSeam = max(.02, soraEdgeStep * 2.);
   soraTone *= 1. - .45 * (1. - smoothstep(soraSeam * .5, soraSeam, abs(soraKerbEdge - ${KERB_STONE_END.toFixed(3)}))) * soraSlabKeep(soraEdgeStep / .3);
   diffuseColor.rgb *= mix(1., soraTone, soraPavingStrength);
-}`);
+  // On the pass, warm bounce reaches the bevel on the road side, fading
+  // through the paving beneath the beam. Carry the slab joints into this fill.
+  float soraLip = 1. - smoothstep(.32, .51, soraKerbEdge);
+  totalEmissiveRadiance *= diffuseColor.rgb * (.45 + .82 * soraLip) * smoothstep(.25, .30, soraKerbEdge);
+} else totalEmissiveRadiance = vec3(0.);`);
   };
 }

@@ -5,6 +5,8 @@ import { cityGroundLights } from './materials';
 import type { PeriodDistant } from './skyline';
 import { isRealPicture } from '../graphics';
 import { realFarLand } from '../real/light-farland';
+import { basinRanges, type Basin } from '../real/basin-ranges';
+import { NANTAI_FRAGMENT, refineNantai } from '../real/nantai';
 
 /**
  * A route's land out to the horizon, for the views over a basin from a hill climb (Nara from Wakakusa-yama).
@@ -13,8 +15,8 @@ import { realFarLand } from '../real/light-farland';
  * (scripts/build-far-land.ts), with the plan's 1986 towns, main roads and farm villages lit as the city's
  * street lights come on.
  *
- * Every vertex keeps its direction from the camera but is pulled onto a thin shell just inside the far
- * plane, its depth there still ordered by true distance. Everything the route builds stands nearer, so it
+ * The land keeps its true projection with depth compressed into a thin band just inside the far
+ * plane, ordered by true distance. Everything the route builds stands nearer, so it
  * wins the depth test; the sky stays behind; and the land's own nearer hills still hide what lies beyond
  * them. Its colour fades with true distance toward the haze of the far ridges, which skip the city's fog too.
  */
@@ -27,6 +29,8 @@ export interface FarLandGrid {
 /** An ellipse on the map: its centre, half-axes in metres (east-west, north-south), and how densely it is lit (0–1). */
 export interface FarLandArea { readonly lat: number; readonly lon: number; readonly rx: number; readonly rz: number; readonly lit?: number }
 export interface FarLandPlan {
+  /** Distant wooded skyline behind the surveyed hills in the Real picture. */
+  readonly basin?: Basin;
   /** The route's origin: render X runs west of it, Z north, in metres. */
   readonly origin: { readonly lat: number; readonly lon: number };
   readonly grid: FarLandGrid;
@@ -82,7 +86,7 @@ export interface FarLandPlan {
 /** The land as an entry in a scene's far silhouettes; the skyline builds it instead of a far object. */
 export const farLand = (plan: FarLandPlan): PeriodDistant => ({ x: 0, z: 0, build: () => {}, land: plan });
 
-/** The shell: its inner radius and depth (metres), inside the camera's 600 m far plane and behind the skyline's 520 m. */
+/** Depth band in view metres, inside the camera's 600 m far plane and behind the skyline's 520 m. */
 const SHELL = 560, DEPTH = 36;
 /** A plan's relief (round eighteen): how much lighter a spur and darker a gully stands than the slope (a share of its
  * light), and the streaks' width (m), about six art cells at Nantai-san's 3.9 km from Akechidaira. */
@@ -99,7 +103,10 @@ export function farLandHeights(grid: FarLandGrid): Int16Array {
   return new Int16Array(bytes.buffer);
 }
 
-/** Land shading, then haze. Positions move onto the shell; true distance drives haze and depth order. */
+/** Keep the original clip W for perspective interpolation of height, tree
+ * cover and haze. Projecting the corners of 250 m cells onto a sphere made
+ * large foreground facets cut through the ridges behind the Daiya. The
+ * terrain and town lights share the same depth mapping. */
 const SHELL_VERTEX = /* glsl */ `
   uniform float farShell;
   uniform float farDepth;
@@ -108,18 +115,24 @@ const SHELL_VERTEX = /* glsl */ `
     vec4 world = modelMatrix * vec4(local, 1.);
     vec3 d = world.xyz - cameraPosition;
     farTrue = max(length(d), 1.);
-    world.xyz = cameraPosition + d * ((farShell + farDepth * farTrue / (farTrue + 4000.) - lift) / farTrue);
-    return projectionMatrix * viewMatrix * world;
+    float depth = farShell + farDepth * farTrue / (farTrue + 4000.) - lift;
+    vec4 band = projectionMatrix * vec4(0., 0., -depth, 1.);
+    vec4 clip = projectionMatrix * viewMatrix * world;
+    clip.z = clip.w * (band.z / band.w);
+    return clip;
   }`;
 
-function landMaterial(uniforms: Record<string, THREE.IUniform>): THREE.ShaderMaterial {
+function landMaterial(uniforms: Record<string, THREE.IUniform>, basin: Basin | undefined, nantai: boolean): THREE.ShaderMaterial {
+  const kasuga = basin === 'kasuga' && isRealPicture();
   return new THREE.ShaderMaterial({
     name: 'Period far land', uniforms, fog: false, toneMapped: false,
+    defines: basin && isRealPicture() ? { WOODED_RANGE: 1 } : {},
     vertexShader: /* glsl */ `
       attribute vec3 landColour;
       attribute float landWood;
       attribute float landShade;
       attribute vec2 landSlope;
+      ${nantai ? 'attribute vec3 nantai; varying vec3 vNantai;' : ''}
       uniform vec3 farSun;
       uniform float farHaze;
       uniform vec4 farRidge;
@@ -135,10 +148,18 @@ function landMaterial(uniforms: Record<string, THREE.IUniform>): THREE.ShaderMat
       uniform vec2 farGainReach;
       ${SHELL_VERTEX}
       void main() {
-        gl_Position = farPlace(position, 0.);
+        ${nantai ? /* glsl */ `
+        // The 250 m survey facets directly underneath the switchbacks
+        // can appear in front of the skyline. Tuck this inner skirt behind
+        // the detailed slopes. Leave Nantai and the outer ranges intact.
+        vec3 bank = position;
+        float skirt = 1. - smoothstep(1230., 2970., length(position.xz - vec2(130.,-820.)));
+        bank.y -= skirt * max(0., position.y - 815.) * .37;
+        gl_Position = farPlace(bank, 0.);` : 'gl_Position = farPlace(position, 0.);'}
         vColour = landColour;
         vShade = landShade;
         vSlope = landSlope;
+        ${nantai ? 'vNantai = nantai;' : ''}
         // Only the wooded hills take the ridges' colour, from about half the plan's metres out to twice them, and only seen
         // near the horizon: the basin floor's fields and towns keep their own under the haze, as do slopes looked down on
         // from a summit (taken in full, the wooded slopes below Wakakusa-yama read as a blue-violet lake).
@@ -232,7 +253,9 @@ function landMaterial(uniforms: Record<string, THREE.IUniform>): THREE.ShaderMat
         vec3 shade = mix(base * .7, tone * (value / own) * .45, .4);
         return mix(shade, leaves, inside);
       }
+      ${nantai ? NANTAI_FRAGMENT : ''}
       void main() {
+        ${nantai ? 'if (vNantai.x >= .999) { gl_FragColor = vec4(nantaiSurface(), 1.); return; }' : ''}
         vec3 ground = vWood > .01 ? mix(vColour, canopy(vColour), vWood * farCanopy.z) : vColour;
         vec3 land = ground * landTint * mix(farDayGain, 1., vFar);
         // The ridges' own colour by day (the plan's ridges): slopes facing the low sun paler and warmer, those turned from
@@ -260,7 +283,63 @@ function landMaterial(uniforms: Record<string, THREE.IUniform>): THREE.ShaderMat
           }
           land = mix(land, ridge, vRidge);
         }
-        gl_FragColor = vec4(mix(land, mix(hazeColour, hazeSunward, vSunward), vHaze), 1.);
+        vec3 air = mix(hazeColour, hazeSunward, vSunward);
+        vec3 result = mix(land, air, vHaze);
+        ${nantai ? 'result = daiyaSlope(result);' : ''}
+        #ifdef WOODED_RANGE
+          // Continue the wooded ridges down to the survey. Leave the fields
+          // below the car and the snowy cap in the local light. At the
+          // horizon the air is cooler and darker between the cedar stands.
+          float range = length(vWorld - cameraPosition);
+          float hill = smoothstep(.012,.071,(vWorld.y - cameraPosition.y) / max(1.,range))
+            * smoothstep(310.,1150.,range);
+          if (hill > .001) {
+            // Stands follow the folds. Disrupt the contour bands over
+            // broad, shallow facets without stretching individual trees.
+            vec2 uv = vWorld.xz + vWorld.y * vec2(-.46,.33);
+            vec2 warp = vec2(farNoise(uv / 167.), farNoise(uv / 126. + 71.));
+            float stand = .64 * farNoise(uv / 114. + .87 * warp) + .36 * farNoise(uv / 46. + warp);
+            float detail = mix(farNoise(uv / 13.),.5,smoothstep(3600.,7100.,range));
+            float warm = smoothstep(.47,.68,stand + .22 * (detail - .5)) * farCanopy.y;
+            // The survey already includes the blue of the high air.
+            // Recover the light level before applying the tree colour so
+            // the same violet cast cannot build up in every layer.
+            float light = dot(result, vec3(.2126,.7152,.0722));
+            vec3 cedar = mix(vec3(.24,.33,.36),vec3(.69,.34,.19), warm);
+            float cap = farRelief.z * smoothstep(farRelief.y - 120.,farRelief.y + 110.,vWorld.y);
+            vec3 forest = mix(vec3(light),result,.28) * cedar * (.58 + .41 * stand + .42 * detail);
+            result = mix(result,forest,hill * (.94 - .25 * vHaze) * (1. - .74 * cap));
+          }
+        #endif
+        ${kasuga ? /* glsl */ `
+        // The slope facing Sanjō and the pond. Project the colour of the
+        // stands onto the west face so shallow ground does not smear them
+        // into horizontal bands. Carry the valley mist down to the town.
+        float east = smoothstep(1740., 2360., -vWorld.x) * (1. - smoothstep(4700., 5400., -vWorld.x));
+        float foothill = east * smoothstep(420., 1120., range) * (1. - smoothstep(860., 1680., abs(vWorld.z)));
+        if (foothill > .001) {
+          vec2 face = vec2(vWorld.z - .08 * vWorld.x, vWorld.y - .047 * vWorld.x);
+          float grove = .5 * farNoise(face / 43.) + .32 * farNoise(face / 13.) + .18 * farNoise(face / 5.);
+          float sun = farRidge.y;
+          float gold = farCanopy.y * smoothstep(.48, .73, grove);
+          float veil = 1. - smoothstep(135., 359., vWorld.y + 56. * (grove - .5));
+          vec3 bough = mix(vec3(.014,.009,.026), vec3(.084,.024,.019), gold) * (.57 + .83 * grove);
+          vec3 mist = vec3(.032,.012,.022) * (.36 + .64 * veil);
+          result = mix(result, result * .38 + (bough + mist) * (.2 + .8 * sun), foothill);
+
+          // Small lights in groups along the lower contour. World space
+          // holds them in place as the camera winds around the park.
+          vec2 lane = face / vec2(15., 12.);
+          lane.y += .32 * sin(lane.x * .96) + .23 * sin(lane.x * .58);
+          vec2 cell = floor(lane), uv = fract(lane) - .5;
+          float lamp = farHash(vec3(cell, 17.));
+          float cluster = smoothstep(.34,.61,farNoise(cell / vec2(6.,2.)));
+          float low = smoothstep(111.,131.,vWorld.y) * (1. - smoothstep(163.,237.,vWorld.y));
+          float windows = low * cluster * step(.48,lamp) * exp(-42. * dot(uv,uv));
+          result += mix(vec3(.57,.72,1.),vec3(1.9,.83,.19),lamp) * foothill * windows * (1.3 - .5 * sun);
+        }` : ''}
+        ${nantai ? 'if (vNantai.x > 0.) result = mix(result, nantaiSurface(), vNantai.x);' : ''}
+        gl_FragColor = vec4(result, 1.);
       }`,
   });
 }
@@ -278,8 +357,12 @@ function lightMaterial(uniforms: Record<string, THREE.IUniform>): THREE.ShaderMa
       void main() {
         // Lifted a little toward the camera on the shell, so a light's own ground never hides it.
         gl_Position = farPlace(position, .35);
-        gl_PointSize = max(lightSize / farTrue * farPixels.x, farPixels.y);
-        vColour = lightColour * exp(-farTrue / 16000.);
+        // The town dots stand for groups of buildings. At street level a
+        // six-metre dot could fill the gap between Nara's station and its
+        // platform. Hand over to the actual lamps inside the scenery shell.
+        float distant = smoothstep(.48 * farShell, 1.42 * farShell, farTrue);
+        gl_PointSize = clamp(lightSize / farTrue * farPixels.x, farPixels.y, 1.35 * farPixels.y);
+        vColour = lightColour * distant * exp(-farTrue / 16000.);
       }`,
     fragmentShader: /* glsl */ `
       uniform float farNight;
@@ -314,6 +397,7 @@ export class FarLand {
     farRelief: { value: new THREE.Vector4(0, 9000, 0, 60) }, farSnow: { value: new THREE.Color() },
   };
   private readonly land: THREE.Mesh<THREE.BufferGeometry, THREE.ShaderMaterial>;
+  private readonly ranges?: ReturnType<typeof basinRanges>;
   private readonly lights: THREE.Points<THREE.BufferGeometry, THREE.ShaderMaterial>;
   private readonly night = { tint: new THREE.Color('#5d5878'), haze: new THREE.Color('#3f3a58') };
   private readonly dusk = { tint: new THREE.Color('#d8c4c0'), haze: new THREE.Color('#8f7f98') };
@@ -394,20 +478,23 @@ export class FarLand {
       colour.multiplyScalar(shade[i]! * (.92 + random() * .16));
       colours.set([colour.r, colour.g, colour.b], i * 3);
     }
-    const index: number[] = [];
-    for (let r = 0; r + 1 < grid.rows; r++) for (let c = 0; c + 1 < grid.cols; c++) {
-      // West is +X, so these windings face up.
-      const a = r * grid.cols + c, b = a + 1, d = a + grid.cols, e = d + 1;
-      index.push(a, b, d, b, e, d);
-    }
     const ground = new THREE.BufferGeometry();
     ground.setAttribute('position', new THREE.BufferAttribute(positions, 3));
     ground.setAttribute('landColour', new THREE.BufferAttribute(colours, 3));
     ground.setAttribute('landWood', new THREE.BufferAttribute(wood, 1));
     ground.setAttribute('landShade', new THREE.BufferAttribute(shade, 1));
     ground.setAttribute('landSlope', new THREE.BufferAttribute(slope, 2));
-    ground.setIndex(index);
-    this.land = new THREE.Mesh(ground, landMaterial(this.uniforms));
+    const nantai = plan.basin === 'daiya' && isRealPicture() && refineNantai(ground, grid);
+    if (!nantai) {
+      const index: number[] = [];
+      for (let r = 0; r + 1 < grid.rows; r++) for (let c = 0; c + 1 < grid.cols; c++) {
+        // West is +X, so these windings face up.
+        const a = r * grid.cols + c, b = a + 1, d = a + grid.cols, e = d + 1;
+        index.push(a, b, d, b, e, d);
+      }
+      ground.setIndex(index);
+    }
+    this.land = new THREE.Mesh(ground, landMaterial(this.uniforms, plan.basin, nantai));
     this.land.name = 'Period far land'; this.land.frustumCulled = false;
 
     // Lights: towns scattered densest at their centres, lamps along the main roads, farm villages in clusters.
@@ -459,6 +546,10 @@ export class FarLand {
       pixels.set(target.y / (2 * Math.tan(fov / 2)), 2 * Math.min(target.x, target.y) / ART_SHORT_SIDE);
     };
     this.group.add(this.land, this.lights);
+    if (plan.basin && isRealPicture()) {
+      this.ranges = basinRanges(plan.basin, autumn > 0);
+      this.group.add(this.ranges);
+    }
   }
 
   /** How many lights the plan made, for tests. */
@@ -466,6 +557,7 @@ export class FarLand {
 
   /** Daylight 0 night .. 1 sunrise, on the skyline's own curve. */
   update(daylight: number): void {
+    if (this.ranges) this.ranges.material.uniforms.daylight!.value = daylight;
     const t = THREE.MathUtils.smoothstep(daylight, .2, 1);
     this.uniforms.landTint.value.lerpColors(this.night.tint, this.dusk.tint, t);
     this.uniforms.farDayGain.value = THREE.MathUtils.lerp(1, this.dayGain, THREE.MathUtils.smoothstep(daylight, .6, .95));
@@ -498,6 +590,7 @@ export class FarLand {
   }
 
   dispose(): void {
+    this.ranges?.geometry.dispose(); this.ranges?.material.dispose();
     this.land.geometry.dispose(); this.land.material.dispose();
     this.lights.geometry.dispose(); this.lights.material.dispose();
   }

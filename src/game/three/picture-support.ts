@@ -41,6 +41,12 @@ export const PICTURE_LAYOUTS = {
   hdrDepthTexture: () => half({ depthBuffer: true, depthTexture: depthTexture() }),
   /** The real picture's car layer output (real/car-layer.ts): three RGBA16F attachments. */
   hdrTriple: () => half({ count: 3 }),
+  /** The trace's radiance, stationary occlusion and scattered light (real/pass.ts). */
+  hdrTrace: () => {
+    const target = half({ count: 3 });
+    target.textures[1]!.format = THREE.RGFormat;
+    return target;
+  },
 } satisfies Record<string, Layout>;
 
 export type PictureLayout = keyof typeof PICTURE_LAYOUTS;
@@ -49,7 +55,7 @@ export type PictureLayout = keyof typeof PICTURE_LAYOUTS;
 export const PICTURE_NEEDS: Readonly<Record<Picture, readonly PictureLayout[]>> = {
   clean: ['hdrDepth', 'hdrMultisampled'],
   pixel: ['hdrDepth', 'hdrMultisampled', 'float', 'cellResolve'],
-  real: ['hdrDepth', 'hdrMultisampled', 'float', 'cellResolve', 'hdrDepthTexture', 'hdrTriple'],
+  real: ['hdrDepth', 'hdrMultisampled', 'float', 'cellResolve', 'hdrDepthTexture', 'hdrTriple', 'hdrTrace'],
 };
 
 /** Whether the GPU can render into one layout (the target is built, bound, checked and released). */

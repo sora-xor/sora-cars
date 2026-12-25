@@ -1,22 +1,57 @@
 # SORA CARS
 
-A Japanese arcade racing game for SORA Nexus, built with TypeScript, Vite and Three.js, with Canvas for the HUD and compatibility rendering. The SORA flag appears on the cars, trackside signs and menus. Nine original sequenced synth-pop compositions play locally and are included as downloadable MIDI files.
+SORA CARS is a multiplayer arcade racer for SORA Nexus. Race two to eight
+drivers on equal terms for XOR on a commissioned Stock network. Pick a public race or set
+the circuit, grid size and per-driver stake to host one. Single races default
+to **1 XOR per driver**. Each driver connects a wallet to approve **Join**
+and lock the agreed stake. Solo story mode, free practice and street runs
+are available without a wallet.
 
-Arcade and Tokyo street races share a real 3D scene with detailed period AE86s,
-scanned road and building materials, dimensional roadside vegetation, HDR
-lighting, shadows and contact shading, lit for the cutscenes' violet dusk,
-amber lamps and damp roads. **Settings → Picture → Pixel finish** (on by
-default) finishes that scene with the pixel-art race renderer, so the race is
-drawn like the story illustrations: about 560×315 hard-edged art pixels (the
-short side is always 315), a 128-colour palette taken from the cutscene
-artwork, drawn outlines, rims and glints, small colour-ramped lamp glows and
-dashed wet-road reflections. Rain and speed lines follow the same grid. Turn
-Pixel finish off, or add `?picture=clean`, for the clean display-resolution
-render; `?picture=pixel` forces the pixel art for one visit without changing
-the saved choice. With Pixel finish on, `?render=regions`, `?render=grouped`
-and `?render=cinematic` show the earlier finishes for comparison. The HUD
-stays sharp in every mode. Design, debug switches, measurements and known
-limits are in [the pixel-art renderer notes](docs/pixel-art-renderer.md).
+The game defaults to Taira testnet. A separate [Minamoto build](docs/stock-entry.md#build-and-deployment)
+targets **mainnet XOR** and requires its own verified genesis and asset
+definition. Both public networks require NPoS. Local tests cover a fixed
+committee and a [full committee change during a funded race](docs/stock-mirror.md#browser-entry-through-committee-replacement).
+**Paid play on Taira remains blocked.** Its current validators still use BLS
+votes, native account inspection rejects the new account IDs and the gateway
+lacks the required Stock profile and transaction limits. Neither public
+deployment has qualified for funds.
+
+Run `npm run dev:taira` for local multiplayer at
+`http://127.0.0.1:3000`, a browser origin accepted by Taira.
+`npm run check:taira` checks the public network and two-driver Stock
+requirements without opening a wallet. The [deployment guide](docs/stock-entry.md#build-and-deployment)
+explains which wallet and validator features paid play needs.
+
+Choose **Tournament** on the title screen or in the lobby for three races
+with the same drivers. Entry costs **1, 2 and 4 XOR** per driver
+in successive rounds. Approve and settle each race separately. The game
+keeps [tournament standings](docs/stock-entry.md#tournament) in this browser.
+
+The game uses TypeScript, Vite and Three.js, with Canvas for the HUD and
+compatibility rendering. The SORA flag appears on the cars, trackside signs and
+menus. Nine original synth-pop compositions play locally and are available as MIDI files.
+
+Arcade and street races start in **Real** on supported devices. The 3D world
+uses the cutscenes’ warm shop lights, blue-violet shadows and autumn colors.
+The camera moves through modeled streets and forests, past timber galleries,
+paper windows and garden lanterns. Wet asphalt reflects lamps and tail lights.
+The Hakone grid overlooks a river and a winding road on the opposite slope.
+In Nikkō the cars pass a vermilion footbridge beneath flowering cherries.
+Yokohama opens beside the red-brick warehouses with Marine Tower and two
+illuminated ships across the water. Each course draws its colors from its
+own painting.
+On wide screens, Arcade opens on a front three-quarter view of the grid
+and cuts to the chase camera before the start. The chase camera shifts over
+the driver’s shoulder on open roads and eases toward center at speed.
+
+Choose **Real**, **Pixel** or **Clean** in **Settings → Picture**. The game
+remembers your choice. Pixel draws the whole race on an art grid with the
+cutscene palette. Clean draws the scene at display resolution with a lighter
+cinematic finish. Try `?picture=real`, `?picture=pixel` or `?picture=clean`
+for one visit without changing your saved setting. See the [Real renderer
+notes](docs/real-picture.md) and [pixel-art renderer notes](docs/pixel-art-renderer.md)
+for comparison tools and graphics requirements.
+
 Tokyo's city is generated for 1986: Kanda's shop-houses and tenant buildings
 under vertical signs, the palace moats with their stone walls and turret, the
 Yasukuni torii, Kasumigaseki's ministries, Marunouchi's 31 m office line, the
@@ -83,10 +118,13 @@ crash. Cars take damage from every hard hit: bumpers, plates, pop-up lights,
 bonnets, boot lids, mirrors and doors break away, a crushed nose loses power
 and bent suspension loses grip, and at the damage limit the car is wrecked
 (大破 / WRECKED) and out of the race; brushing a rail leaves no mark. Tap a
-steering key to adjust your line and hold it to turn in: the wheel winds on
-gradually, more slowly at speed, so a tap never throws the car across the road,
-but turning into a bend it quickly takes up the road's own curve. Hold drift and
-steer to hold a slide; let go and the car straightens. Hold the brake at a standstill to reverse out
+steering key to adjust your line and hold it through a bend. On a gamepad,
+tilt the left stick a little for fine corrections or use the D-pad like the
+steering keys. Ease the stick back to slow a lane change. On straights the
+car settles when you let go, even while accelerating or pulling away after
+a stop. A short tap in the opposite direction checks the slide sooner.
+Hold drift and steer to slide. The car helps you straighten up when you
+release drift or leave an oil patch. Hold the brake at a standstill to reverse out
 of trouble; a car that gains no ground for five seconds, stuck or pointing the
 wrong way (逆走 / WRONG WAY), is set back on the road by the marshals. Live
 races keep the native RaceV1 rules; `?physics=native`
@@ -136,19 +174,28 @@ Current RaceV1 competitive physics retains equal performance. Native market/item
 custody and wallet integration are implemented; native runtime, deployed wallet
 interoperability and separate performance upgrade classes remain open gates.
 
-The garage's **整備ノート / tech tree** (`#/tuning`) sells performance parts for
-prize money won in local practice and story races; every part spins in 3D, drawn as
-cutscene-palette pixel art. Story mode opens it after each
-chapter's cutscenes as a **pre-race garage**: a briefing on the course, weather and
-objective, how far Rei and Toru have tuned, and a crew member's pick for that
-course, bought in one click before the start. It has four branches: engine,
-turbo, chassis and body. Each has a setup fork and a cross-branch capstone,
-including drift charging, slipstream and anti-lag. Practice offers four fields of
-increasingly tuned rivals, from Club night to Legends, and the story's rivals tune
-up as the plot escalates. Parts never reach live XOR races, proofs or the 1986
-street runs. **EQUAL CARS** gives every car the stock tune in practice and story.
-`npm run balance:garage` re-measures the balance on the driving model, on every
-core, and rewrites the report the balance tests check. See
+The garage’s **整備ノート / tech tree** (`#/tuning`) sells 20 performance parts for
+prize money earned in local practice and Arcade story races. Choose a course to
+see the crew’s pick, estimated time gains and practice prizes. Pin a route
+through an engine, turbo, chassis or body fork to preview the complete build
+and remaining cost. A pinned goal shows the placing and clean sectors that
+would pay for the next part. Undo purchases before leaving the notebook.
+Own both options in a fork to swap for free and save a setup for each course.
+Changing course leaves the car alone until you choose **FIT SAVED**.
+
+The **pre-race garage** shows the weather, objective and rival builds. The crew
+recommends useful free swaps before purchases. In practice, each of four
+clean sectors earns a quarter of the bonus when you finish. Longer courses
+pay more. The results show the prize, clean sectors and next part for your
+goal. Tap that part to inspect it. **EQUAL CARS** gives everyone the stock
+tune. Live XOR races, proofs and 1986 street runs always use equal cars.
+
+`npm run balance:garage` regenerates the simulation report and the cards’ time
+estimates. `npm run balance:garage -- --practice` compares opening purchases
+and all 16 finished setups in traffic. `npm run balance:garage -- --progression`
+follows new garages as they spend prizes and move up the fields. With the
+development server running, `npm run test:tech-garage` checks purchases,
+practice results and the return to the notebook on desktop and mobile. See
 [the garage tech tree](docs/garage-tech-tree.md).
 
 **カスタム工房 / Build your car** (`#/custom`, from 車庫 / GARAGE) picks one of six
@@ -176,11 +223,32 @@ FRI folding and settlement finality. Alter a claimed position, change the foldin
 coefficient and inspect or download the exact teaching values. Animation pauses
 and respects reduced-motion preferences; keyboard arrows navigate the steps.
 
-The F17/SHA-256 examples are educational, not native proofs. The page explains
-Goldilocks/Fp4, BLAKE2b-384 Stock proof commitments, DEEP linking, range constraints and the unqualified
-security target separately. Its download is explicitly a teaching bundle and
-cannot be used to settle a race. See [workshop mathematics](docs/proof-workshop.md)
-and [independent settlement verification](docs/finalized-settlement.md).
+The [F17/SHA-256 workshop](docs/proof-workshop.md) teaches STARKs.
+The portable [Stock proof](docs/stock-replay.md) uses public
+integer replay, SHA3-384 commitments and dual Ed25519 and ML-DSA-65
+checkpoint signatures. Anyone with the evidence and a separately selected
+record can run the offline verifier. The room can export the same proof.
+The [wallet approval flow](docs/stock-wallet-approval.md) and
+[independent ledger verification](docs/finalized-settlement.md) are separate.
+The [native Iroha candidate](docs/stock-iroha.md) uses a distinct checkpoint
+format and requires ML-DSA-65 for gameplay, spending, race votes,
+execution and witnesses. Production also requires an ML-DSA-65 genesis. The [native browser room](docs/stock-entry.md) supports
+paid SCP1 entry, Quick Match, optional WebRTC signaling, signed checkpoint
+relay and [dispute recovery](docs/stock-entry.md#recover-or-refund). See
+the [1 XOR fee tests](docs/stock-fees.md) for the isolated tariff and
+spending limits. Any
+eligible fee-paying account can use the [native requester](docs/stock-requester.md)
+to settle a race or deliver an unpaid award to its original owner.
+The [paid browser handoff](docs/stock-mirror.md#browser-entry-through-committee-replacement)
+uses eight local operator processes and a PQ NPoS beacon. The race starts
+under four validators and a different four finalize the payout. A driver
+can [verify the relayer's settlement](docs/stock-requester.md#verify-another-payers-settlement)
+in the wallet or the local requester without a signing request.
+The Taira test policy accepts the original BLS history and the NPoS
+election beacon. Paid entry still needs a verified voting handoff,
+compatible validators and the Stock wallet service. The [paid entry
+guide](docs/stock-entry.md) explains how the wallet verifies the original
+chain before a race.
 
 The December Stock proof studies measure the cost of generating and verifying
 full-length race proofs. Each includes the native patch and proof-equivalence
@@ -317,7 +385,9 @@ match their separate compiled relations. Touring has real native CLI exports
 and exact full-duration browser parity. The current application suite passes
 [298 tests with no skips](output/qualification/stock-replay-app-suite-attempt-1/report.json);
 the production build and earlier Chromium controls/audio/contact checks also pass.
-Live stakes remain disabled pending proof, settlement and release qualification.
+The portable SCR1 room still requires proof and release qualification for
+live stakes. The [native SCP1 room](docs/stock-entry.md) has its own wallet
+approval and settlement path.
 
 The [generic native Torii replay export](docs/native-torii-replay.md) and browser
 source are now implemented and under qualification. Independent request pins
@@ -517,7 +587,11 @@ npm run dev
 
 `npm test` builds the native Node addon used by the Node-side address and transaction codecs on its first run. Install Git, Rustup with `rustup toolchain install 1.93.1`, and your platform’s C/C++ build tools. `npm run prepare:native` runs the same preparation explicitly. It initializes the pinned public Iroha source submodule, fetches locked Cargo dependencies, builds offline, and verifies the published addon. Later test runs reuse the verified addon. Cargo caches intermediates in `output/build/iroha-js-native` by default and accepts an absolute `CARGO_TARGET_DIR` for an existing build lane. See the [SDK source record](vendor/iroha/README.sora-cars.md).
 
-Open the local Vite address and choose **走り出そう / START YOUR ENGINE**. Practice needs no wallet. Use W/A/S/D or the arrow keys, Space to drift and Shift or X to boost. Gamepads use the left stick, R2 gas, L2 brake, A boost and B drift. Touch controls appear on mobile.
+Open the local Vite address and choose **対戦ロビーへ / Race for XOR**.
+The [Stock entry guide](docs/stock-entry.md) covers the matching Iroha
+browser SDK, Taira deployment and wallet required for multiplayer.
+For a local run, choose **物語 / Story Mode** or **無料練習 / Free Practice**.
+Use W/A/S/D or the arrow keys, Space to drift and Shift or X to boost. Gamepads use the left stick, R2 gas, L2 brake, A boost and B drift. Touch controls appear on mobile.
 
 ```sh
 npm run build
@@ -568,11 +642,47 @@ npm run test:live-driving-lifecycle
 
 ## Native game platform
 
+In **対戦 / Multiplayer**, use **Quick Match** for an exact circuit, grid
+and stake, select a public race, choose **Join by ID**, or
+use **Host a race → Review race** to open a room. Opening a room and joining it
+are separate actions. Start the race, drive with the original players or relay
+their signed checkpoint from the same entry dialog. Each fee
+and entry debit requires a separate approval in the desktop wallet. The
+[Stock entry guide](docs/stock-entry.md) covers the matching Iroha SDK,
+wallet provisioning, deployed Torii routes, transport limits, gameplay key
+backup and peer setup. The wallet independently quotes each transaction.
+If the amount changes, check the quote in the wallet, choose **Edit** and
+review a fresh pairing at that exact amount. Cooperative driving starts at
+tick zero. Use [Recover or refund](docs/stock-entry.md#recover-or-refund)
+for a disconnect or withheld signature. Only ledger-accepted progress
+survives a dispute. Run `npm run test:stock-drive-ui -- --auto --complete`
+to test two browsers, automatic signaling, reconnection and checkpoint review.
+
+For an existing native Stock race, open **対戦 → 精算と賞金請求 / Settle or Claim**
+and enter the session ID and exact XOR fee. The lobby builds a command for
+the [native Stock requester](docs/stock-requester.md). It uses the current
+Iroha SDK and a separate ML-DSA-65 wallet approval. Anyone able to pay the fee
+can settle the race or relay a full outstanding payout to its original owner.
+Both actions use the independently provisioned Stock deployment. A signature
+or an HTTP response alone cannot establish payment. With a provisioned
+requester, [run the local wallet flow](docs/stock-requester.md#use-the-local-taira-wallet-flow)
+to review and submit directly from the game after explicit approval.
+
+The desktop and requester can verify [paged history from public mirrors](docs/stock-mirror.md).
+Every cold reader starts at the pinned genesis. The mirror needs only the
+published decisions, witnessed race records and execution receipts. Run
+`npm run test:stock-mirror` for the loopback transport and
+`npm run test:stock-request-native` with the matching native SDK for
+settlement, payout and receipt recovery.
+
 Live driving happens off-chain. Iroha 3 is being extended in `../iroha` with reusable execution proofs and **generic game session instructions**. The shared layer owns manifests, authenticated participants, input certificates, disputes, escrow and proof-based settlement. It does not embed racing-specific instruction types. `RaceV1` is the first application adapter and computation relation.
 
 The deterministic reference and proof relation use bounded integer arithmetic at 30 Hz. The client renders independently. Race-specific input keys cannot spend wallet funds; Iroha Connect approves locally built canonical transactions with explicit fee caps.
 
-The header wallet button uses Iroha Connect on Taira testnet. The default build
+**Connect Wallet** on the title screen pairs an account via Iroha Connect
+and opens the lobby. The header opens the same account connection in place.
+Stock entries use their own one-time wallet QR after review, even when an
+account is already connected. The default build
 bundles Taira's public genesis-derived NetworkId; it does not learn that identity
 from the selected endpoint. Scan the canonical `iroha://connect` QR with a
 Taira-configured wallet, or use **ウォレットを開く / OPEN WALLET**. Closing the dialog
@@ -600,15 +710,18 @@ npm test
 
 The generator rejects a CLI whose embedded source identities differ from the
 explicitly selected full Iroha checkout. Parity checks include exact terminal standings and winners.
-Stock's adapter now uses the generic bounded-integer execution-STARK engine
-while preserving supplied checkpoints, accepted/finalized history and source-record
-binding. Its composed security qualification remains false. See
-[native browser generation](docs/native-browser-generation.md) for the separate
-Stock and Touring export procedures and their source checks.
-At the 270-second Stock race limit, eligible distance leaders win if nobody
-finished. Exact ties split the prize. Consensus forfeits rank below eligible racers.
+The [native browser generator](docs/native-browser-generation.md) exports
+the pinned physics and historical proof material. The first-release
+[Stock profile](docs/stock-replay.md) has its own verifier identity.
+At the 270-second limit, eligible distance leaders win if nobody finished.
+Removals through the terminal tick count. Later timeouts cannot change awards.
 
-**Live XOR racing is disabled.** The signed validator requires a calibrated verification tariff before it will settle a Stock race, including a zero-stake race. Public Taira also reports a different genesis and profile from the signed game. The November 20 report records the full-race proof, protocol analysis, validator checks and wallet results. [Staking qualification report](docs/live-staking-qualification-20261120.md)
+**The portable SCR1 build still restricts new XOR entries.** Those entries
+require a matching validator, calibrated tariff, post-quantum wallet,
+public evidence availability and end-to-end settlement checks. Native SCP1
+entry and settlement use their own SDK, game profile and wallet checks. See the
+[earlier staking qualification report](docs/live-staking-qualification-20261120.md)
+for the preceding experimental protocol.
 
 ## Music
 

@@ -1,3 +1,5 @@
+import { fixturePqKey } from './helpers/peer-pq';
+import { stockFixture } from './helpers/stock-proof';
 import { manifestCommitment } from '../src/chain/certificates';
 import { formatGameCommitmentLiteralV1 } from '@iroha/iroha-js/game-certificates';
 import { admissionCommitment } from '../src/chain/certificates.ts';
@@ -7,7 +9,7 @@ import { AccountAddress } from '@iroha/iroha-js/address';
 import { ed25519 } from '@noble/curves/ed25519';
 import assert from 'node:assert/strict';
 import { gameHashLiteralV1 } from '@iroha/iroha-js/game';
-import { assertSameRaceTerms, joinRace, parseRaceList, parseRaceRecord, parseRaceSummary, raceManifest } from '../src/chain/races';
+import { assertSameRaceTerms, joinRace, parseRaceList, parseRaceRecord, parseRaceSummary, stockAdmissionData, raceManifest } from '../src/chain/races';
 import { RACE_PROFILE_ID } from '../src/game/environment';
 
 const fixtures = currentGameFixtures();
@@ -53,7 +55,7 @@ test('same-revision stake substitution cannot replace the terms used to construc
   const raw = nativeLobby(), displayed = parseRaceRecord(raw), incoming = parseRaceRecord({ ...raw, stake: '1000' });
   assert.equal(displayed.revision, incoming.revision); assert.equal(displayed.phase.kind, incoming.phase.kind);
   assert.throws(() => assertSameRaceTerms(displayed, incoming), /Immutable session terms changed/);
-  const approved = joinRace(displayed, join.input_key.slice(6).toLowerCase(), 0) as { JoinGameSessionV1: { expected_stake: string; expected_asset_definition: string; expected_manifest_commitment: string } };
+  const approved = joinRace(displayed, { publicKeyHex: join.input_key.slice(6).toLowerCase(), pqKeyHex: fixturePqKey(0) }, 0) as { JoinGameSessionV1: { expected_stake: string; expected_asset_definition: string; expected_manifest_commitment: string } };
   assert.equal(approved.JoinGameSessionV1.expected_stake, '1');
   assert.equal(approved.JoinGameSessionV1.expected_asset_definition, displayed.asset_definition);
   assert.equal(approved.JoinGameSessionV1.expected_manifest_commitment, displayed.manifest_commitment);
@@ -83,11 +85,12 @@ test('joined lobbies and cancelled unstarted records retain empty native input f
     const participants = Array.from({ length: count }, (_, slot) => {
       const key = ed25519.getPublicKey(new Uint8Array(32).fill(slot + 31));
       return { account: AccountAddress.fromAccount({ algorithm: 'ed25519', publicKey: key }).toI105(),
-        input_key: `ed0120${Buffer.from(key).toString('hex').toUpperCase()}`, application_data: [slot], dnf_at_tick: null };
+        input_key: `ed0120${Buffer.from(key).toString('hex').toUpperCase()}`, application_data: stockAdmissionData(slot, fixturePqKey(slot)), dnf_at_tick: null };
     });
     const joined = { ...raw, participants, liability: String(count) };
     const lobby = parseRaceRecord(joined);
     assert.equal(lobby.participants.length, count);
+    assert.deepEqual(lobby.participants.map(p => p.pqKeyHex), participants.map((_, slot) => fixturePqKey(slot)));
     assert.deepEqual(lobby.source_record.input_commitments, []);
     assert.deepEqual(lobby.source_record.input_reveals, []);
     const cancelled = parseRaceRecord({ ...joined, phase: { kind: 'cancelled', value: null }, terminal_at_height: '101' });
@@ -107,4 +110,25 @@ test('joined lobbies and cancelled unstarted records retain empty native input f
     assert.equal(active.input_commitments.length, count);
     assert.equal(active.input_reveals.length, count);
   }
+});
+
+test('the frozen roster binds a unique Stock ML-DSA-65 public key for every original slot', () => {
+  const { record, source } = stockFixture();
+  const first = source.participants[0]!;
+  for (const application_data of [[0], [0, ...Array(1952).fill(0)], stockAdmissionData(0, fixturePqKey(1))]) {
+    const malformed = { ...source, participants: [{ ...first, application_data }, source.participants[1]!] };
+    assert.throws(() => parseRaceRecord(malformed), /ML-DSA-65/);
+    assert.throws(() => parseRaceSummary(malformed), /ML-DSA-65/);
+  }
+  const substituted = structuredClone(source);
+  substituted.participants[0]!.application_data = stockAdmissionData(0, fixturePqKey(2));
+  assert.throws(() => parseRaceRecord(substituted), /immutable roster/);
+  substituted.admission_commitment = admissionCommitment(source.network_id, source.session_id, {
+    version: 1, participants: substituted.participants.map(({ account, input_key, application_data }) => ({ account, input_key, application_data })),
+    wagers: [], resources: [],
+  });
+  const changed = parseRaceRecord(substituted);
+  assert.equal(changed.revision, record.revision);
+  assert.notEqual(changed.admission_commitment, record.admission_commitment);
+  assert.throws(() => assertSameRaceTerms(record, changed), /Immutable session terms changed/);
 });

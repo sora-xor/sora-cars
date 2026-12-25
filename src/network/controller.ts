@@ -1,7 +1,7 @@
 import { RACE_RULES_HASH } from '../game/environment';
 import { RULES } from '../game/rules';
 import type { RaceReplayV1 } from '@iroha/iroha-js/race';
-import type { SignedGameCheckpointV1, GameCommitmentSetV1, GameInputCommitmentV1, GameInputRevealV1 } from '@iroha/iroha-js/game';
+import type { GameCheckpointV1, SignedGameCheckpointV1, GameCommitmentSetV1, GameInputCommitmentV1, GameInputRevealV1 } from '@iroha/iroha-js/game';
 import { createRace, copyRace, stepRace, stepRaceBatch, raceFinished, applyRaceDnf } from '../game/engine';
 import type { RaceState, ReplayV1 } from '../game/engine';
 import { gameTrack, raceContext, stateRoot, checkpointTranscriptRoot, challengeRace } from '../chain/races';
@@ -33,6 +33,7 @@ export type MultiplayerPhase = 'idle' | 'connecting' | 'synchronizing' | 'racing
 export interface MultiplayerStatus { phase: MultiplayerPhase; reason: string; connectedSlots: number[]; certifiedTick: number; predictedTick: number }
 export interface NativeDisputeEvidence {
   reason: string; checkpoint: SignedGameCheckpointV1 | null; frontier: GameCommitmentSetV1 | null;
+  pqSignatures: string[] | null;
   commitments: GameInputCommitmentV1[]; revealedInputs: GameInputRevealV1[];
   commitment: GameInputCommitmentV1 | null; revealedInput: GameInputRevealV1 | null;
   signedPackets: readonly PeerMessage[];
@@ -42,7 +43,7 @@ export interface NativeDisputeEvidence {
 }
 export interface MultiplayerConfig {
   /** Authenticated native roster and chain-owned epoch. A signaling service cannot choose these. */
-  scope: RaceScope; slot: number; privateKey: Uint8Array; input: () => number;
+  scope: RaceScope; slot: number; privateKey: Uint8Array; pqSeed: Uint8Array; input: () => number;
   names?: readonly string[]; skins?: readonly number[]; iceServers?: RTCIceServer[]; relayOnly?: boolean; publicFeed?: boolean;
   peerTimeoutMs?: number; transport?: PeerTransport;
   appearance?: ClubAppearance;
@@ -63,9 +64,14 @@ export function replayConsensusFrontier(networkId: string, record: RaceRecord, c
     ...batch, dnf_slots: [], controls: batch.inputs.map(bytes => bytes.length ? Array.from({ length: BATCH_TICKS }, (_, tick) => bytes[tick * 2]! | bytes[tick * 2 + 1]! << 8) : Array<number>(BATCH_TICKS).fill(0)),
   }))].sort((a, b) => a.start_tick - b.start_tick);
   if (batches.some((batch, index) => index > 0 && batch.start_tick === batches[index - 1]!.start_tick)) throw new Error('Repeated accepted transcript interval.');
+  const prefixTick = replay.frames.length;
+  let frontier = prefixTick, terminal = false;
   for (const batch of batches) {
-    if (batch.start_tick < replay.frames.length) continue;
-    if (batch.start_tick !== replay.frames.length) throw new Error('Missing forced transcript interval.');
+    if (batch.start_tick < prefixTick) continue;
+    if (batch.start_tick !== frontier) throw new Error('Missing forced transcript interval.');
+    frontier += BATCH_TICKS;
+    if (frontier > record.next_tick || frontier > RULES.maxTicks) throw new Error('Transcript extends beyond the consensus frontier.');
+    if (terminal) continue;
     if (batch.dnf_slots.length) {
       replay.dnf_events.push({ tick: batch.start_tick, slots: [...batch.dnf_slots] });
       applyRaceDnf(state, batch.dnf_slots);
@@ -73,14 +79,13 @@ export function replayConsensusFrontier(networkId: string, record: RaceRecord, c
     // Apply removals at the terminal boundary even when the preceding driving
     // batch already finished the race. Later ledger timeouts remain in the
     // dispute history; they add neither driving frames nor replay forfeits.
-    if (raceFinished(state)) break;
+    if (raceFinished(state)) { terminal = true; continue; }
     for (let tick = 0; tick < BATCH_TICKS; tick++) {
       const controls = batch.controls.map(row => row[tick]!);
       replay.frames.push({ tick: batch.start_tick + tick, controls }); stepRace(state, controls);
     }
   }
-  if (replay.frames.length !== record.next_tick && !(raceFinished(state) && replay.frames.length < record.next_tick)) throw new Error('Replay has not reached the consensus frontier.');
-  simulateNativeReplay(replay);
+  if (frontier !== record.next_tick) throw new Error('Replay has not reached the consensus frontier.');
   return replay;
 }
 export function simulateNativeReplay(replay: RaceReplayV1): RaceState {
@@ -147,12 +152,13 @@ export class MultiplayerRaceController {
   constructor(config: MultiplayerConfig) {
     if (config.resume && checkpointTranscriptRoot(config.scope, config.resume.replay) !== config.resume.expectedTranscriptRoot) throw new Error('Resume transcript root mismatch.');
     if (config.peerTimeoutMs !== undefined && (!Number.isFinite(config.peerTimeoutMs) || config.peerTimeoutMs < 1000)) throw new Error('Peer timeout must allow at least one second.');
-    this.#config = { ...config, privateKey: new Uint8Array() };
+    this.#authoritative = config.resume ? simulateNativeReplay(config.resume.replay) : createRace(gameTrack(config.scope.track), config.scope.participants.length);
+    if (raceFinished(this.#authoritative)) throw new Error('A terminal race cannot resume gameplay.');
+    this.#config = { ...config, privateKey: new Uint8Array(), pqSeed: new Uint8Array() };
     this.#key = config.privateKey.slice();
     this.#appearances = config.scope.participants.map((_, slot) => slot === config.slot ? validateClubAppearance(config.appearance ?? emptyAppearance()) : emptyAppearance());
     this.#builds = config.scope.participants.map((_, slot) => slot === config.slot && config.build ? validateCarBuild(config.build) : null);
-    this.session = new RacePeerSession(config.scope, config.slot, config.privateKey, config.resume);
-    this.#authoritative = config.resume ? simulateNativeReplay(config.resume.replay) : createRace(gameTrack(config.scope.track), config.scope.participants.length);
+    this.session = new RacePeerSession(config.scope, config.slot, config.privateKey, config.pqSeed, config.resume);
     this.#predicted = copyRace(this.#authoritative);
     this.#lastRemote = config.scope.participants.map(() => 0);
     this.transport = config.transport ?? new RaceMesh({ scope: this.session.scope, slot: config.slot, roster: config.scope.participants, privateKey: config.privateKey, iceServers: config.iceServers, relayOnly: config.relayOnly, publicFeed: config.publicFeed, appearance: this.#appearances[config.slot], build: this.#builds[config.slot] ?? undefined });
@@ -181,6 +187,7 @@ export class MultiplayerRaceController {
   get predictedState(): RaceState { return copyRace(this.#predicted); }
   get status(): MultiplayerStatus { return { phase: this.#phase, reason: this.#lastReason, connectedSlots: [...this.transport.connectedSlots], certifiedTick: this.#authoritative.tick, predictedTick: this.#predicted.tick }; }
   get checkpoint(): SignedGameCheckpointV1 | null { return this.#lastCheckpoint ? structuredClone(this.#lastCheckpoint) : null; }
+  pqSignaturesFor(checkpoint: GameCheckpointV1): string[] { return this.session.pqSignaturesFor(checkpoint); }
 
   start(): void {
     if (this.#phase !== 'idle') throw new Error('Controller can be started only once.');
@@ -264,7 +271,8 @@ export class MultiplayerRaceController {
     // Publication must be built against a fresh complete ledger record to
     // include openings for the exact old pending frontier. The UI does that
     // after refreshing; these transport-only instructions cannot guess it.
-    const evidence: NativeDisputeEvidence = { reason, checkpoint, frontier, commitments: this.session.nativeInputCommitments, revealedInputs: this.session.retainedRevealedInputs, commitment: this.session.nativeInputCommitment, revealedInput: this.session.nativeRevealedInput, signedPackets: structuredClone(signedPackets), instructions };
+    const pqSignatures = checkpoint ? this.pqSignaturesFor(checkpoint.checkpoint) : null;
+    const evidence: NativeDisputeEvidence = { reason, checkpoint, pqSignatures, frontier, commitments: this.session.nativeInputCommitments, revealedInputs: this.session.retainedRevealedInputs, commitment: this.session.nativeInputCommitment, revealedInput: this.session.nativeRevealedInput, signedPackets: structuredClone(signedPackets), instructions };
     this.#status('disputed', reason); this.#emitState(); this.onDispute(evidence);
   }
   #status(phase: MultiplayerPhase, reason: string): void { if (this.#phase === phase && this.#lastReason === reason) return; this.#phase = phase; this.#lastReason = reason; this.onStatus(this.status); }

@@ -42,11 +42,11 @@ const NOBORI_WORDS: Readonly<Record<PeriodDistrict | 'pachinko' | 'station' | 'r
   nikko: ['湯波', '羊羹', '甘味処', '団子', 'みやげ', 'そば', '甘酒', '営業中'],
   town: ['営業中', 'そば', 'うどん', 'ラーメン', '大売出し', 'コーヒー', '焼き鳥', 'セール'],
   harbour: ['ビール', '営業中', '寿司'],
-  'freight-yard': [],
+  'freight-yard': [], ravine: [],
   pachinko: ['新装開店', '大売出し', '新装開店', '大特価'],
   station: ['セール', '大特価'],
   ryokan: ['温泉', 'ゆ'],
-  moat: ['営業中'], park: ['営業中'], shrine: ['甘酒', '団子'], temple: ['御朱印', '線香'], pond: ['営業中'], rural: ['営業中'], forest: ['営業中'], quay: ['営業中'],
+  moat: ['営業中'], park: ['営業中'], shrine: ['甘酒', '団子'], temple: ['甘酒', '団子'], pond: ['営業中'], rural: ['営業中'], forest: ['営業中'], quay: ['営業中'],
 };
 
 /** A neon design for a district; SORA's own sign about one time in seven. */
@@ -66,6 +66,13 @@ export function noboriFor(trade: keyof typeof NOBORI_WORDS, random: Random, sora
   if (random() < sora) return SORA_NOBORI[Math.floor(random() * SORA_NOBORI.length)]!;
   const words = NOBORI_WORDS[trade];
   return noboriIndex(words[Math.floor(random() * words.length)]!);
+}
+/** The same shop's next cloth: never the one beside it. Takes no draw of its own, so the rest of the front stays put. */
+export function besideNobori(trade: keyof typeof NOBORI_WORDS, index: number, previous: number | undefined): number {
+  if (index !== previous) return index;
+  const words = NOBORI_WORDS[trade];
+  for (const word of words) { const other = noboriIndex(word); if (other !== previous) return other; }
+  return index;
 }
 
 /**

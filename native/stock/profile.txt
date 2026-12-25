@@ -1,0 +1,6 @@
+sora-cars/stock/v1
+physics=RaceV1/751b7f51a39b8aea6062e29694e0f1bccaf3b68e63b13e44dfd60d0c2eb0b6b9
+players=2..8;ticks=8100;batch=6;admission=car-u8||ML-DSA-65-pk;state=before-removals
+auth=SHA3-384;cert=iroha:game:certificate:v1/104;checkpoint=ML-DSA-65(all-original-slots)
+execution=public-integer-replay;cutoff=earliest-terminal-including-same-tick-removals;tail=validate-only
+wire=SCR1;max-payload=98304;awards=eligible-first,earliest-finish,sole-survivor,distance,all-forfeit-refund

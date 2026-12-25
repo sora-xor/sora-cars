@@ -1,4 +1,5 @@
 import { CONTROL } from './rules';
+import { BUTTON_MASK } from './drive/controls';
 
 /** The player's keys, timed against the fixed ticks of a local race.
  *
@@ -64,7 +65,7 @@ export class InputTimeline {
   readonly #opposed = new Array<number>(6).fill(0);
   /** Taps owed a tick each, in the order pressed: the key, which change pressed it, and the other steering way if that
    * was held from its press to its release. */
-  readonly #taps: { bit: number; order: number; against: number }[] = [];
+  readonly #taps: { bit: number; order: number; against: number; strength: number }[] = [];
 
   /** The control bits held now. */
   get held(): number { return this.#held; }
@@ -86,7 +87,7 @@ export class InputTimeline {
     let state = this.#base, used = 0;
     for (; used < this.#changes.length && this.#changes[used]!.time <= time; used++) state = this.#changes[used]!.bits;
     this.#changes.splice(0, used);
-    this.#base = this.#taken = state;
+    this.#base = state; this.#taken = state & BUTTON_MASK;
     this.#taps.length = 0; this.#pressed.fill(this.#rebased = ++this.#order); this.#opposed.fill(0);
     this.#read = this.#start = this.#floor = time; this.#first = Infinity;
   }
@@ -100,10 +101,16 @@ export class InputTimeline {
     // holds the frame's time (one ending right at it included), when the frame runs, but never after the tick's end.
     const moment = end > now - 1e-6 ? Math.min(sampled, end) : Math.max(start, end - TICK_MS) + TICK_MS / 2;
     if (this.#first === Infinity) this.#first = moment;
-    let state = this.#base, used = 0;
+    let state = this.#base, used = 0, fullStroke = false;
     for (; used < this.#changes.length && this.#changes[used]!.time <= moment; used++) {
-      const { bits, stamp } = this.#changes[used]!, down = bits & ~state, up = state & ~bits, order = ++this.#order;
+      const { bits, stamp } = this.#changes[used]!, order = ++this.#order;
+      // Changes of stick depth update the sample without making another key press.
+      const down = bits & ~state & BUTTON_MASK, up = state & ~bits & BUTTON_MASK;
       const quiet = stamp < this.#floor;
+      // A key tap (or full stick deflection) over partial steering in the
+      // same direction gets full strength this tick only, while still held.
+      if (quiet || (down | up) & STEER) fullStroke = false;
+      else if (state > BUTTON_MASK && bits <= BUTTON_MASK) fullStroke = true;
       // A change made before the rebase, handed over late, only says what has been held since then: its presses count
       // as held from the rebase on (no tick has taken them yet), and the keys held since then that it lets go of were
       // let go before any change since (no tap, and nothing pressed since was pressed against them). A key pressed
@@ -123,7 +130,7 @@ export class InputTimeline {
         // press was handed over late) only if let go after the first tick since then took the keys, as that tick would
         // have raced it had the press come on time.
         if (up & bit && !(this.#taken & bit) && !(early & bit) && (this.#pressed[index]! > this.#rebased || stamp > this.#first)) {
-          const tap = { bit, order: this.#pressed[index]!, against: this.#opposed[index]! };
+          const tap = { bit, order: this.#pressed[index]!, against: this.#opposed[index]!, strength: state & ~BUTTON_MASK };
           let at = this.#taps.length;
           while (at > 0 && this.#taps[at - 1]!.order > tap.order) at--;
           this.#taps.splice(at, 0, tap);
@@ -143,20 +150,25 @@ export class InputTimeline {
     // (unless both were pressed together), waits for the next tick, and so do later taps of its kind. A steering key
     // held now but pressed after a raced tap waits a tick; a key pressed again after its tap races the tap first and
     // its own press from the next tick.
-    let tapped = 0, held = 0, again = 0, waiting = 0, chord = 0;
+    let tapped = 0, held = 0, again = 0, waiting = 0, chord = 0, tapStrength = 0;
     for (let at = 0; at < this.#taps.length;) {
-      const { bit, order, against } = this.#taps[at]!, kind = bit & STEER ? STEER : bit;
+      const { bit, order, against, strength } = this.#taps[at]!, kind = bit & STEER ? STEER : bit;
       if (against && (!(state & against) || this.#pressed[31 - Math.clz32(against)]! > order)) { this.#taps.splice(at, 1); continue; }
       if (waiting & kind || tapped & bit || bit & STEER && tapped & STEER && order !== chord) { waiting |= kind; at++; continue; }
-      if (bit & STEER) chord = order;
+      if (bit & STEER) { chord = order; tapStrength = strength; }
       const other = bit & STEER ? STEER & ~bit & state : 0;
       if (other && this.#pressed[31 - Math.clz32(other)]! > order) held |= other;
       if (state & bit) again |= bit;
       tapped |= bit; this.#taps.splice(at, 1);
     }
     // The taps, and the held keys but those held back for them.
-    const bits = state & ~held | tapped;
+    const bits = state & BUTTON_MASK & ~held | tapped;
     this.#taken |= bits & state & ~again;
-    return bits;
+    // A queued tap keeps its last stick sample even if another press is held
+    // when its turn comes. Both directions together mean straight.
+    const direction = bits & STEER;
+    if (!direction || direction === STEER) return bits;
+    if (tapped & STEER) return bits | tapStrength;
+    return fullStroke ? bits : bits | (state & ~BUTTON_MASK);
   }
 }

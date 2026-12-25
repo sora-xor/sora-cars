@@ -129,6 +129,25 @@ test('leaves (fifth pass): the open carriageway strewn twice as thick, in heaps,
   assert.ok(meanOf(thick) > 1.5 * meanOf(thin), `downwind of the thick drifts ${meanOf(thick).toFixed(1)} against the thin ${meanOf(thin).toFixed(1)}`);
 });
 
+test('autumn drifts carry a scarlet fringe on the lane side as well as a pocket against the kerb', () => {
+  const half = 3.6, site = straight(half, 0, [[0, 1000]], true);
+  const plan = new Float32Array(LEAF_PER_CHUNK * LEAF_STRIDE);
+  let all = 0, red = 0, shoulder = 0, gutter = 0;
+  for (let chunk = 0; chunk < 60; chunk++) {
+    const count = planLeafChunk(site, chunk, plan);
+    for (let i = 0; i < count; i++) {
+      const offset = i * LEAF_STRIDE, x = Math.abs(plan[offset]!);
+      if (x < half - .8 || x > half + .25) continue;
+      all++;
+      if (plan[offset + 11]! < .1 * plan[offset + 10]!) red++;
+      if (x < half - .3) shoulder++;
+      if (x > half) gutter++;
+    }
+  }
+  assert.ok(red > .5 * all && red < .8 * all, 'scarlet with scattered orange and gold');
+  assert.ok(shoulder > .3 * all && gutter > .2 * all, 'both sides of the white stripe');
+});
+
 test('leaves: laid round the camera, the same on a circuit\'s second lap, across its start, and none without a course', () => {
   const site = ring(100), leavesOf = (layer: RoadLeaves) => {
     const m = new THREE.Matrix4(), e = m.elements, points: number[][] = [], mesh = layer.mesh!;

@@ -3,6 +3,7 @@ import test from 'node:test';
 import * as THREE from 'three';
 import { cloudSunlight, realLightFrame, type RealLightInput } from '../src/game/three/real/light-moods';
 import { gaussianPrefilter, RealSky } from '../src/game/three/real/light-sky';
+import { PASS_SUN } from '../src/game/three/real/sunrise';
 import { CLOUD_LUT, SKY_GLSL } from '../src/game/three/real/light-sky-glsl';
 
 const deg = Math.PI / 180;
@@ -55,6 +56,67 @@ function recordingSky(calls: string[]): RealSky {
   s.filterEnvironment = () => { calls.push('filter'); s.environmentTarget ??= { texture: new THREE.Texture(), dispose() {} }; };
   return sky;
 }
+
+test('a change of route updates the cloud bearing even in unchanged light', () => {
+  const sky = recordingSky([]), frame = realLightFrame(dusk), bearings = new Set<number>();
+  try {
+    let time = 0;
+    for (const route of ['kyoto-1986', 'aizu-wakamatsu-1986', 'irohazaka-1986', 'nara-1986', 'tokyo-1986']) {
+      sky.route = route;
+      // In-race rebuilds draw one cube face per frame. Wait for the swap
+      // before changing course again so each pair of cubes is complete.
+      let swapped = false;
+      for (let i = 0; i < 40 && !swapped; i++) {
+        assert.ok(sky.update(frame, light, 0, false, time++));
+        swapped = sky.render();
+      }
+      assert.ok(swapped);
+      bearings.add(sky.uniforms.skyBearing.value);
+    }
+    assert.equal(bearings.size, 5);
+    assert.equal(sky.uniforms.skyBearing.value, 0);
+  } finally { sky.dispose(); }
+});
+
+test('the low sun colours the visible sky more than the reflected light and fades under a closing deck', () => {
+  const sky = new RealSky({ domElement: {} } as unknown as THREE.WebGLRenderer);
+  const seen: number[] = [];
+  const s = sky as unknown as Record<string, unknown>;
+  s.drawing = (draw: () => void) => draw();
+  for (const name of ['cubeCamera', 'environmentCamera']) {
+    (s[name] as THREE.CubeCamera).update = () => { seen.push(sky.uniforms.skyGlowShare.value); };
+  }
+  s.filterEnvironment = () => {};
+  const draw = (input: RealLightInput) => {
+    const frame = realLightFrame(input);
+    seen.length = 0;
+    sky.update(frame, new THREE.Vector3(Math.cos(frame.skyElevation), Math.sin(frame.skyElevation), 0), 0, true);
+    sky.render();
+    return seen[0]!;
+  };
+  try {
+    for (const input of [dusk, { ...day, golden: 1 }, { ...day, dawn: 1 }]) {
+      assert.equal(draw(input), 1);
+      assert.ok(seen[1]! > 0 && seen[1]! < .25, 'a small share in the environment');
+      const partial = draw({ ...input, weather: .75 });
+      assert.ok(partial > 0 && partial < 1, 'breaks in the deck');
+      assert.equal(draw({ ...input, weather: 1 }), 0);
+    }
+    const morning = { ...day, daylight: .78 };
+    draw(morning);
+    const frame = realLightFrame(morning);
+    const away = sky.horizon(frame), facing = sky.horizon(frame, true);
+    assert.ok(away[2] > away[0], 'violet haze across the valley');
+    assert.ok(facing[0] > facing[2], 'the sunward horizon keeps its warm colour');
+    sky.broken = 0;
+    assert.ok(facing[0] < sky.horizon(frame, true)[0] * .65, 'the lit bank keeps the glare off the road');
+    sky.broken = 1;
+    assert.equal(draw(day), 0);
+    assert.equal(draw({ ...day, daylight: 0, night: 'mountain', sunElevation: .01 }), 0, 'no glow from a low moon');
+    sky.broken = 0;
+    assert.equal(draw(dusk), 0);
+  } finally { sky.dispose(); }
+});
 
 test('round 27 light: the clouds drift by redrawing the hidden sky a strip a frame, then swapping; still when nothing moves', () => {
   const calls: string[] = [];
@@ -172,4 +234,72 @@ test('round 27 light pass 3: a raining deck by day hangs in deeper banks down to
   assert.match(SKY_GLSL, /float wetDay = skyLayers\.z \* \(1\. - night\);/);
   assert.match(SKY_GLSL, /1\. \+ mix\(\.28, \.7, wetDay\) \* \(1\. - 2\. \* bank\)/);
   assert.match(SKY_GLSL, /smoothstep\(\.02, mix\(\.25, \.1, wetDay\), eh\)/);
+});
+
+test('a sunward bank shields both the cloud fringe and the glow through the gaps', () => {
+  const bank = SKY_GLSL.slice(SKY_GLSL.indexOf('vec4 skyAfterglow'), SKY_GLSL.indexOf('vec3 realSky'));
+  const loss = bank.match(/edgeLight = scatter \* \(1\. - ([.\d]+) \* cloudDepth\)/);
+  assert.ok(loss && Number(loss[1]) > .5 && Number(loss[1]) < 1, 'a thick bank admits some edge light');
+  assert.match(bank, /fringe \* edgeLight/);
+  assert.match(bank, /leak \* edgeLight/);
+  assert.match(bank, /diffuse \* \(1\. - [\d.]+ \* occlusion \* cloudDepth\)/);
+});
+
+test('night sodium reaches the low cloud underside and leaves clear gaps alone', () => {
+  const night = SKY_GLSL.slice(SKY_GLSL.indexOf('if (night > .01'));
+  const bounce = night.match(/cloud \+= skyCityGlow\.r \* vec3\(([^)]+)\) \* haze \* haze/);
+  assert.ok(bounce);
+  const [red, green, blue] = bounce[1]!.split(',').map(Number);
+  assert.ok(red! > green! && green! > blue! && blue! > 0);
+  assert.match(night, /mix\(gap, cloud, cover\)/);
+  assert.doesNotMatch(night, /gap [^;]*skyCityGlow/);
+});
+
+test('the cloud volume repeats across cube faces and belongs to the sky', () => {
+  const sky = recordingSky([]), second = recordingSky([]);
+  const field = sky.uniforms.skyVolume.value;
+  let disposed = false;
+  field.addEventListener('dispose', () => { disposed = true; });
+  try {
+    assert.deepEqual(field.image.data, second.uniforms.skyVolume.value.image.data);
+    assert.equal(field.image.data?.length, 64 ** 3);
+    assert.equal(field.magFilter, THREE.LinearFilter);
+    for (const wrap of [field.wrapS, field.wrapT, field.wrapR]) assert.equal(wrap, THREE.RepeatWrapping);
+    assert.match(SKY_GLSL, /textureLod\(skyVolume,/);
+    assert.match(SKY_GLSL, /transmission \*= passLight/);
+  } finally { sky.dispose(); second.dispose(); }
+  assert.ok(disposed);
+});
+
+test('the disc sits above the Nikkō saddle while the scattering lookup keeps the light elevation', () => {
+  const sky = recordingSky([]), frame = realLightFrame(day);
+  try {
+    sky.saddle = true;
+    sky.update(frame, light, 1, true, 1);
+    assert.ok(sky.uniforms.skyDisc.value.equals(PASS_SUN));
+    assert.ok(sky.uniforms.skyLight.value.distanceTo(light) < 1e-6);
+    sky.saddle = false;
+    sky.update(frame, light, 1, true, 2);
+    assert.ok(sky.uniforms.skyDisc.value.distanceTo(light) < 1e-6);
+    assert.match(SKY_GLSL, /dot\(dir, skyDisc\)/);
+  } finally { sky.dispose(); }
+});
+
+test('changing valleys rebuilds the sky and clears the previous course tint', () => {
+  const sky = recordingSky([]);
+  try {
+    const frame = realLightFrame(dusk);
+    let time = 0;
+    for (const [pass, spa] of [[true, false], [false, true], [false, false]] as const) {
+      sky.saddle = pass;
+      sky.spa = spa;
+      let swapped = false;
+      for (let i = 0; i < 40 && !swapped; i++) {
+        assert.ok(sky.update(frame, light, 0, false, time++));
+        swapped = sky.render();
+      }
+      assert.ok(swapped);
+      assert.deepEqual(sky.uniforms.skyValley.value.toArray(), [Number(pass), Number(spa)]);
+    }
+  } finally { sky.dispose(); }
 });

@@ -1,5 +1,9 @@
 # Public native proving
 
+> For first-release Stock settlement, see [public replay](stock-replay.md).
+> This page describes a separate experimental or archival workflow. Its
+> outputs cannot be used as Stock settlement envelopes.
+
 The SORA CARS record office at `#/prove` uses the native Rust HTTP worker and
 `@iroha/iroha-js/game-proof-worker`. It accepts a canonical
 `GameVerificationRequestV1` file and either a separate exported native replay

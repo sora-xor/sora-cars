@@ -1,16 +1,18 @@
+import { fixturePqKey } from './helpers/peer-pq';
+import { stockFixture } from './helpers/stock-proof';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { ed25519 } from '@noble/curves/ed25519';
 import { AccountAddress } from '@iroha/iroha-js/address';
-import { gameHashLiteralV1, type GameSessionRecordV1, type GameInputRevealV1, type GameInputCommitmentV1, type ExecutionProofEnvelopeV1 } from '@iroha/iroha-js/game';
+import { gameHashLiteralV1, type GameSessionRecordV1, type GameInputRevealV1, type GameInputCommitmentV1 } from '@iroha/iroha-js/game';
 import { formatGameCommitmentLiteralV1 } from '@iroha/iroha-js/game-certificates';
-import { encodeRaceFrameV1, raceGameTranscriptV1, type RaceReplayV1, type RaceProofPayloadV1 } from '@iroha/iroha-js/race';
+import { raceGameTranscriptV1, type RaceReplayV1 } from '@iroha/iroha-js/race';
 import { RACE_PROFILE_ID } from '../src/game/environment';
-import { prepareRaceTranscript, activeScope, admissionCommitment, inputDigest, inputSigningFrame, manifestCommitment, outcomeCommitment } from '../src/chain/certificates';
+import { prepareRaceTranscript, activeScope, admissionCommitment, inputDigest, inputSigningFrame, manifestCommitment } from '../src/chain/certificates';
 import { encodePublicReplayJson, PUBLIC_REPLAY_JSON_LIMIT } from '../src/chain/proof-limits';
-import { buildRaceProverRequest, nativeRaceResult, parseRaceProofBundle } from '../src/chain/proof';
-import { collectAcceptedHistory, settlementResult, validateDrivingProjection } from '../src/chain/history';
-import { checkpointOpenings, mergeRaceReveals, mergeRaceCommitments, PUBLIC_INPUT_HISTORY_LIMIT, recoveryInputs, nativeState, nativeTrack, parseRaceRecord, publishCheckpoint, raceAdmission, raceContext, raceManifest, raceOutcome, stateRoot } from '../src/chain/races';
+import { buildRaceProverRequest, buildStockProof, parseRaceProofBundle } from '../src/chain/proof';
+import { collectAcceptedHistory, validateDrivingProjection } from '../src/chain/history';
+import { checkpointOpenings, mergeRaceReveals, mergeRaceCommitments, PUBLIC_INPUT_HISTORY_LIMIT, recoveryInputs, nativeState, nativeTrack, parseRaceRecord, publishCheckpoint, raceContext, raceManifest, stockAdmissionData, stateRoot } from '../src/chain/races';
 import { replayConsensusFrontier, simulateNativeReplay } from '../src/network/controller';
 
 // Synthetic application consistency controls: unsigned certificates and invented
@@ -25,7 +27,7 @@ function example() {
     manifest_commitment: manifestCommitment(hash(1), hash(5), manifest), admission_commitment: null,
     asset_definition: '7hRQeXR7CypB6XD9Avoog24ND7ZU', stake: '1', payout_scale: 0,
     custody: account(3), liability: '2', payout_claims: [], item_stakes: [], resources: [],
-    participants: [1, 2].map((n, slot) => ({ account: account(n), input_key: 'ed0120' + Buffer.from(ed25519.getPublicKey(new Uint8Array(32).fill(n))).toString('hex').toUpperCase(), application_data: [slot], dnf_at_tick: slot === 1 ? 18 : null })),
+    participants: [1, 2].map((n, slot) => ({ account: account(n), input_key: 'ed0120' + Buffer.from(ed25519.getPublicKey(new Uint8Array(32).fill(n))).toString('hex').toUpperCase(), application_data: stockAdmissionData(slot, fixturePqKey(slot)), dnf_at_tick: slot === 1 ? 18 : null })),
     phase: { kind: 'awaiting_proof', value: null }, revision: '1', epoch: '1', deadline_height: '100', checkpoint: null,
     pending_certificate: null, next_tick: 24, input_commitments: [null, null], input_reveals: [null, null],
     checkpoint_history: [], certified_batches: [], forced_batches: [], dispute_commitment: commitment(7), verification_id: null, terminal_at_height: null, result: null,
@@ -79,26 +81,19 @@ test('accepted history checks certified bytes and preserves forced certificate a
   assert.throws(() => replayConsensusFrontier(source.network_id, changed, prefix), /checkpoint state/);
 });
 
-test('proof import rejects omitted, reordered and forged interior checkpoint vectors locally', () => {
-  const { record, source, replay, evidence } = example();
-  const request = buildRaceProverRequest(source, replay, 100, evidence);
-  const result = nativeRaceResult(simulateNativeReplay(replay)), outcome = raceOutcome(settlementResult(result, source.next_tick, evidence.transcript));
-  const root = prepareRaceTranscript(raceContext(record), evidence.transcript, source.next_tick, source.participants.length).acceptedRoot();
-  const payload: RaceProofPayloadV1 = { history_evidence: evidence, accepted_through_tick: source.next_tick, manifest: record.manifest, admission: raceAdmission(record), outcome,
-    relation_inputs: { network_id: source.network_id, race_id: source.session_id, admission_commitment: source.admission_commitment!, rules_hash: hash(9), track: replay.track, transcript_root: root, dispute_commitment: source.dispute_commitment, result },
-    replay, final_state: nativeState(simulateNativeReplay(replay)), checkpoint_states: request.checkpoint_states, stark_bytes: [0] };
-  const envelope = (value: RaceProofPayloadV1): ExecutionProofEnvelopeV1 => ({ version: 1, profile_id: source.profile_id,
-    statement: { network_id: source.network_id, session_id: source.session_id, source_record_binding: { bytes: '0100000000000000'.repeat(6) }, manifest_commitment: source.manifest_commitment, admission_commitment: source.admission_commitment!, dispute_commitment: source.dispute_commitment, transcript_root: root, outcome_commitment: outcomeCommitment(raceContext(record), outcome) }, proof_bytes: Array.from(encodeRaceFrameV1('RaceProofPayloadV1', value)) });
-  // This parser only checks public consistency. The dummy STARK never goes to a verifier.
-  assert.doesNotThrow(() => parseRaceProofBundle(envelope(payload), record));
+test('compact proof replays every retained interior cut against its exact source', () => {
+  const { record, source, proof, outcome, replay, evidence, signatures } = stockFixture({ ticks: 18 });
+  assert.deepEqual(parseRaceProofBundle({ proof, outcome }, record).outcome, outcome);
   for (const mutate of [
-    (value: RaceProofPayloadV1) => { value.checkpoint_states.splice(0, 1); },
-    (value: RaceProofPayloadV1) => { value.checkpoint_states.reverse(); },
-    (value: RaceProofPayloadV1) => { value.checkpoint_states[0]!.cars[0]!.lateral_mm += 1; },
+    (value: GameSessionRecordV1) => { value.checkpoint_history.splice(0, 1); },
+    (value: GameSessionRecordV1) => { value.checkpoint_history.reverse(); },
+    (value: GameSessionRecordV1) => { value.checkpoint_history[0]!.state_root = commitment(72); },
   ]) {
-    const value = structuredClone(payload); mutate(value);
-    assert.throws(() => parseRaceProofBundle(envelope(value), record), /Proof public inputs differ/);
+    const value = structuredClone(source); mutate(value);
+    assert.throws(() => parseRaceProofBundle({ proof, outcome }, parseRaceRecord(value)));
   }
+  source.checkpoint_history[0]!.state_root = commitment(72);
+  assert.throws(() => buildStockProof(source, replay, evidence, signatures), /retained checkpoint/);
 });
 
 test('checkpoint publication requires matching nonce-bearing openings for the old ledger frontier', () => {

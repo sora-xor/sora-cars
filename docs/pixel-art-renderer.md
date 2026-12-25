@@ -1,6 +1,8 @@
 # SORA CARS — pixel-art race renderer
 
-Status (final build, 2026-09-26): design approved by the user on 2026-09-25. Implemented, and the default race picture since 2026-09-26 (Pixel finish on) in Arcade and Tokyo, after two refine rounds. The user has not yet reviewed the result. Nothing here claims a cutscene match. The review pack for the user is `output/browser/pixel-art/review/index.md`. The build as it stands, the decisions taken and the open ones are in [Final build](#final-build-2026-09-26); remaining gaps are in [Known limitations](#known-limitations-all-stages).
+Choose **Settings → Picture → Pixel** to draw the whole race in pixel art. New players start in
+[Real](real-picture.md) on supported devices. The design and measurements below describe the Pixel
+renderer from the [September build](#final-build-2026-09-26).
 
 ## Using it
 
@@ -8,14 +10,14 @@ Status (final build, 2026-09-26): design approved by the user on 2026-09-25. Imp
 
 | Route | What draws the race |
 |---|---|
-| Pixel finish **on** (Settings → Picture; the default), or `?picture=pixel` | The pixel-art renderer. `#race-canvas` has `data-render-style="pixel-art"`. |
-| Pixel finish **off**, or `?picture=clean` | The clean cinematic render at display resolution (`data-render-style="cinematic"`). |
+| **Pixel** in Settings → Picture, or `?picture=pixel` | The pixel-art renderer. `#race-canvas` has `data-render-style="pixel-art"`. |
+| **Clean** in Settings → Picture, or `?picture=clean` | The clean cinematic render at display resolution (`data-render-style="cinematic"`). |
 | `?render=regions` | The earlier display-resolution region grouping (`grouped-pixels`). |
 | `?render=grouped` | Region grouping plus analytic light planes (`grouped-pixels`). |
 | `?render=cinematic` | The legacy 2×2 pixelation inside the cinematic pass (`cinematic`). |
 
-- The `?picture` override lasts for one page visit and never changes the saved choice. The `sora-cars:pixel-finish:v1` storage key is unchanged.
-- The comparison routes only take effect while Pixel finish is on. With it off, every route is clean.
+- The `?picture` override lasts for one page visit and never changes the saved choice. The game stores your choice in `sora-cars:picture:v1`.
+- Choose Pixel before using the comparison routes, or combine them with `?picture=pixel`.
 - Both Arcade and Tokyo use the same pass; the HUD, chapter titles, corner cue and countdown are drawn afterwards at display resolution in every mode.
 
 **Debug switches** (URL, read once at load):

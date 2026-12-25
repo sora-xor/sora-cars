@@ -6,3 +6,11 @@ export function probe(record: Record<string, number | string>): void {
   const sink = (globalThis as { __soraInputProbe?: unknown[] }).__soraInputProbe;
   if (sink) sink.push(record);
 }
+
+/** Full-course browser benchmark. Other probes still supply real keys.
+ * The caller limits AI driving to local, non-story practice. */
+export function practiceProbeSeed(): number | undefined {
+  const sink = (globalThis as { __soraInputProbe?: { practiceSeed?: number } }).__soraInputProbe;
+  const seed = sink?.practiceSeed;
+  return seed !== undefined && Number.isSafeInteger(seed) && navigator.webdriver ? seed : undefined;
+}

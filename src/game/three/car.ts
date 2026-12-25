@@ -1,12 +1,22 @@
 import * as THREE from 'three';
 import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
+import { Buckets } from './period-cars/shapes';
+import { wheelRoundel, wheelTrimMaterial } from './period-cars/wheel-roundel';
 
 export interface CarModel {
   group: THREE.Group;
+  /** Fitted steering column and sprung shell. Loading stand-ins have neither. */
+  readonly cockpit?: {
+    hub: THREE.Vector3; body: import('../car-builds').BodyId; drop: number; wipers: { value: number };
+    grip?: { axis: THREE.Vector3; left: THREE.Vector3; right: THREE.Vector3 };
+  };
+  /** The occupant can change between races even when the car stays. -1 selects the generic driver. */
+  setDriver?(actor: number): void;
   setAppearance(color: string, accent?: string, aero?: boolean): void;
   setOpacity(value: number): void;
-  animate(speedMetersPerSecond: number, steerRadians: number, braking: boolean, boosting: boolean, time: number): void;
+  /** `stopLamp` (0-1): the stop lamps' light where it is not simply on or off with the pedal (real/brake-lamp.ts). */
+  animate(speedMetersPerSecond: number, steerRadians: number, braking: boolean, boosting: boolean, time: number, stopLamp?: number): void;
   /** Hide panels that have broken off (CAR_PARTS bit mask, src/game/drive/damage.ts). */
   setDamage?(detached: number): void;
   /** Round 25: satin alloy rims (carWheelFinish) and the painted boost flame (carFxPaint), or round 24's car. */
@@ -180,6 +190,18 @@ function merge(parts: Parts): Assembly {
   return output;
 }
 
+/** The same enamel as the period wheels, packed into each existing chrome draw. */
+function badgedChrome(parts: Parts) {
+  // The plain metal lives at the corner of the atlas. Keep the roundels'
+  // own UVs so only the enamel discs receive the mark.
+  for (const trim of parts.chrome ?? []) trim.getAttribute('uv').array.fill(0);
+  return (radius: number, at: Point, yaw: number) => {
+    const badge = new Buckets();
+    wheelRoundel(badge, radius, 0);
+    for (const geometry of badge.build().values()) add(parts, 'chrome', geometry.rotateY(yaw).translate(...at));
+  };
+}
+
 function modelGeometry(): GeometryLibrary {
   if (geometryLibrary) return geometryLibrary;
   const body: Parts = {}, wheel: Parts = {}, aero: Parts = {};
@@ -322,7 +344,6 @@ function modelGeometry(): GeometryLibrary {
   box(body, 'black', [1.55, 0.092, 0.030], [0, 0.446, 2.124], 0.009);
   box(body, 'chrome', [1.789, 0.017, 0.025], [0, 0.444, -2.095], 0.006);
   box(body, 'black', [0.708, 0.236, 0.079], [0, 0.580, -2.077], 0.024);
-  box(body, 'chrome', [0.035, 0.035, 0.019], [0, 0.785, -2.049], 0.011);
   box(body, 'plate', [0.435, 0.160, 0.015], [0, 0.566, -2.127], 0.008, [0, Math.PI, 0]);
   box(body, 'black', [0.488, 0.145, 0.052], [0, 0.615, 2.115], 0.011);
   for (let grille = 0; grille < 4; grille++) box(body, 'chrome', [0.446, 0.006, 0.007], [0, 0.566 + grille * 0.029, 2.15], 0.001);
@@ -369,7 +390,24 @@ function modelGeometry(): GeometryLibrary {
       [0.160, Math.sin(a) * 0.047, Math.cos(a) * 0.047], 0.009, 0.009, 6);
   }
   rod(wheel, 'alloy', [0.119, 0, 0], [0.154, 0, 0], 0.069, 0.066, 16);
-  rod(wheel, 'black', [0.155, 0, 0], [0.157, 0, 0], 0.030, 0.030, 14);
+  // Seat the cap between the six lug nuts, on the spinning side of the hub.
+  rod(wheel, 'black', [0.153, 0, 0], [0.157, 0, 0], 0.0365, 0.0365, 24);
+  const centreCap = badgedChrome(wheel);
+  centreCap(0.035, [0.157, 0, 0], 0);
+
+  // Mount the grille medallion across the slats and the boot lock on
+  // the black finisher, clear of the plate and the small club flag.
+  const pin = badgedChrome(body);
+  rod(body, 'black', [0, 0.610, 2.139], [0, 0.610, 2.155], 0.047, 0.047, 32);
+  pin(0.045, [0, 0.610, 2.155], -Math.PI / 2);
+  rod(body, 'black', [0, 0.759, -2.043], [0, 0.759, -2.067], 0.041, 0.041, 32);
+  pin(0.039, [0, 0.759, -2.067], Math.PI / 2);
+  for (const side of [-1, 1]) {
+    pin(0.046, [side * 0.950, 0.742, 0.993], side > 0 ? 0 : Math.PI);
+    // Match the yaw and the front plane of the mirror casting.
+    const angle = side * 0.12;
+    pin(0.021, [side * 1.004 + 0.122 * Math.sin(angle), 1.047, 0.805 + 0.122 * Math.cos(angle)], angle - Math.PI / 2);
+  }
   // Twin exhaust plumes are tapered volumes, including in an aerial view.
   const flames: THREE.BufferGeometry[] = [];
   for (const x of [-0.61, -0.435]) {
@@ -390,7 +428,7 @@ export function createCarModel(color: string, flag: THREE.Texture): CarModel {
   const rubber = new THREE.MeshStandardMaterial({ color: '#171923', roughness: 0.97, bumpMap: maps.rubber, bumpScale: 0.0024 });
   const black = new THREE.MeshStandardMaterial({ color: '#202431', roughness: 0.66, metalness: 0.16 });
   const alloy = new THREE.MeshStandardMaterial({ color: '#97a3b2', roughness: 0.38, metalness: 0.79 });
-  const chrome = new THREE.MeshStandardMaterial({ color: '#bec1bd', roughness: 0.24, metalness: 0.87 });
+  const chrome = wheelTrimMaterial();
   const glass = new THREE.MeshPhysicalMaterial({ color: '#a4a9ca', map: maps.glass, roughness: 0.21,
     metalness: 0.45, clearcoat: 0.8, clearcoatRoughness: 0.16, transparent: true, opacity: 0.83, depthWrite: false });
   const red = new THREE.MeshPhysicalMaterial({ color: '#b92b38', map: maps.lens, bumpMap: maps.lens,

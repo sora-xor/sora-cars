@@ -2,6 +2,59 @@
 
 # 09 栃木 — いろは、空への四十八 / Iroha: Forty-eight to the Sky (`irohazaka-1986`)
 
+## Akechidaira ridge and ropeway
+
+The two station pins in the inventory below are about 287 m apart on the
+map. With the 86 m rise, the straight distance between pins is about 300 m.
+The entrance stands beside the old rest house. The lower boarding bay sits
+within the station site, offset from the centre of the building. The moving
+cabins travel between the platforms, a shorter distance than pin to pin.
+The observation station has a viewing deck above the landing.
+
+The [account of the old line](https://www.tawatawa.com/densha6w/page012.html)
+shows an uninterrupted span. A [Tobu Museum visit report](https://taka110.in.coocan.jp/tobu12.htm)
+describes the preserved car as dating from 1950 and gives about three minutes
+for the trip. The two cabins share a cycle, slowing near each end. The
+30-second stops, cable sag, track spacing, cabin paint, building proportions
+and operating hours are illustrative. The animation runs on the scenery
+clock. It makes no claim about the actual service timetable at dusk in 1986.
+
+The [ridge sampling script](../../../scripts/akechidaira-ridge.ts) uses the
+[Geospatial Information Authority of Japan elevation tiles](https://maps.gsi.go.jp/development/ichiran.html#dem)
+at 20 m intervals in the station frame. The data describes today's relief.
+The model interpolates the samples and blends into the existing hillside
+well short of the road. A shallow cut under the upper landing and the opening
+in the trees keep the line clear. The widths of those cuts are estimates.
+
+## Bridge inventory update
+
+[Tochigi's prefectural bridge inventory, page 6](https://www.pref.tochigi.lg.jp/h05/documents/20260119183947.pdf#page=6)
+supersedes the length estimates in the original trace below. The inventory
+records both Route 120 bridges as steel structures erected in 1964.
+[The Japan Society of Civil Engineers](https://www.jsce.or.jp/branch/kanto/04_isan/r2/r2_2.html)
+dates completion of the uphill road to October 1965.
+
+| Record | Crossing | Centre in game | Length | Spans | Listed width |
+|---|---|---:|---:|---:|---:|
+| BR0-090000-00693 | 大谷橋 across the Daiya | 168 m | 57.0 m | 1 | 8.0 m |
+| BR0-090000-00694 | 乳ノ木橋 over a side ravine | 654 m | 82.8 m | 3 | 7.3 m |
+
+The rendered decks follow the route's curve and grade. The inventory lists
+widths without a 1986 lane or shoulder breakdown. The model interprets
+the listed widths as asphalt. Two 3.5 m lanes run across both bridges.
+On Chichinoki-bashi a shallow concrete gutter replaces the outer 35 cm
+of asphalt on each side. The 8 m driving surface includes those gutters,
+so older recordings and car handling still use the same road edges.
+This allocation of width is an estimate. The footways narrow to plinths
+carrying a single parapet on each side. Approach barriers end at the
+abutments, where the detailed picture places the expansion joints.
+
+The model divides the three spans equally. The exact abutment
+stations, pier shapes, rail finish, river levels, boulders and planting are
+estimates. A winding cut in the terrain carries water under each bridge.
+The lower crossing has a wider channel. Both keep the woodland back from
+the deck and the water. See the [geometry checks](../../../tests/period-mountain-bridges.test.ts).
+
 Draft authoring research, 2026-10-29. Nothing here is surveyed or qualified. Every claim carries a source; anything I could not confirm is marked **unconfirmed**.
 
 Files in this folder:

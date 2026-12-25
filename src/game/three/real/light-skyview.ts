@@ -1,5 +1,8 @@
+import { bindStreetLight, streetSources } from './street-light';
 import * as THREE from 'three';
 import { poseAt, type PeriodCityLayout } from '../period-city/layout';
+import type { Rgb } from './light-moods';
+import { photoCourse } from './photo-course';
 
 /**
  * The real picture's street canyon (round 26, LIGHT; critique 2's C1): how much of the sky each point of the street
@@ -112,15 +115,41 @@ export const skyViewUniforms = {
   soraSkyMap: { value: texture() },
   /** The map's corner (x, z), 1 / its size (m), strength (0: no change at all). */
   soraSkyFrame: { value: shared(new THREE.Vector4(0, 0, 1 / SIZE, 0)) },
-  /** The blocked sky's replacement (diffuse, reflection; a share of the sky's light), the edge fade (as a share of the map). */
+  /** The blocked sky's replacement (diffuse, reflection; a share of the sky's light), the edge fade (as a share of the map),
+   * and 1 on a photographed course, whose head lamps have a low beam's cut-off. */
   soraSkyShape: { value: shared(new THREE.Vector4(.35, .35, EDGE / SIZE, 0)) },
+  /** Unit direction to the sun and the diffuse light returned by an illuminated facade.
+   * At night the windows supply the return and the direction is zero. */
+  soraWallSun: { value: shared(new THREE.Vector3()) },
+  soraWallLight: { value: shared(new THREE.Vector3()) },
 };
 
 /** The shader side (exported for tests): declarations, and the factor's use before the indirect light is applied. */
 export const SKY_VIEW_PARS = /* glsl */ `
 uniform sampler2D soraSkyMap; uniform vec4 soraSkyFrame; uniform vec4 soraSkyShape;
+uniform vec3 soraWallSun, soraWallLight;
+#ifdef SORA_DISPLAY_GLASS
+  // Save the section already sampled for diffuse light. Only street-facing
+  // glass uses it. Side doors and independent gallery views keep their
+  // local projection. The ray and the street axis are in world space.
+  #define SORA_PANE_SECTION
+  vec4 soraPaneWall = vec4(0.);
+  float soraPaneWeight = 0.;
+  vec3 soraPaneHit(vec3 ray, float sillHeight) {
+    float approach = dot(ray.xz, soraPaneWall.xy);
+    float t = clamp(soraPaneWall.z, .25, 32.) / max(.18, approach);
+    float dy = ray.y * t;
+    float plane = smoothstep(.08,.28,approach) * (1. - smoothstep(26.,32.,soraPaneWall.z));
+    float onWall = plane * smoothstep(-.35,.35,soraPaneWall.w - dy)
+      * smoothstep(-.18,.18,sillHeight + dy);
+    // Path length, coverage of the reflected row, and weight of the
+    // parallax correction for the local street capture.
+    return vec3(t, mix(1., onWall, soraPaneWeight), plane * soraPaneWeight);
+  }
+#endif
 // The street canyon's share of the sky (real/light-skyview.ts): x for the diffuse light, y for the reflection.
-vec2 soraSkyView( vec3 viewPosition, vec3 viewNormal, vec3 viewDir ) {
+vec2 soraSkyView( vec3 viewPosition, vec3 viewNormal, vec3 viewDir, out float wallReturn ) {
+	wallReturn = 0.;
 	if ( soraSkyFrame.w <= 0.0 ) return vec2( 1.0 );
 	vec3 world = ( vec4( viewPosition, 0.0 ) * viewMatrix ).xyz + cameraPosition;
 	vec2 uv = ( world.xz - soraSkyFrame.xy ) * soraSkyFrame.z;
@@ -130,27 +159,71 @@ vec2 soraSkyView( vec3 viewPosition, vec3 viewNormal, vec3 viewDir ) {
 	// Each half sampled within its own texel centres (no bleeding across the seam).
 	vec2 cell = vec2( 0.5 * clamp( uv.x, 0.5 / ${SKY_VIEW_TEXELS}.0, 1.0 - 0.5 / ${SKY_VIEW_TEXELS}.0 ), uv.y );
 	vec4 facade = texture( soraSkyMap, cell );
-	vec2 axis = texture( soraSkyMap, cell + vec2( 0.5, 0.0 ) ).xy;
-	axis *= inversesqrt( max( dot( axis, axis ), 1e-4 ) );
+	vec4 section = texture( soraSkyMap, cell + vec2( 0.5, 0.0 ) );
+	vec2 axis = section.xy;
+	float crossLength2 = dot(axis,axis);
+	axis *= inversesqrt( max( crossLength2, 1e-4 ) );
 	vec2 rise = max( facade.zw - world.y, 0.0 ), away = max( facade.xy, 0.25 );
 	vec2 slant = inversesqrt( away * away + rise * rise );
 	vec2 sine = rise * slant, cosine = away * slant;
 	vec3 n = ( vec4( viewNormal, 0.0 ) * viewMatrix ).xyz;
-	float level = length( n.xz ), across = level > 1e-3 ? dot( n.xz, axis ) / level : 0.0;
+	float level = length( n.xz );
+	float lateral = level > 1e-3 ? dot( n.xz, axis ) : 0.;
+	float across = lateral / max( level, 1e-3 );
+	#ifdef SORA_STREET_LIGHT
+		// The axis encodes the side in its length. A shop back never
+		// borrows illumination from the other side of the road.
+		if (lateral * (1.-crossLength2) > .08)
+			soraReadTransport(section.zw,world.y,lateral,inside);
+	#endif
+	#ifdef SORA_DISPLAY_GLASS
+		soraPaneWall = across > 0. ? vec4(axis,facade.x,facade.z - world.y)
+		                           : vec4(-axis,facade.y,facade.w - world.y);
+		soraPaneWeight = min(inside, 1.) * smoothstep(.7,.96,abs(across));
+	#endif
 	float wall = mix( 1.0 - 0.375 * ( sine.x + sine.y ), 1.0 - ( across > 0.0 ? sine.x : sine.y ), across * across );
 	float sky = mix( wall, 0.5 * ( cosine.x + cosine.y ), max( n.y, 0.0 ) );
+	// Project the two strips of facade onto the receiving hemisphere.
+	// The street-facing wall on +X sees the sun from -X, and vice versa.
+	// Subtract the opposite roof's shadow in this section of the street.
+	// Multiplying through by incidence avoids division at grazing angles.
+	vec2 seen = .5 * (sine * max(vec2(lateral, -lateral), 0.)
+		+ (1. - cosine) * max(n.y, 0.));
+	vec2 lit = vec2(1.);
+	if (soraWallSun.y > 0.) {
+		float side = dot(axis, soraWallSun.xz);
+		vec2 incidence = max(vec2(-side, side), 0.);
+		vec2 shade = max(rise.yx * incidence - (away.x + away.y) * soraWallSun.y, 0.);
+		lit = max(incidence - shade / max(rise, .01), 0.);
+	}
+	wallReturn = inside * dot(seen, lit);
 	vec3 ray = ( vec4( reflect( - viewDir, viewNormal ), 0.0 ) * viewMatrix ).xyz;
-	float rayFlat = length( ray.xz ), rayAcross = rayFlat > 1e-3 ? dot( ray.xz, axis ) / rayFlat : 0.0;
-	float slope = ( rayAcross > 0.0 ? rise.x / away.x : rise.y / away.y ) * abs( rayAcross );
-	float open = smoothstep( - 0.06, 0.06, ray.y - rayFlat * slope );
+	// The horizontal length cancels when projecting the ray onto the wall.
+	float run = dot( ray.xz, ray.xz ) > 1e-6 ? dot( ray.xz, axis ) : 0.;
+	vec2 wallSection = run > 0. ? vec2( rise.x, away.x ) : vec2( rise.y, away.y );
+	float open = smoothstep( - 0.06, 0.06, ray.y - abs( run ) * wallSection.x / wallSection.y );
 	return vec2( mix( 1.0, mix( soraSkyShape.x, 1.0, sky ), inside ), mix( 1.0, mix( soraSkyShape.y, 1.0, open ), inside ) );
 }
 `;
 export const SKY_VIEW_APPLY = /* glsl */ `
 #if defined( RE_IndirectDiffuse )
 	{
-		vec2 soraSky = soraSkyView( geometryPosition, geometryNormal, geometryViewDir );
+		float wallReturn;
+		vec2 soraSky = soraSkyView( geometryPosition, geometryNormal, geometryViewDir, wallReturn );
+		#ifdef SORA_STREET_LIGHT
+			float baked = min(1.,soraFacadeLight.a);
+			// Diffuse sky visibility already includes rays that scatter
+			// from the ground and neighbouring walls. An unobstructed
+			// vertical face sees about half the hemisphere.
+			soraSky.x = mix(soraSky.x,clamp(.12+1.77*soraFacadeLight.r,.13,1.12),baked);
+			wallReturn *= 1.-baked;
+		#endif
 		irradiance *= soraSky.x;
+		irradiance += soraWallLight * wallReturn;
+		#ifdef SORA_STREET_LIGHT
+			irradiance += baked * (soraReturnSun * (soraFacadeLight.g / 6.)
+				+ soraReturnShop * (.5 * soraFacadeLight.b));
+		#endif
 		iblIrradiance *= soraSky.x;
 		#if defined( RE_IndirectSpecular )
 			radiance *= soraSky.y;
@@ -158,6 +231,21 @@ export const SKY_VIEW_APPLY = /* glsl */ `
 	}
 #endif
 `;
+
+/** Where three has a spot light's colour at a point, and the last factor on it. */
+const SPOT_COLOUR = 'light.color *= getDistanceAttenuation( lightDistance, spotLight.distance, spotLight.decay );';
+/**
+ * A low beam stops at the height of its own lamp. Three's spot light is a plain cone, so the player's head lamps lit
+ * parapets, signs and branches above the bonnet as hard as the road, and a white parapet burnt out. On the photographed
+ * courses what lies above the car's level line keeps a tenth: the stray light of a 1986 pressed-glass lens. Only the head
+ * lamps have this cone and reach (world.ts); their axis dips .65 m in 18 (headlight-pose.ts).
+ */
+export const LOW_BEAM_CUT = /* glsl */ `
+			if ( soraSkyShape.w > .5 && spotLight.distance == 32. && spotLight.coneCos > .9 ) {
+				vec3 soraUp = viewMatrix[ 1 ].xyz;
+				float soraRise = dot( spotLight.direction - light.direction, soraUp ) - .036;
+				light.color *= 1. - .9 * smoothstep( -.018, .014, soraRise );
+			}`;
 
 let installed = false;
 /** Patches three's light chunks and the lit materials' uniforms (idempotent). Call before the first real program compiles. */
@@ -172,7 +260,9 @@ export function installSkyView(): void {
   // Every lit program binds the map from here on: its texels exist before any of them uploads it.
   skyMapData();
   const stock = { lights_pars_begin: chunk.lights_pars_begin!, lights_fragment_end: chunk.lights_fragment_end! };
-  chunk.lights_pars_begin += SKY_VIEW_PARS;
+  // The cut reads one of the canyon's uniforms, so those declarations come first and the light functions after.
+  const pars = chunk.lights_pars_begin!, cut = pars.replace(SPOT_COLOUR, SPOT_COLOUR + LOW_BEAM_CUT);
+  chunk.lights_pars_begin = cut === pars ? pars + SKY_VIEW_PARS : `uniform vec4 soraSkyShape;\n${cut}${SKY_VIEW_PARS.replace(' uniform vec4 soraSkyShape;', '')}`;
   chunk.lights_fragment_end = SKY_VIEW_APPLY + chunk.lights_fragment_end;
   for (const name of SKY_VIEW_LIBS) Object.assign(THREE.ShaderLib[name].uniforms, skyViewUniforms);
   saved = { stock, patched: { lights_pars_begin: chunk.lights_pars_begin!, lights_fragment_end: chunk.lights_fragment_end! } };
@@ -218,6 +308,7 @@ export class SkyView {
   private layout: PeriodCityLayout | null = null;
   private sections: SkyViewSections | null = null;
   private centre = new THREE.Vector2(Infinity, Infinity);
+  private station = 0;
   private readonly nearest = new Float32Array(SKY_VIEW_TEXELS * SKY_VIEW_TEXELS);
   /** Map writes so far (tests). */
   writes = 0;
@@ -228,19 +319,43 @@ export class SkyView {
    */
   update(layout: PeriodCityLayout | null, progress: number, strength: number, bounce: number, glint: number): void {
     const frame = skyViewUniforms.soraSkyFrame.value;
-    skyViewUniforms.soraSkyShape.value.set(bounce, glint, EDGE / SIZE, 0);
-    if (!layout || !(strength > 0) || !Number.isFinite(progress)) { frame.w = 0; return; }
+    skyViewUniforms.soraSkyShape.value.set(bounce, glint, EDGE / SIZE, photoCourse.value);
+    if (!layout || !(strength > 0) || !Number.isFinite(progress)) { frame.w = 0; bindStreetLight(null,0); return; }
     if (layout !== this.layout) { this.layout = layout; this.sections = skyViewSections(layout); this.centre.set(Infinity, Infinity); }
     // The map's centre: the course's point AHEAD metres on; written again when that has moved RECENTRE, or the car nears its edge.
     const at = poseAt(layout.course, progress), ahead = poseAt(layout.course, progress + AHEAD);
-    const wantX = Math.round(ahead.x), wantZ = Math.round(ahead.z);
+    // Recentring must not move the world-space sampling lattice.
+    const wantX = Math.round(ahead.x / SKY_VIEW_TEXEL) * SKY_VIEW_TEXEL;
+    const wantZ = Math.round(ahead.z / SKY_VIEW_TEXEL) * SKY_VIEW_TEXEL;
     if (Math.hypot(wantX - this.centre.x, wantZ - this.centre.y) > RECENTRE || Math.hypot(at.x - this.centre.x, at.z - this.centre.y) > SIZE / 2 - EDGE - 40) {
+      this.station = Math.round(progress);
       this.write(layout, progress, wantX, wantZ); this.centre.set(wantX, wantZ);
     }
+    bindStreetLight(layout,this.station);
     frame.set(this.centre.x - SIZE / 2, this.centre.y - SIZE / 2, 1 / SIZE, strength);
   }
 
-  release(): void { skyViewUniforms.soraSkyFrame.value.w = 0; this.layout = null; this.sections = null; this.centre.set(Infinity, Infinity); }
+  /** Approximate the first bounce from timber and lime plaster or a
+   * street of glowing paper windows. No extra probes or texture reads. */
+  light(direction: THREE.Vector3, key: THREE.Color, intensity: number, shop: Rgb, windows: number,
+    moon: boolean, strength: number): void {
+    const sun = skyViewUniforms.soraWallSun.value, reflected = skyViewUniforms.soraWallLight.value;
+    streetSources(key,moon ? 0 : intensity * strength,shop,windows * strength);
+    if (moon || direction.y <= 0) {
+      sun.set(0, 0, 0);
+      reflected.set(shop[0], shop[1], shop[2]).multiplyScalar(windows * .053 * strength);
+    } else {
+      sun.copy(direction);
+      reflected.set(.23 * key.r, .179 * key.g, .132 * key.b).multiplyScalar(intensity * strength);
+    }
+  }
+
+  release(): void {
+    bindStreetLight(null,0);
+    skyViewUniforms.soraSkyFrame.value.w = 0;
+    skyViewUniforms.soraWallLight.value.setScalar(0);
+    this.layout = null; this.sections = null; this.centre.set(Infinity, Infinity);
+  }
 
   private write(layout: PeriodCityLayout, progress: number, centreX: number, centreZ: number): void {
     const s = this.sections!, { course } = layout, nearest = this.nearest, n = SKY_VIEW_TEXELS, mapData = skyMapData();
@@ -256,7 +371,10 @@ export class SkyView {
       const pose = poseAt(course, m), ax = Math.cos(pose.heading), az = -Math.sin(pose.heading);
       const i = s.circuit ? (((m - s.start) % s.length) + s.length) % s.length : m - s.start;
       const dPlus = s.plusDistance[i]!, dMinus = s.minusDistance[i]!, tPlus = s.plusTop[i]!, tMinus = s.minusTop[i]!;
-      const ex = half(ax), ez = half(az);
+      const ex = half(ax), ez = half(az), roadY = half(pose.y);
+      // Reserve a unit axis across the centre line. Each verge has a
+      // different length, leaving direction and station continuous.
+      const lx = half(.75 * ax), lz = half(.75 * az), rx = half(1.25 * ax), rz = half(1.25 * az);
       for (let step = -REACH; step <= REACH; step++) {
         const tx = Math.floor((pose.x + ax * step - x0) / SKY_VIEW_TEXEL), tz = Math.floor((pose.z + az * step - z0) / SKY_VIEW_TEXEL);
         if (tx < 0 || tz < 0 || tx >= n || tz >= n) continue;
@@ -270,7 +388,12 @@ export class SkyView {
         const f = (tz * W + tx) * 4, a = f + n * 4;
         mapData[f] = half(plus); mapData[f + 1] = half(minus);
         mapData[f + 2] = plus < OPEN ? half(tPlus) : LOW_HALF; mapData[f + 3] = minus < OPEN ? half(tMinus) : LOW_HALF;
-        mapData[a] = ex; mapData[a + 1] = ez;
+        mapData[a] = l < -2 ? lx : l > 2 ? rx : ex;
+        mapData[a + 1] = l < -2 ? lz : l > 2 ? rz : ez;
+        // Keep the longitudinal component near zero to retain sub-metre
+        // precision in half-floats even at the far end of a 6 km race.
+        mapData[a + 2] = half(m - this.station + dz * ax - dx * az);
+        mapData[a + 3] = roadY;
       }
     }
     skyViewUniforms.soraSkyMap.value.needsUpdate = true;

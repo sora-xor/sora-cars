@@ -4,6 +4,7 @@ import { readFileSync } from 'node:fs';
 import { compileStreetTrack, type AuthoredStreetTrack } from '../scripts/lib/street-track-compiler';
 import { compileStreetObjects, type AuthoredStreetObjects } from '../scripts/lib/street-object-compiler';
 import { LEDGER_STREET_ROUTE, STREET_ROUTE_IDS, streetRouteAuthoring, streetRoutePackage } from '../scripts/lib/street-routes';
+import { periodStreetTrack } from '../src/game/street/period-road';
 import { STREET_ASSET_MANIFEST } from '../src/game/street/asset-manifest';
 import { CHAPTERS, storyStreetGrid, usesStoryStreetScenery } from '../src/game/story';
 import { buildLandmark } from '../src/game/three/period-city/landmarks';
@@ -111,6 +112,26 @@ test('only the November Kyoto theatre facade carries the twelve kaomise nameboar
   assert.equal(november.get('wall')!.getAttribute('position').count - august.get('wall')!.getAttribute('position').count, 12 * 5 * 4);
   for (const [key, geometry] of november) {
     if (key !== 'wall') assert.deepEqual(august.get(key)!.getAttribute('position').array, geometry.getAttribute('position').array);
+  }
+});
+
+test('Minami-za’s turret meets the sloping theatre roof at all four corners', () => {
+  for (const kind of ['minamiza', 'minamiza-summer'] as const) {
+    const builder = new CityMeshBuilder(0, 0);
+    buildLandmark(builder, kind, () => .5);
+    const mesh = builder.finish(), walls = mesh.get('wall')!.getAttribute('position');
+    const roof = new THREE.Mesh(mesh.get('roof')!, new THREE.MeshBasicMaterial({ side: THREE.DoubleSide }));
+    for (const x of [11, 19]) for (const z of [6, 12]) {
+      const ray = new THREE.Raycaster(new THREE.Vector3(x, 26, z), new THREE.Vector3(0, -1, 0));
+      const slope = ray.intersectObject(roof)[0]!.point.y;
+      let base = Infinity;
+      for (let i = 0; i < walls.count; i++) {
+        if (walls.getX(i) === x && walls.getZ(i) === z) base = Math.min(base, walls.getY(i));
+      }
+      assert.ok(base <= slope, `${kind} turret at ${x},${z} starts at ${base} above roof ${slope}`);
+    }
+    roof.material.dispose();
+    for (const geometry of mesh.values()) geometry.dispose();
   }
 });
 
@@ -446,7 +467,7 @@ test('every route keeps its landmarks off its roads, every leg of them, and clea
       return Math.max(...pa) <= Math.min(...pb) + 1e-6 || Math.max(...pb) <= Math.min(...pa) + 1e-6;
     }));
   };
-  for (const { id, track } of routes) {
+  for (const { id, track: source } of routes) for (const track of [source, periodStreetTrack(source)]) {
     const scene = streetScene(id);
     if (!scene?.landmarks.length) continue;
     const poses = track.samples.map(s => ({ p: s.progressMm / 1000, x: -s.eastMm / 1000, z: s.northMm / 1000, y: s.elevationMm / 1000,
@@ -539,4 +560,20 @@ test('Kyoto draws the Biwa canal at Okazaki on its real course: water under Keir
   assert.ok(water > 300, `${water} canal water vertices`);
   assert.equal(deckWalls, 0, 'no canal wall under the bridge deck');
   assert.equal(plantsIn, 0, 'nothing planted in the canal');
+  // On the shrine approach the new illuminated lanterns stop on the banks and clear the pedestrian walkway.
+  const { getPicture, setPicture } = await import('../src/game/three/graphics');
+  const original = getPicture();
+  try {
+    setPicture('real');
+    const b = new CityMeshBuilder(0, 0);
+    buildOpenGround(b, layout, 5940, 6160);
+    const meshes = b.finish(), lights = meshes.get('lamp')?.getAttribute('position');
+    assert.ok(lights?.count, 'the park has lit stone lanterns');
+    for (let i = 0; i < lights.count; i++) {
+      const x = lights.getX(i), z = lights.getZ(i);
+      assert.ok(canalDistance(canals, x, z) > CANAL_COPING);
+      assert.ok(frame(x, z)!.beyond > CANAL_DECK);
+    }
+    for (const geometry of meshes.values()) geometry.dispose();
+  } finally { setPicture(original); }
 });

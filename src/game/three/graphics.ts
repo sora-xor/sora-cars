@@ -4,7 +4,7 @@ const PICTURE_KEY = 'sora-cars:picture:v1';
  * The race picture.
  * - `pixel`: the whole frame through the pixel-art renderer (docs/pixel-art-renderer.md).
  * - `clean`: the plain cinematic render at display resolution.
- * - `real`: a photorealistic world at display resolution with the cars kept as pixel art on purpose
+ * - `real`: a detailed 3D world with the illustrated finish of the course paintings
  *   (docs/real-picture.md; src/game/three/real/).
  */
 export type Picture = 'pixel' | 'clean' | 'real';
@@ -13,19 +13,22 @@ const isPicture = (value: string | null): value is Picture => PICTURES.includes(
 let picture: Picture | undefined;
 
 /**
- * The pixel finish is on by default. For picture reviews, ?picture=clean, ?picture=pixel and ?picture=real
+ * New players start in Real, subject to the GPU probe below. ?picture=clean, ?picture=pixel and ?picture=real
  * override the saved choice when the page first reads it. An explicit settings change wins for the rest of
  * that page visit; a reload reapplies the URL override. No URL option changes the saved preference.
  */
 export function getPicture(): Picture {
   if (picture !== undefined) return picture;
+  // Offline scenery builders have no player or GPU probe. Keep their original geometry unless
+  // they explicitly select a picture, without caching a choice for a later browser session.
+  if (typeof window === 'undefined') return 'pixel';
   try {
     const query = new URLSearchParams(window.location.search).get('picture');
     if (isPicture(query)) return picture = query;
     const saved = window.localStorage.getItem(PICTURE_KEY);
     if (isPicture(saved)) return picture = saved;
   } catch { /* The picture controls also work without browser storage. */ }
-  return picture = 'pixel';
+  return picture = 'real';
 }
 
 export function setPicture(next: Picture): void {
@@ -58,5 +61,5 @@ export function getPixelFinish(): boolean { return racePicture() === 'pixel'; }
 
 export function setPixelFinish(enabled: boolean): void { setPicture(enabled ? 'pixel' : 'clean'); }
 
-/** True while the race draws the photorealistic world with pixel-art cars. */
+/** True while the race draws the detailed, illustrated world. */
 export function isRealPicture(): boolean { return racePicture() === 'real'; }

@@ -74,3 +74,15 @@ export function prepareRaceTranscript(context: GameContext, transcript: GameTran
     { batch_ticks: 6, max_ticks: RULES.maxTicks, slots: originalSlots, max_input_bytes: 12 }, throughTick,
     { batches: t.batches.map(b => ({ start_tick: b.start_tick, inputs: b.inputs.map(input => Uint8Array.from(input)) })), dnf_events: t.dnf_events.map(d => ({ tick: d.tick, slots: Uint8Array.from(d.slots) })) });
 }
+
+/** Reconstruct the complete ledger dispute binding, including superseded
+ * checkpoints, forced suffix rows and certificate associations. */
+export function disputeCommitment(record: GameSessionRecordV1): string {
+  return gameCertificateCommitmentV1(certificateContext(record.network_id, record.session_id), 6, {
+    manifest: gameCommitment(record.manifest_commitment), admission: record.admission_commitment === null ? null : gameCommitment(record.admission_commitment), epoch: BigInt(record.epoch),
+    checkpoint: record.checkpoint ? checkpointBody(record.checkpoint.checkpoint) : null,
+    checkpoint_history: record.checkpoint_history.map(a => ({ tick: a.tick, epoch: BigInt(a.epoch), transcript_root: gameCommitment(a.transcript_root), state_root: gameCommitment(a.state_root) })),
+    certified_batches: record.certified_batches.map(b => ({ ...b, parent_transcript_root: gameCommitment(b.parent_transcript_root), frontier_id: gameCommitment(b.frontier_id), epoch: BigInt(b.epoch), inputs: b.inputs.map(input => Uint8Array.from(input)) })),
+    forced_batches: record.forced_batches.map(b => ({ ...b, certified_frontier_id: b.certified_frontier_id === null ? null : gameCommitment(b.certified_frontier_id), epoch: BigInt(b.epoch), inputs: b.inputs.map(input => Uint8Array.from(input)), dnf_slots: Uint8Array.from(b.dnf_slots) })),
+  });
+}

@@ -23,6 +23,8 @@ export const PAD_CAP = 4000, REED_CAP = 4000;
 
 /** Whether the water edge from (ax, az) to (bx, bz) is a shore to plant. */
 export type PondShore = (ax: number, az: number, bx: number, bz: number) => boolean;
+type PlantClear = (x: number, z: number, radius: number) => boolean;
+const REED_WIDTH = .9;
 interface ShorePose { readonly p: number; readonly x: number; readonly z: number; readonly heading: number }
 interface ShoreCanal { readonly points: readonly (readonly [number, number])[]; readonly width: number }
 /** The districts whose water is a pond or a moat (the harbour, the sea wall, a river crossing and a gorge are not). */
@@ -88,7 +90,7 @@ function clump(x: number, z: number, size: number, seed: number): number {
  * and the reeds, at most PAD_CAP and REED_CAP of them. `autumn` turns the pads and reeds; `shore` picks the edges planted
  * (all of them when absent).
  */
-export function planPondEdges(triangles: Float32Array, autumn: boolean, shore?: PondShore): { pads: Float32Array; reeds: Float32Array } {
+export function planPondEdges(triangles: Float32Array, autumn: boolean, shore?: PondShore, clear?: PlantClear): { pads: Float32Array; reeds: Float32Array } {
   const key = (i: number) => `${Math.round(triangles[i]! * 50)},${Math.round(triangles[i + 2]! * 50)}`;
   // Each edge (unordered) with its count and its triangle's third vertex.
   const edges = new Map<string, { a: number; b: number; c: number; n: number }>();
@@ -106,11 +108,17 @@ export function planPondEdges(triangles: Float32Array, autumn: boolean, shore?: 
     const ax = triangles[a]!, az = triangles[a + 2]!, bx = triangles[b]!, bz = triangles[b + 2]!, y = triangles[a + 1]!;
     const dx = bx - ax, dz = bz - az, length = Math.hypot(dx, dz);
     if (length < .2 || (shore && !shore(ax, az, bx, bz))) continue;
-    // Inward: toward the triangle's third vertex.
-    let nx = -dz / length, nz = dx / length;
-    if ((triangles[c]! - ax) * nx + (triangles[c + 2]! - az) * nz < 0) { nx = -nx; nz = -nz; }
-    // How far in the triangle reaches from this edge (no pad past the water's other side).
-    const room = Math.abs((triangles[c]! - ax) * nx + (triangles[c + 2]! - az) * nz);
+    // Space each clump along the bank. Its depth is measured independently,
+    // inward towards the third vertex, so the scatter cannot strand reeds on land.
+    const tx = dx / length, tz = dz / length;
+    const cx = triangles[c]! - ax, cz = triangles[c + 2]! - az;
+    const depth = cz * tx - cx * tz, room = Math.abs(depth);
+    if (room < .05) continue;
+    const nx = -tz * Math.sign(depth), nz = tx * Math.sign(depth);
+    // Some stretches follow the local road grade. Sample the actual plane
+    // under each stem instead of floating the entire clump at one end's height.
+    const grade = (triangles[b + 1]! - y) / length;
+    const crossGrade = (triangles[c + 1]! - y - grade * (cx * tx + cz * tz)) / room;
     for (let s = STEP * hash(ax, az, 3); s < length; s += STEP) {
       const x = ax + dx * s / length, z = az + dz * s / length;
       // Clumps of reeds some 6 m long, beds of pads some 9 m, each along part of the shore.
@@ -118,18 +126,24 @@ export function planPondEdges(triangles: Float32Array, autumn: boolean, shore?: 
         for (let k = 0; k < 3 && reeds.length / POND_STRIDE < REED_CAP; k++) {
           const r1 = hash(x, z, 20 + k), r2 = hash(x, z, 30 + k), r3 = hash(x, z, 40 + k), inward = .05 + .55 * r1;
           if (inward > room) continue;
+          const along = THREE.MathUtils.clamp(s + (r2 - .5) * STEP, 0, length);
+          const px = ax + tx * along + nx * inward, pz = az + tz * along + nz * inward;
+          if (clear && !clear(px, pz, REED_WIDTH / 2)) continue;
           colour.set(autumn ? (r3 < .5 ? '#d8c08a' : '#b89a62') : (r3 < .5 ? '#a8b888' : '#c8c8a0'));
-          reeds.push(x + nx * inward + (r2 - .5) * dz / length * STEP, y, z + nz * inward - (r2 - .5) * dx / length * STEP,
-            r2 * Math.PI * 2, 1.1 + .8 * r3, colour.r, colour.g, colour.b);
+          reeds.push(px, y + grade * along + crossGrade * inward, pz, r2 * Math.PI * 2, 1.1 + .8 * r3, colour.r, colour.g, colour.b);
         }
       }
       if (clump(x, z, 9, 17) > .5) {
         for (let k = 0; k < 4 && pads.length / POND_STRIDE < PAD_CAP; k++) {
           const r1 = hash(x, z, 50 + k), r2 = hash(x, z, 60 + k), r3 = hash(x, z, 70 + k), inward = .5 + 3.2 * r1 * r1;
           if (inward > room - .3) continue;
+          const radius = .2 + .22 * r3;
+          if (length < 2 * radius) continue;
+          const along = THREE.MathUtils.clamp(s + (r2 - .5) * STEP, radius, length - radius);
+          const px = ax + tx * along + nx * inward, pz = az + tz * along + nz * inward;
+          if (clear && !clear(px, pz, radius)) continue;
           colour.set(!autumn || r3 < .45 ? '#2c4a22' : r3 < .7 ? '#56602a' : r3 < .88 ? '#806a2c' : '#6a3c20');
-          pads.push(x + nx * inward + (r2 - .5) * dz / length * STEP, y + .015, z + nz * inward - (r2 - .5) * dx / length * STEP,
-            r2 * Math.PI * 2, .2 + .22 * r3, colour.r, colour.g, colour.b);
+          pads.push(px, y + grade * along + crossGrade * inward + .015, pz, r2 * Math.PI * 2, radius, colour.r, colour.g, colour.b);
         }
       }
     }
@@ -179,7 +193,7 @@ export class PondEdges {
   private pads: THREE.InstancedMesh | null = null;
   private reeds: THREE.InstancedMesh | null = null;
   /** The course's water: the city's group, its water material, the season, the shores, the meshes last planted round. */
-  private site: { root: THREE.Object3D; water: THREE.Material; autumn: boolean; shore?: PondShore; signature: number; frame: number } | null = null;
+  private site: { root: THREE.Object3D; water: THREE.Material; autumn: boolean; shore?: PondShore; clear?: PlantClear; signature: number; frame: number } | null = null;
 
   constructor() { this.group.name = 'Round 27 pond edges'; }
 
@@ -188,10 +202,10 @@ export class PondEdges {
    * group `city` (its cells stream in and out, `update` follows them), its water material, the season, the shores. The
    * planting's own group joins `scene`. No water: none.
    */
-  plant(scene: THREE.Object3D, city: THREE.Object3D, water: THREE.Material | undefined, autumn: boolean, shore?: PondShore): void {
+  plant(scene: THREE.Object3D, city: THREE.Object3D, water: THREE.Material | undefined, autumn: boolean, shore?: PondShore, clear?: PlantClear): void {
     if (!isRealPicture()) return;
     if (this.group.parent !== scene) scene.add(this.group);
-    this.site = water ? { root: city, water, autumn, shore, signature: -1, frame: -1 } : null;
+    this.site = water ? { root: city, water, autumn, shore, clear, signature: -1, frame: -1 } : null;
     if (!this.site) this.build({ pads: new Float32Array(0), reeds: new Float32Array(0) });
     this.update();
   }
@@ -211,7 +225,7 @@ export class PondEdges {
     signatureWater = null;
     if (signatureSum === site.signature) return;
     site.signature = signatureSum;
-    this.build(planPondEdges(waterTriangles(site.root, site.water), site.autumn, site.shore));
+    this.build(planPondEdges(waterTriangles(site.root, site.water), site.autumn, site.shore, site.clear));
   }
 
   build(plan: { pads: Float32Array; reeds: Float32Array }): void {
@@ -235,7 +249,7 @@ export class PondEdges {
       for (let i = 0; i < n; i++) {
         const o = i * POND_STRIDE, size = list[o + 4]!;
         q.setFromAxisAngle(up, list[o + 3]!);
-        scale.set(reed ? .9 : size, reed ? size : 1, reed ? .9 : size);
+        scale.set(reed ? REED_WIDTH : size, reed ? size : 1, reed ? REED_WIDTH : size);
         mesh.setMatrixAt(i, matrix.compose(at.set(list[o]!, list[o + 1]!, list[o + 2]!), q, scale));
         mesh.setColorAt(i, colour.setRGB(list[o + 5]!, list[o + 6]!, list[o + 7]!));
       }

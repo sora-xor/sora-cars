@@ -1,8 +1,7 @@
 import assert from 'node:assert/strict';
-import { createHash } from 'node:crypto';
-import { constants, createReadStream } from 'node:fs';
-import { copyFile, lstat, mkdir, readdir, readFile, writeFile } from 'node:fs/promises';
-import { dirname, resolve, sep } from 'node:path';
+import { lstat, mkdir, readdir, readFile, writeFile } from 'node:fs/promises';
+import { resolve, sep } from 'node:path';
+import { cloneFiles, digestFile, mapParallel } from './lib/release-files.mjs';
 
 // Freeze a self-contained replacement and preserve every byte of the superseded
 // publication. This operates on public build directories only; it never publishes.
@@ -14,24 +13,20 @@ const maximum = Number(maximumArg);
 assert.ok(Number.isSafeInteger(maximum) && maximum > 0);
 for (const source of [built, original]) assert.ok(output !== source && !output.startsWith(source + sep) && !source.startsWith(output + sep));
 await lstat(output).then(() => { throw new Error('Output already exists; choose a new directory'); }, error => { if (error.code !== 'ENOENT') throw error; });
-async function digest(path) {
-  const hash = createHash('sha256');
-  for await (const chunk of createReadStream(path)) hash.update(chunk);
-  return hash.digest('hex');
-}
-async function inventory(root, prefix = '') {
+async function list(root, prefix = '') {
   const rows = [];
   for (const entry of (await readdir(resolve(root, prefix), { withFileTypes: true })).sort((a, b) => a.name.localeCompare(b.name, 'en'))) {
     assert.ok(!entry.isSymbolicLink(), `Symlink in source: ${prefix}${entry.name}`);
     const path = `${prefix}${entry.name}`, absolute = resolve(root, path);
-    if (entry.isDirectory()) rows.push(...await inventory(root, `${path}/`));
+    if (entry.isDirectory()) rows.push(...await list(root, `${path}/`));
     else {
       assert.ok(entry.isFile(), `Non-file in source: ${path}`);
-      rows.push({ path, bytes: (await lstat(absolute)).size, sha256: await digest(absolute) });
+      rows.push({ path, bytes: (await lstat(absolute)).size });
     }
   }
   return rows;
 }
+const inventory = async root => mapParallel(await list(root), async row => ({ ...row, sha256: await digestFile(resolve(root, row.path)) }));
 const current = await inventory(built), previous = await inventory(original);
 assert.ok(current.some(row => row.path === 'index.html') && previous.some(row => row.path === 'index.html'));
 assert.ok(!current.some(row => row.path.startsWith('retained-original/')), 'Reserved preservation namespace already exists');
@@ -53,12 +48,8 @@ const total = copies.reduce((sum, row) => sum + row.bytes, metadata.length);
 assert.ok(total <= maximum, `Complete preserved release ${total} exceeds ${maximum}`);
 assert.equal(new Set(copies.map(row => row.path)).size, copies.length, 'Output paths overlap');
 await mkdir(output, { recursive: false });
-for (const row of copies) {
-  const target = resolve(output, row.path);
-  await mkdir(dirname(target), { recursive: true });
-  await copyFile(row.source, target, constants.COPYFILE_EXCL | constants.COPYFILE_FICLONE);
-  assert.equal(await digest(target), row.sha256, `Copy differs: ${row.path}`);
-}
+await cloneFiles(copies.map(row => ({ source: row.source, target: resolve(output, row.path) })));
+await mapParallel(copies, async row => assert.equal(await digestFile(resolve(output, row.path)), row.sha256, `Copy differs: ${row.path}`));
 await mkdir(resolve(output, 'retained-original'), { recursive: true });
 await writeFile(resolve(output, metadataPath), metadata, { flag: 'wx' });
 assert.deepEqual(await inventory(built), current, 'Build changed while freezing');

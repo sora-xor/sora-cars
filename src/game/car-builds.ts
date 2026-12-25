@@ -311,10 +311,22 @@ export function rivalCar(seed: number, flair: number, body?: BodyId): CarBuild {
 
 /** Practice fields: how modified the rivals' cars look, from Club night's to Legends'. */
 export const FIELD_FLAIR: Readonly<Record<string, number>> = { club: .15, touge: .45, championship: .7, legends: 1 };
+// Club regulars are easiest to follow through traffic when the two cars in each row have
+// contrasting silhouettes and paint. Use garage builds so the results screen and saved replays agree.
+const CLUB_CARS = [
+  ['mikazuki', 'sunset'], ['hokuto', 'midnight'], ['hibari', 'pearl'], ['raimei', 'kiiro'],
+  ['kakeru', 'aoi'], ['hachiroku', 'midori'], ['raimei', 'wine'], ['hachiroku', 'akai'],
+] as const;
+
 /** The practice grid's cars: the player's build in their slot, a field of varied period cars elsewhere. */
 export function practiceCars(field: string, players: number, playerSlot: number, player: CarBuild): CarBuild[] {
   const flair = FIELD_FLAIR[field] ?? .3, field0 = Object.keys(FIELD_FLAIR).indexOf(field) + 1;
-  return Array.from({ length: players }, (_, slot) => slot === playerSlot ? player : rivalCar(field0 * 101 + slot * 7919, flair));
+  return Array.from({ length: players }, (_, slot) => {
+    if (slot === playerSlot) return player;
+    const regular = field === 'club' ? CLUB_CARS[slot] : undefined;
+    const build = rivalCar(field0 * 101 + slot * 7919, flair, regular?.[0]);
+    return regular ? { ...build, paint: regular[1] } : build;
+  });
 }
 
 /**

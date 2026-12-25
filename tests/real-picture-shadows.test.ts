@@ -129,7 +129,9 @@ test('the pass holds the static casters back from a static light\'s map and merg
   // holdBackStaticCasters and restoreStaticCasters, the restore last first; their behaviour is tested in
   // real-picture-reset-parity.test.ts).
   assert.match(pass, /holdBackStaticCasters\(staticCasters, staticCasting\);\s+this\.needsUpdate = shadowWanted;\s+try \{ draw\.call\(this, staticLights, scene, shadowView\); \} finally \{ restoreStaticCasters\(staticCasters, staticCasting\); \}/);
-  assert.match(pass, /finally \{ shadows\.render = shadowDraw; shadowDraw = null; shadowDrawScene = null; \}\s+\/\/ Then their cached static depth, merged where it is nearer\.\s+if \(staticLights\.length > 0\) staticCache\.merge\(staticLights\);/);
+  assert.match(pass, /staticDue\.length === 1 && lights\.length === 1/);
+  assert.match(pass, /sun\.shadow\.updateMatrices\(sun\);\s+street\.beginTrees\(sun\.shadow\.camera\);/);
+  assert.match(pass, /finally \{\s+shadows\.render = shadowDraw; shadowDraw = null; shadowDrawScene = null;\s+street\?\.endTrees\(\);\s+\}\s+\/\/ Then their cached static depth, merged where it is nearer\.\s+if \(staticLights\.length > 0\) staticCache\.merge\(staticLights\);/);
   const shadows = await readFile(new URL('../src/game/three/real/shadows.ts', import.meta.url), 'utf8');
   // The merge keeps the nearer depth and never touches colour.
   assert.match(shadows, /depthTest: true, depthWrite: true, colorWrite: false, depthFunc: THREE\.LessEqualDepth/);
@@ -140,4 +142,48 @@ test('the static casters\' layer is its own', () => {
   assert.notEqual(REAL_STATIC_CASTER_LAYER, 0);
   assert.notEqual(REAL_STATIC_CASTER_LAYER, 1);
   assert.notEqual(REAL_STATIC_CASTER_LAYER, REAL_LATE_LAYER);
+});
+
+test('matching shadow maps seed the live depth before drawing, with a merge fallback and exception-safe state', t => {
+  const light = sun(), live = new THREE.WebGLRenderTarget(1024, 1024);
+  live.depthTexture = new THREE.DepthTexture(1024, 1024, THREE.UnsignedIntType);
+  light.shadow.map = live;
+  let bound: THREE.WebGLRenderTarget | null = live;
+  const calls: string[] = [];
+  const clear = (_colour = true, depth = true) => calls.push(depth ? 'clear' : 'colour');
+  let source: THREE.DepthTexture | null = null;
+  const renderer = {
+    shadowMap: { type: THREE.PCFShadowMap }, clear,
+    getRenderTarget: () => bound,
+    setRenderTarget: (target: THREE.WebGLRenderTarget) => { bound = target; },
+    copyTextureToTexture(from: THREE.Texture, to: THREE.Texture) {
+      assert.equal(from, source);
+      assert.equal(to, live.depthTexture);
+      calls.push('depth');
+      bound = null;
+    },
+    render: () => calls.push('merge'),
+  } as unknown as THREE.WebGLRenderer;
+  const cache = createStaticShadowCache(renderer);
+  t.after(() => { cache.dispose(); live.dispose(); });
+  cache.drawStatic([light], () => { source = light.shadow.map!.depthTexture; });
+  const draw = () => {
+    renderer.clear();
+    assert.equal(bound, live);
+    calls.push('moving');
+  };
+  cache.drawMoving([light], draw);
+  cache.merge([light]);
+  assert.deepEqual(calls, ['depth', 'colour', 'moving']);
+  assert.equal(renderer.clear, clear);
+  calls.length = 0;
+  live.depthTexture.type = THREE.FloatType;
+  cache.drawMoving([light], draw);
+  cache.merge([light]);
+  assert.deepEqual(calls, ['clear', 'moving', 'merge']);
+  live.depthTexture.type = THREE.UnsignedIntType;
+  renderer.copyTextureToTexture = () => { bound = null; throw new Error('lost'); };
+  assert.throws(() => cache.drawMoving([light], draw), /lost/);
+  assert.equal(bound, live);
+  assert.equal(renderer.clear, clear);
 });

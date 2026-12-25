@@ -15,10 +15,12 @@ test('one visibility test for every consumer of the car layer\'s depth', async (
     assert.match(glsl, /bool carLayerInFront\(float carZ, float world\w+\) \{ return carZ > 0\.0? && carZ <= world\w+ \* /, `${name}: the predicate`);
     assert.match(glsl, /float carLayerFrontDepth\(float carZ, float world\w+\) \{ return carLayerInFront\(carZ, world\w+\) \? carZ : world\w+; \}/, name);
   }
-  // The composite itself uses it.
-  assert.match(CAR_LAYER_GLSL, /return depth > 0\. && !carLayerInFront\(depth, worldViewDepth\) \? vec4\(0\.\) : colour;/);
+  // Reject hidden centres before the ink filter samples neighbouring cells.
+  assert.match(CAR_LAYER_GLSL, /if \(depth > 0\. && !carLayerInFront\(depth, worldViewDepth\)\) return vec4\(0\.\);\s*if \(vehicle\.y > 0\.\) colour = carLayerInk\(/);
   const pipeline = source('real/pipeline-glsl.ts');
-  assert.ok(pipeline.includes('float onCar = carLayerInFront(carZ, viewDistance('), 'bloom');
+  assert.ok(pipeline.includes('float sceneDepth = textureLod(worldDepth, depthUv(vUv, worldRect, depthJitter), 0.0).r;'), 'visible world depth');
+  assert.ok(pipeline.includes('float sceneZ = viewDistance(sceneDepth, projection);'), 'use the same sample for the car depth test');
+  assert.ok(pipeline.includes('float onCar = carLayerInFront(carZ, sceneZ)'), 'bloom and linework');
   // The trace: each footprint pixel's car against that pixel's own world depth; its distance signed (negative: a car
   // shows), which the reflection march reads instead of re-deciding (PIPELINE, Codex review 1 #8).
   assert.ok(pipeline.includes('if (carLayerInFront(z, pixelWorldZ)) { carZ = z; carPx = px; carWorldZ = pixelWorldZ; }'), 'trace');
@@ -37,8 +39,14 @@ test('one visibility test for every consumer of the car layer\'s depth', async (
 interface Cell {
   x: number; y: number; id: number; kind: number; feature: number; depth: number; sky: number; display: [number, number, number];
   marks?: [number, number, number];
+  panel?: [number, number, number, number];
 }
-interface Composited { coverage: number; inFront: number; distance: number }
+interface Composited { coverage: number; inFront: number; distance: number; emission: number }
+
+// Each probe gets an isolated page and WebGL context. Keep the GPU process for the suite
+// so comparing several lighting settings does not spend most of a test launching Chrome.
+let testBrowser: import('playwright').Browser | undefined;
+test.after(async () => { await testBrowser?.close(); });
 
 /**
  * Codex review 3 #6: the layer's export stage (EXPORT_FRAGMENT after the pass's shared GLSL, as the stage compiles it)
@@ -47,7 +55,7 @@ interface Composited { coverage: number; inFront: number; distance: number }
  * depth. Returns per world depth and cell: the composite's coverage, the shared test's verdict, the car's distance.
  */
 async function exportAndComposite(cells: Cell[], width: number, height: number, carDepths: number[], worldDepths: number[],
-  uniforms: Record<string, number[]> = {}): Promise<{ colour: number[]; composite: Composited[][] }> {
+  uniforms: Record<string, number[]> = {}, signed = false): Promise<{ colour: number[]; composite: Composited[][] }> {
   const { EXPORT_FRAGMENT, CAR_LAYER_GLSL } = await import('../src/game/three/real/car-layer');
   const { PIXEL_ART_COMMON } = await import('../src/game/three/pixel-art/glsl');
   const { launchChromium } = await import('../scripts/lib/browser-launch.mjs');
@@ -62,14 +70,14 @@ out vec4 outResult;
 void main() {
   vec4 colour = carLayerAt(gl_FragCoord.xy, worldDepth);
   float z = carLayerDistanceAt(gl_FragCoord.xy);
-  outResult = vec4(colour.a, carLayerInFront(z, worldDepth) ? 1. : 0., z, 1.);
+  outResult = vec4(colour.a, carLayerInFront(z, worldDepth) ? 1. : 0., z, carLayerEmissionAt(gl_FragCoord.xy));
 }`;
-  const browser = await launchChromium({ headless: true });
+  if (!testBrowser?.isConnected()) testBrowser = await launchChromium({ headless: true });
+  const page = await testBrowser.newPage();
   try {
-    const page = await browser.newPage();
-    const args = { exportGlsl, compositeGlsl, cells, width, height, carDepths, worldDepths, uniforms };
+    const args = { exportGlsl, compositeGlsl, cells, width, height, carDepths, worldDepths, uniforms, signed };
     // A plain script (the test runner's keepNames helpers do not exist in the page).
-    return await page.evaluate(`((args) => { const { exportGlsl, compositeGlsl, cells, width, height, carDepths, worldDepths, uniforms } = args;
+    return await page.evaluate(`((args) => { const { exportGlsl, compositeGlsl, cells, width, height, carDepths, worldDepths, uniforms, signed } = args;
       const canvas = document.createElement('canvas');
       canvas.width = width; canvas.height = height;
       const gl = canvas.getContext('webgl2');
@@ -97,6 +105,7 @@ void main() {
       const n = width * height;
       const cars = new Uint8Array(n * 4), data = new Float32Array(n * 4), image = new Uint8Array(n * 4);
       const lit = new Float32Array(n * 4), normals = new Float32Array(n * 4), marks = new Uint8Array(n * 4);
+      const panel = cells.some(c => c.panel) ? new Float32Array(n * 4) : null;
       for (let i = 0; i < n; i++) { data[i * 4 + 3] = 1; cars[i * 4 + 3] = 255; normals[i * 4 + 2] = 1; }
       for (const c of cells) {
         const i = c.y * width + c.x;
@@ -105,12 +114,28 @@ void main() {
         image.set([Math.round(c.display[0] * 255), Math.round(c.display[1] * 255), Math.round(c.display[2] * 255), 255], i * 4);
         if (c.marks) marks.set([Math.round(c.marks[0] * 255), Math.round(c.marks[1] * 255), Math.round(c.marks[2] * 255), 255], i * 4);
         lit.set([.2, .2, .2, 1], i * 4);
+        if (c.panel) panel.set(c.panel, i * 4);
       }
+      const z = new Float32Array(n);
+      if (signed) for (let i = 0; i < n; ++i)
+        z[i] = data[i * 4 + 3] >= .5 ? -2000 : data[i * 4];
       const inputs = {
-        cars: texture(gl.RGBA8, gl.RGBA, gl.UNSIGNED_BYTE, cars), resolvedData: texture(gl.RGBA32F, gl.RGBA, gl.FLOAT, data),
+        cars: texture(gl.RGBA8, gl.RGBA, gl.UNSIGNED_BYTE, cars),
+        resolvedData: signed ? texture(gl.R32F, gl.RED, gl.FLOAT, z) : texture(gl.RGBA32F, gl.RGBA, gl.FLOAT, data),
         image: texture(gl.RGBA8, gl.RGBA, gl.UNSIGNED_BYTE, image), resolvedColor: texture(gl.RGBA32F, gl.RGBA, gl.FLOAT, lit),
         normals: texture(gl.RGBA32F, gl.RGBA, gl.FLOAT, normals), marks: texture(gl.RGBA8, gl.RGBA, gl.UNSIGNED_BYTE, marks),
       };
+      if (panel) inputs.sceneColor = texture(gl.RGBA32F, gl.RGBA, gl.FLOAT, panel);
+      if (uniforms.layerPlateBox) {
+        // Left half of the texture holds the registrations. Simulate a
+        // missing upload on one side, dark green ink and white on the other.
+        const print = new Uint8Array(n * 4);
+        for (let i = 0; i < n; i++) {
+          const u = (i % width + .5) / width;
+          if (u >= .25 && u < .5) print.set(u < .3125 ? [46,90,71,255] : [244,241,230,255], i * 4);
+        }
+        inputs.layerPrint = texture(gl.RGBA8, gl.RGBA, gl.UNSIGNED_BYTE, print);
+      }
       const outputs = [0, 1, 2].map(function () { return texture(gl.RGBA32F, gl.RGBA, gl.FLOAT, null); });
       const exportFbo = gl.createFramebuffer();
       gl.bindFramebuffer(gl.FRAMEBUFFER, exportFbo);
@@ -125,6 +150,23 @@ void main() {
         gl.uniform1i(at(exporter, name), unit);
       });
       gl.uniform2f(at(exporter, 'artSize'), width, height);
+      gl.uniform1i(at(exporter, 'artSignedDepth'), signed ? 1 : 0);
+      if (uniforms.layerLens || uniforms.layerHatch || uniforms.layerPlateBox) {
+        const identity = new Float32Array([1,0,0,0, 0,1,0,0, 0,0,1,0, 0,0,0,1]);
+        for (const name of ['artCameraWorld', 'artProjectionInverse', 'layerToLocal[0]'])
+          gl.uniformMatrix4fv(at(exporter, name), false, identity);
+        gl.uniform1f(at(exporter, 'artCellWorldScale'), 2 / width);
+      }
+      if (uniforms.layerOptic) {
+        // Look along the car's +Z axis at lamps on the rear panel (Z = -2).
+        gl.uniformMatrix4fv(at(exporter, 'artCameraWorld'), false, new Float32Array([-1,0,0,0, 0,1,0,0, 0,0,-1,0, 0,0,-4,1]));
+      }
+      if (uniforms.layerHatch) {
+        // A camera 1.25 m behind a test pane, looking squarely through its centre.
+        gl.uniform1f(at(exporter, 'artCameraPerspective'), 1);
+        gl.uniformMatrix4fv(at(exporter, 'artProjectionInverse'), false, new Float32Array([1,0,0,0, 0,1,0,0, 0,0,-1,0, 0,0,0,1]));
+        gl.uniformMatrix4fv(at(exporter, 'artCameraWorld'), false, new Float32Array([-1,0,0,0, 0,.8,.6,0, 0,.6,-.8,0, 0,.75,-1.3,1]));
+      }
       gl.uniform1f(at(exporter, 'artCarsReady'), 1);
       gl.uniform1f(at(exporter, 'layerExposure'), 1);
       gl.uniform2f(at(exporter, 'layerGrade'), 1, 1);
@@ -172,12 +214,12 @@ void main() {
         const pixels = new Float32Array(n * 4);
         gl.readPixels(0, 0, width, height, gl.RGBA, gl.FLOAT, pixels);
         return Array.from({ length: n }, function (_, i) {
-          return { coverage: pixels[i * 4], inFront: pixels[i * 4 + 1], distance: pixels[i * 4 + 2] };
+          return { coverage: pixels[i * 4], inFront: pixels[i * 4 + 1], distance: pixels[i * 4 + 2], emission: pixels[i * 4 + 3] };
         });
       });
       return { colour: Array.from(colour), composite: composited };
     })(${JSON.stringify(args)})`) as { colour: number[]; composite: Composited[][] };
-  } finally { await browser.close(); }
+  } finally { await page.close(); }
 }
 
 test('a glass cell with no opaque cell of its car in reach takes the car\'s depth, so a rail in front covers it (Codex review 3 #6)', { timeout: 120_000 }, async () => {
@@ -188,6 +230,11 @@ test('a glass cell with no opaque cell of its car in reach takes the car\'s dept
     { x: 3, y: 2, id: 1, kind: 1, feature: 0, depth: 10, sky: 0, display: grey },
     { x: 3, y: 3, id: 1, kind: 2, feature: 3, depth: 0, sky: 1, display: glass },
     { x: 3, y: 4, id: 1, kind: 2, feature: 3, depth: 0, sky: 1, display: glass },
+    // A right-angle corner with a different vehicle touching its left side.
+    { x: 5, y: 1, id: 3, kind: 1, feature: 0, depth: 10, sky: 0, display: grey },
+    { x: 6, y: 1, id: 1, kind: 1, feature: 0, depth: 10, sky: 0, display: grey },
+    { x: 7, y: 1, id: 1, kind: 1, feature: 0, depth: 10, sky: 0, display: grey },
+    { x: 6, y: 2, id: 1, kind: 1, feature: 0, depth: 10, sky: 0, display: grey },
     // Car 1: a glass cell with no cell of its car beside it in any of the search's four directions.
     { x: 11, y: 4, id: 1, kind: 2, feature: 3, depth: 0, sky: 1, display: glass },
     // Car 2 (no depth known for its slot): the same.
@@ -196,7 +243,10 @@ test('a glass cell with no opaque cell of its car in reach takes the car\'s dept
   // The car's own depth per mover slot (its box's centre along the view); slot 2 unknown.
   const carDepths = [10.4, 0, 0, 0, 0, 0, 0, 0];
   const rail = 3, beyond = 60;
-  const [front, back] = (await exportAndComposite(cells, width, height, carDepths, [rail, beyond])).composite;
+  const reference = await exportAndComposite(cells, width, height, carDepths, [rail, beyond]);
+  const packed = await exportAndComposite(cells, width, height, carDepths, [rail, beyond], {}, true);
+  assert.deepEqual(packed, reference, 'R32F sky and body cells preserve glass, occlusion and colour');
+  const [front, back] = reference.composite;
   const at = (rows: Composited[], x: number, y: number) => rows[y * width + x]!;
   // Every pixel: what the composite draws is what bloom, the trace and the late layer take for the car (one test).
   for (const [name, rows, world] of [['rail in front', front!, rail], ['world beyond', back!, beyond]] as const) {
@@ -209,6 +259,11 @@ test('a glass cell with no opaque cell of its car in reach takes the car\'s dept
   // The glass found its body: the body's depth.
   assert.equal(at(front!, 3, 4).distance, 10);
   assert.equal(at(back!, 3, 4).coverage, 1);
+  // Only the corner is antialiased, keeping the narrow extension and the rail occlusion intact.
+  const corner = at(back!, 6, 1).coverage;
+  assert.ok(corner > .6 && corner < .9, `corner coverage ${corner}`);
+  assert.equal(at(back!, 7, 1).coverage, 1);
+  assert.equal(at(front!, 6, 1).coverage, 0);
   // The lone glass cell: a rail 3 m away in front of the car covers it; the world 60 m beyond does not.
   assert.equal(at(front!, 11, 4).coverage, 0, 'a rail in front of the car covers its glass');
   assert.equal(at(back!, 11, 4).coverage, 1, 'the glass shows over the world behind the car');
@@ -216,6 +271,36 @@ test('a glass cell with no opaque cell of its car in reach takes the car\'s dept
   // No depth at all: the cell stays empty rather than drawing over everything.
   assert.equal(at(front!, 13, 6).coverage, 0);
   assert.equal(at(back!, 13, 6).coverage, 0);
+});
+
+test('the race preserves linear headlamp detail and separates brake light from the adjacent clear cover', { timeout: 120_000 }, async () => {
+  const { BEAM_ALPHA } = await import('../src/game/three/period-cars/beam-optics');
+  const { STOP_GLASS_ALPHA, PASSIVE_GLASS_ALPHA } = await import('../src/game/three/period-cars/tail-lamps');
+  const cells: Cell[] = [BEAM_ALPHA, BEAM_ALPHA, STOP_GLASS_ALPHA, PASSIVE_GLASS_ALPHA].map((tag,x) => ({
+    x, y: 0, id: 1, kind: 1, feature: x < 2 ? 0 : 1, depth: 1.4, sky: 0, display: [.9,.12,.06],
+    panel: [x === 0 ? 8 : 2, .4, .15, tag],
+  }));
+  const { colour, composite } = await exportAndComposite(cells,4,1,[1.4,0,0,0],[5],{
+    layerFinish: [1,1,1], layerLevelExposure: [1], layerBraking: [1,0,0,0], layerSpan: [.72,.81,0,1],
+  });
+  assert.ok(Math.abs(colour[0] - 8) < .001 && Math.abs(colour[4] - 2) < .001, 'different highlights above display white');
+  assert.ok(composite[0][2].emission > 0);
+  assert.equal(composite[0][3].emission,0, 'warm highlights on the passive insert have no light of their own');
+});
+
+test('HDR tail lamps follow dusk and braking independently of paint, plates and road reflections', { timeout: 120_000 }, async () => {
+  const cells: Cell[] = [1, 1, 0, 2, 1].map((feature, x) => ({
+    x, y: 0, id: x === 1 ? 2 : 1, kind: 1, feature, depth: 10, sky: 0,
+    display: x === 3 ? [1, 1, 1] : x === 4 ? [.15, .01, .01] : [.95, .1, .1],
+  }));
+  const read = async (level: number) => (await exportAndComposite(cells, 5, 1, [10, 10, 0, 0], [30], {
+    layerFinish: [0, level, level], layerBraking: [0, 1, 0, 0],
+  })).composite[0]!.map(c => c.emission);
+  const day = await read(0), night = await read(1);
+  assert.equal(day[0], 0);
+  assert.ok(night[0]! > 0 && night[0]! < night[1]!);
+  assert.ok(day[1]! > 0, 'brake lamps still light in daylight');
+  assert.deepEqual(night.slice(2), [0, 0, 0], 'red paint, white plate and dark housing');
 });
 
 test('the painted body, the plate\'s background, the glass\'s dark pane and the lens\'s red take their own share of the night (critique 3 D)', { timeout: 120_000 }, async () => {
@@ -379,4 +464,184 @@ test('a deep coloured paint\'s darker body cells take its own lift; its ink and 
   assert.ok(Math.abs(ratio(dark) - 2) < 1e-3, `the dark paint cell: ${ratio(dark)}`);
   assert.ok(Math.abs(ratio(ink) - 1) < 1e-3, `the ink: ${ratio(ink)}`);
   assert.ok(Math.abs(ratio(bright) - 1) < 1e-3, `a bright cell: ${ratio(bright)}`);
+});
+
+
+test('concept ink keeps plate type dark, both bulbs on the lens and street silhouettes clipped to their depth', { timeout: 120_000 }, async () => {
+  const width = 100;
+  const lamp = (x: number): Cell => ({ x, y: 53, id: 1, kind: 1, feature: 1, depth: 2, sky: 0, display: [.9, .12, .1] });
+  const cells: Cell[] = [
+    lamp(59), lamp(40), lamp(74),
+    { ...lamp(16), feature: 2, display: [1, 1, 1] },
+    { ...lamp(17), feature: 2, marks: [0, .6, 0] },
+    { ...lamp(4), id: 0, kind: 0, feature: 0, display: [.15, .13, .11] },
+  ];
+  const { colour, composite } = await exportAndComposite(cells, width, width, [2, 0, 0, 0, 0, 0, 0, 0], [1, 3], {
+    layerFinish: [1, .8, 1], layerCabinGlass: [1], layerLens: [0, 1, -.5, .5],
+  });
+  const offset = (x: number) => 53 * width + x;
+  const green = (x: number) => colour[offset(x) * 4 + 1]!;
+  assert.ok(green(59) > green(74) * 2, 'bright incandescent centre inside a red housing');
+  assert.ok(Math.abs(green(59) - green(40)) < .001, 'left and right bulbs align in car coordinates');
+  assert.ok(green(16) > green(17) * 3, 'type stays legible under the number plate lamp');
+  assert.equal(composite[0]![offset(4)]!.coverage, 0);
+  assert.equal(composite[1]![offset(4)]!.coverage, 1);
+  assert.equal(composite[1]![offset(5)]!.coverage, 0);
+});
+
+test('the registration atlas keeps valid ink and falls back to the slot serial if the upload is blank', { timeout: 120_000 }, async () => {
+  const plate = (x: number, letter: boolean): Cell => ({
+    x, y: 49, id: 1, kind: 1, feature: 2, depth: 2, sky: 0, display: [.7, .7, .7],
+    marks: [0, letter ? .6 : 0, 0],
+  });
+  // An orthographic test view spanning two metres. At the left of the
+  // plate, deliberately disagree with the compact serial to test both paths.
+  const cells = [plate(44, true), plate(49, false), plate(50, false), plate(51, true)];
+  for (const width of [32, 24, 18, 14]) {
+    const half = width / 100;
+    const { colour } = await exportAndComposite(cells, 100, 100, [2, 0, 0, 0, 0, 0, 0, 0], [], {
+      layerFinish: [1, 0, 0], layerPlateBox: [-half, -.5 * half, half, .5 * half],
+    });
+    const green = (x: number) => colour[(4900 + x) * 4 + 1]!;
+    assert.ok(green(50) > green(51) * 3, `empty sample at ${width} cells retains enamel and type`);
+    if (width >= 22) assert.ok(green(44) > green(49) * 3, 'the atlas takes over before 27 cells');
+    if (width === 18) assert.ok(green(44) > green(51) && green(44) < green(50), 'filtered transition');
+    if (width === 14) assert.ok(green(49) > green(44) * 3, 'the compact serial wins at a distance');
+  }
+});
+
+test('only the upper coupe bulbs emit, while passing streetlights reflect in the clear cover', { timeout: 120_000 }, async () => {
+  const width = 160;
+  // Give every part the same red sample. Even under brake spill the unlit
+  // reversing window, lower reflector and amber side marker stay passive.
+  const lens = (x: number, y: number): Cell => ({ x, y, id: 1, kind: 1, feature: 1, depth: 2, sky: 0, display: [.9, .12, .1] });
+  const bulb = lens(111, 40), cup = lens(116, 40), reverse = lens(119, 37), reflector = lens(111, 37), amber = lens(137, 42);
+  const opposite = lens(width - 1 - amber.x, amber.y);
+  const divider = lens(119, 40), shoulder = lens(118, 40);
+  const samples = [bulb, cup, reverse, reflector, amber, opposite, divider, shoulder];
+  const read = async (lamp: number, { smoked = false, running = 1, brake = 1 } = {}) => {
+    const { colour, composite } = await exportAndComposite(samples, width, 80, [2, 0, 0, 0], [3], {
+      layerFinish: [1, running, running], layerLens: [.3, .8, -.1, .1], layerOptic: [.19, .591, .61, smoked ? -1 : 1],
+      layerBraking: [brake, 0, 0, 0], layerStreetLights: [-6.55, 4.64, -5, lamp], layerStreetColour: [1, .7, .35],
+    });
+    return (cell: Cell) => {
+      const k = width * cell.y + cell.x;
+      return { emission: composite[0]![k]!.emission, r: colour[4 * k]!, g: colour[4 * k + 1]! };
+    };
+  };
+  const dark = await read(0), lit = await read(1), smoked = await read(0, { smoked: true });
+  assert.ok(dark(bulb).emission > smoked(bulb).emission && smoked(bulb).emission > 0);
+  for (const cell of [reverse, reflector, amber, opposite]) assert.equal(lit(cell).emission, 0);
+  assert.ok(dark(reverse).g > 2 * dark(reflector).g);
+  assert.ok(lit(amber).g > dark(amber).g * 1.5);
+  assert.ok(Math.abs(lit(opposite).g - dark(opposite).g) < .001);
+  const day = await read(0, { running: 0, brake: 0 }), tail = await read(0, { brake: 0 });
+  assert.equal(day(cup).emission, 0);
+  assert.ok(day(cup).r > 1.5 * day(bulb).r, 'a dark socket inside the silvered cup in daylight');
+  assert.ok(tail(bulb).g > 2 * tail(cup).g, 'the warm core stays concentrated');
+  assert.ok(dark(cup).r > 1.5 * tail(cup).r, 'light spreads to the cup walls under braking');
+  assert.ok(dark(bulb).r > dark(cup).r && dark(cup).r > dark(shoulder).r, 'the lit cup keeps its falloff');
+  const seam = dark(divider).r / dark(shoulder).r;
+  assert.ok(seam > .2 && seam < .85, 'a 5 mm web only partially occludes a 12.5 mm cell');
+  assert.ok(dark(bulb).emission > tail(bulb).emission && tail(bulb).emission > 0);
+});
+
+
+test('Kakeru keeps the reversing cup, amber flutes and black web separate under brake spill', { timeout: 120_000 }, async () => {
+  const width = 240;
+  // Each cell spans 8.3 mm across the car. Even with the same red spill on
+  // every face, only the pair of red apertures may light the road.
+  const lens = (x: number, y: number): Cell =>
+    ({ x, y, id: 1, kind: 1, feature: 1, depth: 2, sky: 0, display: [.9, .12, .1] });
+  const reverse = lens(147, 57), socket = lens(147, 60), web = lens(151, 60);
+  const amber = lens(157, 57), other = lens(width - 1 - amber.x, amber.y), stop = lens(174, 60);
+  const lower = lens(174, 57), upper = lens(174, 62);
+  const samples = [reverse, socket, web, amber, other, stop, lower, upper];
+  const { colour, composite } = await exportAndComposite(samples, width, 120, [2, 0, 0, 0], [3], {
+    layerFinish: [1, 1, 1], layerLens: [.3645, .727, -.07, .07], layerOptic: [.25, .75, .5, 2],
+    layerBraking: [1, 0, 0, 0],
+  });
+  function read(cell: Cell) {
+    const k = width * cell.y + cell.x;
+    return { emission: composite[0]![k]!.emission, r: colour[4 * k]!, g: colour[4 * k + 1]!, b: colour[4 * k + 2]! };
+  }
+  for (const cell of [reverse, socket, web, amber, other]) assert.equal(read(cell).emission, 0);
+  assert.ok(read(stop).emission > 0);
+  assert.ok(read(stop).g > read(lower).g && read(lower).g > read(upper).g, 'the silvered cup returns light below the filament');
+  assert.ok(read(reverse).b > read(reverse).r && read(reverse).b > 2 * read(socket).b);
+  assert.ok(read(amber).r > 2 * read(amber).g && read(amber).g > 2 * read(amber).b);
+  assert.ok(read(web).r < .25 * read(reverse).r);
+  assert.ok(Math.abs(read(amber).r - read(other).r) < .001);
+});
+
+test('the silhouette follows each car at a passing edge without expanding onto the road', { timeout: 120_000 }, async () => {
+  const width = 32, cells: Cell[] = [];
+  for (let y = 3; y < 8; y++) for (let x = 5; x < 15; x++) cells.push({
+    x, y, id: x < 10 ? 1 : 2, kind: 1, feature: 0, depth: 3, sky: 0, display: [.88, .69, .52],
+  });
+  const { colour, composite } = await exportAndComposite(cells, width, 10, [3, 3, 0, 0, 0, 0, 0, 0], [4], {
+    layerFinish: [1, .2, .5], artCellWorldScale: [.01],
+  });
+  const index = (x: number) => 5 * width + x;
+  const red = (x: number) => colour[4 * index(x)]!;
+  assert.ok(red(6) > 0 && Math.abs(red(5) - red(6)) < .001, 'edge keeps the body colour');
+  assert.ok(Math.abs(red(9) - red(8)) < .001 && Math.abs(red(10) - red(11)) < .001, 'no black line between matching panels');
+  for (const x of [5, 9, 10, 14])
+    assert.ok(Math.abs(composite[0]![index(x)]!.coverage - .86) < .001, 'each silhouette gets its own edge coverage');
+  assert.equal(composite[0]![index(6)]!.coverage, 1);
+  assert.equal(composite[0]![index(4)]!.coverage, 0);
+});
+
+test('the rear window has lit glass between shaded seats, heater wires and a third stop light', { timeout: 120_000 }, async () => {
+  const width = 200;
+  const cells: Cell[] = [];
+  for (let y = 60; y < 115; y++) for (let x = 55; x < 145; x++) cells.push({
+    x, y, id: 1, kind: 1, feature: 3, depth: 1.3, sky: 0, display: [.12, .12, .15],
+  });
+  const { colour } = await exportAndComposite(cells, width, width, [1.25, 0, 0, 0, 0, 0, 0, 0], [], {
+    layerFinish: [1, .8, 1], layerHatch: [.4, 0, -.4, -.6], layerSpan: [.57, .66, 0, 1], layerBraking: [1, 0, 0, 0],
+  });
+  const red = (x: number, y: number) => colour[(y * width + x) * 4]!;
+  assert.ok(red(100, 92) > 1.5 * red(81, 92), 'dark left seat silhouette');
+  assert.ok(red(100, 92) > 1.5 * red(119, 92), 'dark right seat silhouette');
+  assert.ok(red(100, 70) > red(100, 92) * 2, 'recessed red light under braking');
+  const seat = Array.from({ length: 10 }, (_, i) => red(81, 86 + i));
+  assert.ok(Math.max(...seat) > 1.6 * Math.min(...seat), 'fine copper lines across the seat');
+});
+
+test('the measured coupe glass keeps its reflections and shows the recessed lamp only under braking', { timeout: 120_000 }, async () => {
+  const { GLASS_ALPHA } = await import('../src/game/three/real/car-enamel');
+  const width = 200, cells: Cell[] = [];
+  for (let y = 65; y < 94; y++) for (let x = 74; x < 126; x++) cells.push({
+    x, y, id: 1, kind: 1, feature: 3, depth: 1.3, sky: 0, display: [.12, .12, .15],
+    panel: [.025,.063,.21,GLASS_ALPHA],
+  });
+  const read = async (brake: number) => {
+    const { colour } = await exportAndComposite(cells, width, width, [1.25, 0, 0, 0, 0, 0, 0, 0], [], {
+      layerFinish: [1, 1, 1], layerLevelExposure: [1], layerHatch: [.4, 0, -.4, -.6],
+      layerSpan: [.57, .66, 0, 3], layerBraking: [brake, 0, 0, 0],
+    });
+    return (y: number, channel = 0) => colour[(y * width + 100) * 4 + channel]!;
+  };
+  const off = await read(0), on = await read(1);
+  assert.ok(on(70) > off(70) * 3 && on(70) > on(70, 1) * 2);
+  assert.ok(on(92, 2) > 2 * on(92), 'the blue reflection survives outside the lamp');
+  assert.equal(off(92, 2), on(92, 2));
+});
+
+test('bright trim behind the hatch takes the glass tint while the strip, pillars and wiper stay exposed', { timeout: 120_000 }, async () => {
+  const width = 200, cells: Cell[] = [];
+  // The glass is 1.25 m from the camera. Both pieces have the same pale colour
+  // and body mask, so the original luminance-based seat mask cannot tell them apart.
+  for (let y = 88; y < 130; y++) for (let x = 44; x < 106; x++) cells.push({
+    x, y, id: 1, kind: 1, feature: 0, depth: x >= 100 ? 1.22 : 1.6, sky: 0, display: [.88, .76, .66],
+  });
+  const { colour } = await exportAndComposite(cells, width, width, [1.25, 0, 0, 0, 0, 0, 0, 0], [], {
+    layerFinish: [1, .8, 1], layerCabinGlass: [1], layerHatch: [.4, 0, -.4, -.6], layerSpan: [.57, .66, 0, 1],
+  });
+  const red = (x: number, y: number) => colour[(y * width + x) * 4]!;
+  const dash = red(98, 92);
+  assert.ok(dash > 0 && red(102, 92) > dash * 4, 'wiper in front of the pane');
+  assert.ok(red(48, 92) > dash * 4, 'pillar beyond the tapered edge');
+  assert.ok(red(98, 125) > dash * 4, 'club strip at the top');
 });

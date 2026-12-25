@@ -3,12 +3,15 @@ import { test } from 'node:test';
 import { getPicture, getPixelFinish, isRealPicture, setPicture, setPixelFinish } from '../src/game/three/graphics';
 import { configureReal, realOptionDefaults, realOptionValues, realOptions, resetReal } from '../src/game/three/real/options';
 
-test('the picture is pixel by default and real only when chosen', () => {
-  assert.equal(getPicture(), 'pixel');
-  assert.equal(getPixelFinish(), true);
-  assert.equal(isRealPicture(), false);
-  setPicture('real');
+test('new players start in real and can still switch to clean and pixel', t => {
+  const saved = new Map<string, string>();
+  Object.assign(globalThis, { window: { location: { search: '' }, localStorage: {
+    getItem: (key: string) => saved.get(key) ?? null,
+    setItem: (key: string, value: string) => saved.set(key, value),
+  } } });
+  t.after(() => Reflect.deleteProperty(globalThis, 'window'));
   assert.equal(getPicture(), 'real');
+  assert.equal(saved.size, 0, 'starting the game does not write a preference');
   assert.equal(getPixelFinish(), false);
   assert.equal(isRealPicture(), true);
   setPixelFinish(false);
@@ -16,6 +19,11 @@ test('the picture is pixel by default and real only when chosen', () => {
   assert.equal(isRealPicture(), false);
   setPixelFinish(true);
   assert.equal(getPicture(), 'pixel');
+  assert.equal(saved.get('sora-cars:picture:v1'), 'pixel');
+  assert.equal(getPixelFinish(), true);
+  assert.equal(isRealPicture(), false);
+  setPicture('real');
+  assert.equal(isRealPicture(), true);
 });
 
 test('real picture options: one live object per area, typos rejected, defaults restorable', () => {

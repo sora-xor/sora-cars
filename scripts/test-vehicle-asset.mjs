@@ -1,11 +1,11 @@
 import assert from 'node:assert/strict';
 import { mkdir, writeFile } from 'node:fs/promises';
-import { chromium } from 'playwright';
+import { launchChromium } from './lib/browser-launch.mjs';
 
 const base = process.env.SORA_URL ?? 'http://127.0.0.1:5173';
 const output = 'output/browser/vehicle-asset';
 await mkdir(output, { recursive: true });
-const browser = await chromium.launch({ headless: true, channel: 'chromium', args: process.platform === 'darwin' ? ['--use-angle=metal'] : [] });
+const browser = await launchChromium({ headless: true, channel: 'chromium', args: process.platform === 'darwin' ? ['--use-angle=metal'] : [] });
 try {
   const page = await browser.newPage({ viewport: { width: 1200, height: 800 } });
   const errors = [];
@@ -14,6 +14,8 @@ try {
   await page.route('**/__vehicle_asset_test', route => route.fulfill({ contentType: 'text/html', body: '<!doctype html><body style="margin:0"></body>' }));
   await page.goto(`${base}/__vehicle_asset_test`);
   const report = await page.evaluate(async () => {
+    const { setPicture } = await import('/src/game/three/graphics.ts');
+    setPicture('real');
     const THREE = await import('/node_modules/three/build/three.module.js');
     const { RoomEnvironment } = await import('/node_modules/three/examples/jsm/environments/RoomEnvironment.js');
     const { loadDetailedCarFleet } = await import('/src/game/three/asset-car.ts');
@@ -28,13 +30,22 @@ try {
     car.group.updateMatrixWorld(true);
     const tireMinima = meshes[0].filter(mesh => mesh.material.name === 'TireMaterial').map(mesh => new THREE.Box3().setFromObject(mesh).min.y);
     const wheelGroups = car.group.children.filter(node => /^Wheel/.test(node.name));
+    const brakeMaterials = [...new Set(meshes[0].filter(mesh => mesh.material.name === 'LampCovers').map(mesh => mesh.material))];
+    const lampsAtRest = brakeMaterials.map(material => material.emissiveIntensity).sort((a, b) => a - b);
     car.animate(20, 0.25, false, false, 0); car.animate(20, 0.25, true, true, 0.05);
     const wheels = wheelGroups.map(node => ({ name: node.name, steer: node.rotation.y, spin: node.children[0].rotation.x,
       fixedCalipers: node.children.filter(child => child.isMesh).map(child => child.rotation.toArray().slice(0, 3)) }));
-    const brakeMaterials = [...new Set(meshes[0].filter(mesh => mesh.material.name === 'LampCovers').map(mesh => mesh.material))];
+    const shelves = meshes.map(list => list.find(mesh => mesh.name === 'Shelf speakers and stop lamp'));
+    const stopLamps = shelves.map(mesh => {
+      const shader = { ...THREE.ShaderLib.standard, uniforms: {} };
+      mesh.material.onBeforeCompile(shader);
+      return shader.uniforms.soraStop;
+    });
+    const stopOn = stopLamps.map(lamp => lamp.value);
     const lampsDuringBraking = brakeMaterials.map(material => material.emissiveIntensity).sort((a, b) => a - b);
     car.animate(0, 0, false, false, 0.1);
     const lampsReleased = brakeMaterials.map(material => material.emissiveIntensity).sort((a, b) => a - b);
+    const stopOff = stopLamps.map(lamp => lamp.value);
     const scene = new THREE.Scene(); scene.background = new THREE.Color('#252a32');
     const renderer = new THREE.WebGLRenderer({ antialias: true, preserveDrawingBuffer: true }); renderer.setSize(1200, 800);
     renderer.outputColorSpace = THREE.SRGBColorSpace; renderer.toneMapping = THREE.ACESFilmicToneMapping; renderer.toneMappingExposure = 1;
@@ -48,7 +59,8 @@ try {
     car.setOpacity(0.5); renderer.render(scene, camera);
     const fadingCastsShadow = meshes[0].some(mesh => mesh.castShadow);
     car.setOpacity(1); camera.position.set(5.3, 2.5, -6.6); camera.lookAt(0, 0.6, 0); renderer.render(scene, camera);
-    return { colors, paintColors, tireMinima, wheels, lampsDuringBraking, lampsReleased, fadingCastsShadow,
+    return { colors, paintColors, tireMinima, wheels, lampsAtRest, lampsDuringBraking, lampsReleased, fadingCastsShadow,
+      stopOn, stopOff, sharedShelf: shelves.every(mesh => mesh.geometry === shelves[0].geometry),
       fleetCount: fleet.length, sharedGeometry: paints.every(list => list[0].geometry === paints[0][0].geometry),
       uniquePaint: new Set(paints.map(list => list[0].material)).size,
       flagVertices: meshes[0].find(mesh => mesh.name === 'Exact SORA flag body decals').geometry.getAttribute('position').count,
@@ -64,7 +76,13 @@ try {
   assert.equal(report.tireMinima.length, 4); assert(report.tireMinima.every(height => Math.abs(height) < 0.00001));
   assert.deepEqual(report.wheels.map(wheel => wheel.steer), [0.25, 0.25, 0, 0]);
   assert(report.wheels.every(wheel => wheel.spin > 0 && wheel.fixedCalipers.length === 1 && wheel.fixedCalipers[0].every(angle => angle === 0)));
-  assert.deepEqual(report.lampsDuringBraking, [1.8, 2.1]); assert.deepEqual(report.lampsReleased, [0.1, 1.8]);
+  // Match the clear-lens stock intensity in period-cars/model.ts.
+  assert.deepEqual(report.lampsAtRest, [0.1, 1.8]);
+  assert.deepEqual(report.lampsDuringBraking, [1.8, 3.2]);
+  assert.deepEqual(report.lampsReleased, [1.8, 1.8]);
+  assert.equal(report.sharedShelf, true);
+  assert.deepEqual(report.stopOn, [1, 0, 0, 0, 0, 0, 0, 0]);
+  assert.deepEqual(report.stopOff, Array(8).fill(0));
   assert.equal(report.fadingCastsShadow, false); assert(report.flagVertices > 0);
   assert(report.triangles > 700000); assert(report.vertices < report.triangles);
   console.log(`Detailed AE86: eight independent liveries, four grounded animated wheels, fixed calipers, separate brake/head lamps, shared indexed geometry and fade verified. ${output}/report.json`);

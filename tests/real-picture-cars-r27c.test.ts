@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import * as THREE from 'three';
+import type { PixelArtStage } from '../src/game/three/pixel-art/pass';
 
 /** A renderer that draws nothing and records each scene it is asked to render (as tests/real-picture-cars.test.ts). */
 function stubRenderer(scenes: THREE.Object3D[]): THREE.WebGLRenderer {
@@ -22,6 +23,200 @@ function car(z: number): THREE.Group {
   group.position.set(0, 0, z);
   return group;
 }
+
+test('direct HDR skips glass-over on opaque cells and restores the configured mask for painted frames', async t => {
+  const { createPixelArtPass } = await import('../src/game/three/pixel-art/pass');
+  const { pixelArtGrid } = await import('../src/game/three/pixel-art/grid');
+  const renderer = stubRenderer([]), scene = new THREE.Scene(), camera = new THREE.PerspectiveCamera();
+  const direct = { name: 'carExport', enabled: true, setSize() {}, render() {}, dispose() {} };
+  let linear = false, interrupt = false;
+  const pass = createPixelArtPass(renderer, { grid: pixelArtGrid, linearExport: () => linear ? direct : null });
+  t.after(() => pass.dispose());
+  pass.insertStage(direct, pass.stageNames().at(-1)!);
+  const masks: number[] = [];
+  renderer.render = object => {
+    const material = (object as THREE.Mesh<THREE.BufferGeometry, THREE.RawShaderMaterial>).material;
+    if (material?.name !== 'SORA pixel-art car mask') return;
+    masks.push(material.uniforms.carGlassOver!.value);
+    assert.match(material.fragmentShader, /int candidate = glassCar\(cell, data, 0\);/, 'unowned window cells keep their glass search');
+    if (interrupt) throw new Error('interrupted mask');
+  };
+  const draw = (useLinear: boolean) => {
+    linear = useLinear;
+    pass.render(scene, camera, 1280, 720, masks.length);
+  };
+  draw(false);
+  draw(true);
+  interrupt = true;
+  assert.throws(() => draw(true), /interrupted mask/);
+  interrupt = false;
+  draw(false);
+  pass.configure({ carGlassOver: 0 });
+  draw(true);
+  draw(false);
+  assert.deepEqual(masks, [1, 0, 0, 1, 0, 0]);
+});
+
+test('car mask boxes enclose padded corners through turns and fall back at the camera plane', async t => {
+  const { createPixelArtPass } = await import('../src/game/three/pixel-art/pass');
+  const { carLayerGrid } = await import('../src/game/three/real/car-layer');
+  const renderer = stubRenderer([]), scene = new THREE.Scene();
+  const camera = new THREE.PerspectiveCamera(64, 16 / 9, .1, 1600);
+  camera.setViewOffset(1440, 810, 17, 3, 1440, 810);
+  const direct = { name: 'carExport', enabled: true, setSize() {}, render() {}, dispose() {} };
+  const pass = createPixelArtPass(renderer, {
+    grid: (w, h) => carLayerGrid(w, h, h, 1), linearExport: () => direct,
+  });
+  t.after(() => pass.dispose());
+  pass.insertStage(direct, pass.stageNames().at(-1)!);
+  pass.configure({ sceneSamples: 0, carPadMetres: .35 });
+  const moving = car(-14), crossing = car(-1);
+  scene.add(moving, crossing);
+  pass.setMovers([moving, crossing]);
+  let checked = 0;
+  renderer.render = object => {
+    const m = (object as THREE.Mesh<THREE.BufferGeometry, THREE.RawShaderMaterial>).material;
+    if (!['SORA pixel-art car ids', 'SORA pixel-art car mask'].includes(m?.name)) return;
+    assert.equal(m.defines.CAR_MASK_BOUNDS, 1);
+    const { artSize, carMaskBounds, moverMin, moverMax } = m.uniforms;
+    const size = artSize!.value as THREE.Vector2;
+    const [box, full] = carMaskBounds!.value as THREE.Vector4[];
+    assert.deepEqual(full!.toArray(), [0, 0, size.x, size.y]);
+    assert.ok(box!.z - box!.x < size.x / 2);
+    const lo = moverMin!.value[0], hi = moverMax!.value[0];
+    for (const x of [lo.x - .35, hi.x + .35]) for (const y of [lo.y, hi.y + .35]) for (const z of [lo.z - .35, hi.z + .35]) {
+      const p = new THREE.Vector3(x, y, z).applyMatrix4(moving.matrixWorld).project(camera);
+      const u = (p.x + 1) * size.x / 2, v = (p.y + 1) * size.y / 2;
+      assert.ok(box!.x <= u && u <= box!.z && box!.y <= v && v <= box!.w);
+    }
+    checked++;
+  };
+  for (let i = -3; i <= 3; i++) {
+    moving.rotation.set(.05, i * .44, -.12);
+    moving.position.x = i * 4;
+    scene.updateMatrixWorld();
+    pass.render(scene, camera, 1440, 810, i + 3);
+  }
+  assert.equal(checked, 14);
+});
+
+test('direct HDR resolves single-sample depth on the ID tiles and preflights the ordinary resolve', async t => {
+  const { createPixelArtPass } = await import('../src/game/three/pixel-art/pass');
+  const { carLayerGrid } = await import('../src/game/three/real/car-layer');
+  const renderer = stubRenderer([]), scene = new THREE.Scene(), camera = new THREE.PerspectiveCamera();
+  const cells = { quads: new Float32Array([0, 0, 16, 16, 48, 16, 64, 32]), count: 2, bounds: new THREE.Vector4(0, 0, 64, 32) };
+  let side = 1, linear = true, fail = false, single = false;
+  let active: THREE.Texture[] = [], idsDepth: THREE.Texture | undefined, ordinary: THREE.Texture | undefined;
+  const direct: PixelArtStage = {
+    name: 'carExport', enabled: true, setSize() {}, dispose() {},
+    render(frame) {
+      assert.equal(frame.uniforms.resolvedData.value, single ? idsDepth : ordinary);
+      assert.equal(frame.uniforms.artSignedDepth.value, single);
+      if (fail) throw new Error('interrupted export');
+    },
+  };
+  const pass = createPixelArtPass(renderer, {
+    grid: (w, h) => carLayerGrid(w, h, h, side), cells: () => cells, linearExport: () => linear ? direct : null,
+  });
+  t.after(() => pass.dispose());
+  pass.insertStage(direct, pass.stageNames().at(-1)!);
+  pass.configure({ sceneSamples: 0 });
+  const calls: string[] = [];
+  renderer.setRenderTarget = target => { active = (target?.textures ?? []) as THREE.Texture[]; };
+  renderer.readRenderTargetPixels = () => {};
+  let preparing = true;
+  const record = (object: THREE.Object3D) => {
+    const mesh = object as THREE.Mesh<THREE.BufferGeometry, THREE.RawShaderMaterial>;
+    const m = mesh.material;
+    if (m?.name === 'SORA pixel-art cell resolve') {
+      ordinary = active[1];
+      calls.push('resolve');
+    } else if (m?.name === 'SORA pixel-art car ids') {
+      idsDepth = active[1];
+      assert.equal(idsDepth?.type, THREE.FloatType);
+      assert.equal(idsDepth?.format, THREE.RedFormat);
+      assert.equal(active[0]?.format, THREE.RedFormat);
+      assert.equal(m.uniforms.resolvedData!.value, ordinary, 'never sample the ID target while writing it');
+      assert.ok(m.defines.CAR_DEPTH_OUTPUT);
+      assert.match(m.fragmentShader, /float z = artLinearDepth\(raw\);\s*data = vec4\(z, 1\., z, step\(1\., raw\)\);/);
+      assert.equal(m.uniforms.artSignedDepth!.value, false);
+      const write = m.fragmentShader.indexOf('outData = vec4(data.w >= .5 ? -data.x : data.x,');
+      assert.ok(write >= 0 && write < m.fragmentShader.indexOf('if (data.w >= .5) return;'));
+      single = m.uniforms.carSingleSample!.value;
+      calls.push(single ? 'ids+depth' : 'ids');
+    } else if (m?.name === 'SORA pixel-art car mask') {
+      assert.equal(m.uniforms.resolvedData!.value, single ? idsDepth : ordinary);
+      assert.equal(m.uniforms.artSignedDepth!.value, single);
+      calls.push('mask');
+    } else return;
+    if (!preparing) assert.equal(mesh.geometry.drawRange.count, cells.count * 6);
+  };
+  renderer.compileAsync = async object => { record(object); return object; };
+  renderer.render = record;
+  const fallback = ['resolve', 'ids', 'mask'], fused = ['ids+depth', 'mask'];
+  await pass.prepare(scene, camera, 64, 32, 0);
+  assert.deepEqual(calls, fallback);
+  preparing = false;
+  const draw = () => { calls.length = 0; pass.render(scene, camera, 64, 32, 1); return calls.slice(); };
+  assert.deepEqual(draw(), fused);
+  pass.inspectViews(['depth', 'coverage']);
+  assert.deepEqual(calls, [...fused, 'resolve'], 'inspection replays the original tiles once');
+  cells.count = 0;
+  assert.deepEqual(draw(), fused);
+  cells.count = 2;
+  fail = true;
+  assert.throws(draw, /interrupted export/);
+  fail = false;
+  assert.deepEqual(draw(), fused);
+  pass.setDebugView('depth');
+  assert.deepEqual(draw(), fallback);
+  pass.setDebugView('final');
+  pass.configure({ sceneSamples: 4 });
+  assert.deepEqual(draw(), fallback);
+  pass.configure({ sceneSamples: 0 });
+  side = 2;
+  assert.deepEqual(draw(), fallback);
+  side = 1;
+  linear = false;
+  assert.deepEqual(draw(), fallback);
+  linear = true;
+  assert.deepEqual(draw(), fused);
+});
+
+test('hair widths use the active car target and restore the scaled world height even after a failed draw', async () => {
+  const { createCarLayer, carsOptions } = await import('../src/game/three/real/car-layer');
+  const { realThinWire } = await import('../src/game/three/real/thin-wires');
+  const renderer = stubRenderer([]), scene = new THREE.Scene(), camera = new THREE.PerspectiveCamera();
+  const racer = car(-4);
+  scene.add(racer);
+  scene.updateMatrixWorld(true);
+  const savedHeight = realThinWire.height.value, savedSamples = carsOptions.supersample;
+  const layer = createCarLayer(renderer);
+  let targetHeight = 0;
+  const draws: number[][] = [];
+  renderer.setRenderTarget = target => { targetHeight = target?.height ?? 0; };
+  renderer.render = object => {
+    if (object.children.includes(racer)) draws.push([targetHeight, realThinWire.height.value]);
+  };
+  try {
+    layer.setMovers([racer]);
+    realThinWire.height.value = 486;
+    carsOptions.supersample = 1;
+    layer.render(scene, camera, 3840, 2160, 0);
+    assert.equal(realThinWire.height.value, 486);
+    carsOptions.supersample = 2;
+    layer.render(scene, camera, 2560, 1441, 1);
+    assert.deepEqual(draws, [[720, 720], [1442, 1442]]);
+    assert.equal(realThinWire.height.value, 486);
+    renderer.render = () => { throw new Error('interrupted draw'); };
+    assert.throws(() => layer.render(scene, camera, 1280, 720, 2), /interrupted draw/);
+    assert.equal(realThinWire.height.value, 486);
+  } finally {
+    carsOptions.supersample = savedSamples;
+    realThinWire.height.value = savedHeight;
+    layer.dispose();
+  }
+});
 
 test('third pass: parked cars draw in a pass of their own, every race car keeps its slot (all eight racing)', async () => {
   const { createCarLayer, carsOptions } = await import('../src/game/three/real/car-layer');
@@ -187,6 +382,8 @@ test('review 1: the pixel picture compiles its car lines and finish light unchan
   draw();
   const lines = programs.get('SORA pixel-art car lines and glints')!, light = programs.get('SORA pixel-art finish light')!;
   const pixelLines = lines.fragmentShader, pixelLight = light.fragmentShader;
+  const plateClip = 'if (onPlate == 1 && (feature == 2 || carPlateRect[id - 1].z - carPlateRect[id - 1].x <= 14.))';
+  assert.ok(!pixelLines.includes(plateClip), 'Pixel keeps the full held rectangle');
   // Neither the small plate's serial nor the cabin test is in the pixel picture's text, not even as a dormant branch.
   assert.ok(!pixelLines.includes('carPartScene.z > 1.5'));
   assert.ok(!pixelLight.includes('artCarFeature(cell) != 3'));
@@ -196,6 +393,7 @@ test('review 1: the pixel picture compiles its car lines and finish light unchan
   cars.configure({ ...CAR_DEFAULTS, emitterThreshold: LINEWORK_DEFAULTS.emitterThreshold, ...LAYER_PIXEL_OPTIONS } as never);
   finish.configure({ ...FINISH_LIGHT_DEFAULTS, ...LAYER_PIXEL_OPTIONS } as never);
   assert.ok(lines.fragmentShader.includes('if (carPartScene.z > 1.5 && faceW >= 18 && faceH >= 9) {'));
+  assert.ok(lines.fragmentShader.includes(plateClip), 'a resolved plate cannot paint the bumper beside it');
   assert.ok(light.fragmentShader.includes('id > 0 && artCarKind(cell) == 1 && artCarFeature(cell) != 3'));
   assert.ok(lines.version > version, 'the program is rebuilt');
   cars.configure({ ...CAR_DEFAULTS, emitterThreshold: LINEWORK_DEFAULTS.emitterThreshold });
@@ -235,7 +433,7 @@ test('third pass: cars nose into the gaps between frontage lots and stand on the
 });
 
 test('review 8: a dawn grid\'s exhaust has a ring of its own, so a drift keeps all of its smoke', async () => {
-  const { createDrivingEffects, EXHAUST, PUFF_SLOTS } = await import('../src/game/three/driving-effects');
+  const { createDrivingEffects, EXHAUST, PUFF_SLOTS, SMOKE } = await import('../src/game/three/driving-effects');
   const { getPicture, setPicture } = await import('../src/game/three/graphics');
   const before = getPicture();
   try {
@@ -255,7 +453,8 @@ test('review 8: a dawn grid\'s exhaust has a ring of its own, so a drift keeps a
       for (let i = 0; i < births.length; i++) {
         const seed = motion[i * 4 + 3]!, young = t - births[i]! < 1.4;
         if (i < PUFF_SLOTS.smoke && seed > EXHAUST.seed) exhaustInSmoke++;
-        if (i < PUFF_SLOTS.smoke && young && seed >= 0 && seed < EXHAUST.seed) smoke++;
+        // Round 28: the real picture's smoke lies in the wake's ring, which a dry road leaves free.
+        if (young && seed < SMOKE.seed) smoke++;
         if (young && seed > EXHAUST.seed) exhaust++;
       }
       effects.dispose();
@@ -376,24 +575,23 @@ test('item 2: in the rain the real picture throws one plume per rear tyre in a r
   } finally { setPicture(before); carsOptions.plume = plumeBefore; }
 });
 
-test('item 3: an approaching figure\'s whole-texel size never jumps a level in one step; away from a change it is its level\'s', async () => {
-  const { wholeFigureCells, WHOLE_BLEND } = await import('../src/game/three/period-city/people');
-  const { SPRITE_LADDER_UNITS } = await import('../src/game/three/period-city/street-sprites');
-  const { PeriodPeople } = await import('../src/game/three/period-city/people');
+test('item 3: distant figures keep whole texels and nearby figures grow continuously as the car approaches', async () => {
+  const { PeriodPeople, wholeFigureCells, WHOLE_BLEND } = await import('../src/game/three/period-city/people');
+  const { spriteLadderLayout } = await import('../src/game/three/period-city/street-sprites');
   assert.equal(new PeriodPeople(undefined, 'ladder.png').wholeTexels, 3);
-  const levels: number[] = [...SPRITE_LADDER_UNITS];
-  let worst2 = 1, worst3 = 1, held = 0;
-  // From 40 m to 4 m a figure grows from about 4 to 40 cells: steps of 0.5% (a frame at racing speed is far more).
-  for (let cells = 3.5; cells < 46; cells *= 1.005) {
+  const levels = spriteLadderLayout(2).levels.map(level => level.cellHeight);
+  let worst2 = 1, worst3 = 1, distant = 0, held = 0;
+  // Cross every artwork boundary, including a close-up beyond the largest drawing.
+  for (let cells = 3.5; cells < 240; cells *= 1.005) {
     const a2 = wholeFigureCells(levels, cells, 0, 2), b2 = wholeFigureCells(levels, cells * 1.005, 0, 2);
     const a3 = wholeFigureCells(levels, cells, 0, 3), b3 = wholeFigureCells(levels, cells * 1.005, 0, 3);
     worst2 = Math.max(worst2, b2 / a2); worst3 = Math.max(worst3, b3 / a3);
-    if (levels.includes(a3)) held++;
+    if (cells <= 12) { distant++; if (levels.includes(a3)) held++; }
+    if (cells >= 24) assert.equal(a3, cells, 'nearby figures keep their projected height');
   }
   assert.ok(worst2 > 1.3, `whole texels 2 jump by a level (${worst2.toFixed(2)})`);
   assert.ok(worst3 < 1.06, `blended: at most ${worst3.toFixed(3)} per step`);
-  // Most of the way the figure stands at a level's size exactly (a texel to a cell).
-  assert.ok(WHOLE_BLEND <= .2 && held > 300, `${held} steps at a level's size`);
+  assert.ok(WHOLE_BLEND <= .2 && held > .8 * distant, `${held} of ${distant} distant steps at a level's size`);
 });
 
 test('item 4: in the real picture a lamp cover draws in one pass and a tyre\'s sun shadow from its coarsest level; the old pictures as before', async () => {

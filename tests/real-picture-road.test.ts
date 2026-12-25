@@ -1,12 +1,13 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import * as THREE from 'three';
-import { createFacetTexture, decorateRealAsphalt, decorateRealCover, REAL_COVERS, REAL_ROAD_DEFAULTS, realRoadOptions, updateRealGround } from '../src/game/three/real/road';
+import { createFacetTexture, decorateRealAsphalt, decorateRealCover, REAL_COVERS, REAL_ROAD_DEFAULTS, realRoadOptions, updateRealGround, updateRealRoadLamps } from '../src/game/three/real/road';
 import { createRealNoiseTexture, REAL_GROUND_GLSL, realGroundUniforms, shareRealGroundUniforms } from '../src/game/three/real/road-glsl';
+import { TyreWater } from '../src/game/three/real/tyre-water';
 import { configureReal, realOptionDefaults } from '../src/game/three/real/options';
 import { StreetPoolField } from '../src/game/three/street-pools';
 import { realGlossFragment, realSsrOn } from '../src/game/three/real/gloss';
-import { realGroundSlope } from '../src/game/three/real/ground-detail';
+import { realGroundSlope, realSoakedTailSetting } from '../src/game/three/real/ground-detail';
 import { useRealLight } from '../src/game/three/real/frame';
 import { decorateRoadFinish } from '../src/game/three/road-finish';
 import { decorateKerb, pavingUniforms } from '../src/game/three/paving-joints';
@@ -30,10 +31,18 @@ test('the real asphalt composes after the road finish and hands its gloss to PIP
   finish.setEnabled(false);
   const before = material.customProgramCacheKey();
   decorateRealAsphalt(material);
+  assert.equal(realGroundUniforms.soraRealMotion.value, REAL_ROAD_DEFAULTS.motion, 'initial shutter before any live adjustment');
+  assert.equal(realSoakedTailSetting.x, REAL_ROAD_DEFAULTS.soakedTail, 'initial reflection strength before any live adjustment');
   assert.notEqual(material.customProgramCacheKey(), before);
-  assert.ok(material.customProgramCacheKey().endsWith(':sora-real-asphalt-v1'));
+  assert.ok(material.customProgramCacheKey().endsWith(':sora-real-asphalt-v3'));
   const shader = program(); material.onBeforeCompile(shader, renderer);
   const f = shader.fragmentShader, v = shader.vertexShader;
+  assert.equal(count(f, 'soraRealBasin(sW.xz, sFoot)'), 1, 'reuse the standing water sample for lamp streaks');
+  assert.match(f, /soraFilmContinuity\(sBasin\)/);
+  const facets = f.indexOf('soraLightFacets(sW.xz, sFoot, max(sDepth, sPool))');
+  const exposure = f.indexOf('soraRealGroundGloss *= 1. - .135 * sExposed');
+  assert.ok(facets > 0 && exposure > facets);
+  assert.ok(exposure < f.indexOf('sSlope += soraRealWaterSlope('), 'the lighting and traced reflection see the same film');
   for (const chunk of ['map_fragment', 'normal_fragment_maps', 'roughnessmap_fragment', 'lights_physical_fragment', 'lights_fragment_begin',
     'lights_fragment_end', 'opaque_fragment', 'dithering_fragment']) assert.equal(count(f, `#include <${chunk}>`), 1, chunk);
   // decorateRealGloss is a no-op outside the real picture (as here); applied to this source it writes the gloss after
@@ -57,6 +66,27 @@ test('the real asphalt composes after the road finish and hands its gloss to PIP
   assert.ok(f.indexOf('soraRealGroundGloss = (1. - sRough)') < f.indexOf('sSlope += soraRealWaterSlope(sRings, sPockets, sW.xz, sFoot, soraRealGroundGloss);'));
 });
 
+test('the asphalt reads live tyre tracks across shader rebuilds and keeps separate races isolated', () => {
+  const road = new THREE.MeshStandardMaterial(), other = new THREE.MeshStandardMaterial();
+  const water = new TyreWater();
+  decorateRealAsphalt(road, water);
+  decorateRealAsphalt(other);
+  const first = program(), rebuilt = program(), separate = program();
+  road.onBeforeCompile(first, renderer);
+  road.onBeforeCompile(rebuilt, renderer);
+  other.onBeforeCompile(separate, renderer);
+  for (const [name, uniform] of Object.entries(water.uniforms)) {
+    assert.equal(first.uniforms[name], uniform, name);
+    assert.equal(rebuilt.uniforms[name], uniform, name);
+    assert.notEqual(separate.uniforms[name], uniform, name);
+  }
+  const f = rebuilt.fragmentShader;
+  const wake = f.indexOf('sWake = tyreWater(');
+  const depth = f.search(/sDepth\s*=[^;]*sWake\.x/);
+  const gloss = f.indexOf('soraRealGroundGloss = (1. - sRough)');
+  assert.ok(wake >= 0 && wake < depth && depth < gloss, 'a passing tyre changes the film before reflections read its gloss');
+});
+
 test('ground covers wet only what faces up and keep their own film roughness', () => {
   // As infrastructure.ts composes it: decorateKerb's joints, then the real cover.
   const material = new THREE.MeshStandardMaterial({ map: new THREE.Texture() });
@@ -76,6 +106,67 @@ test('ground covers wet only what faces up and keep their own film roughness', (
     assert.ok(cover.wet < cover.dry, `${cover.key}: a film is smoother than the dry surface`);
     assert.ok(cover.darken > 0 && cover.darken < 1);
   }
+});
+
+test('wet street glints follow visible lamps and shop colours and reset across cuts', () => {
+  const material = new THREE.MeshStandardMaterial();
+  decorateRealAsphalt(material);
+  const shader = program(); material.onBeforeCompile(shader, renderer);
+  const u = shader.uniforms;
+  const camera = new THREE.PerspectiveCamera();
+  camera.position.set(6, 2, 5);
+  const lamps = [{ lens: new THREE.Vector3(6, 8, 10) }, { lens: new THREE.Vector3(9, 8, 1) }];
+  const fixture = { colour: new THREE.Color(1, .6, .1), intensity: 420 };
+  const shop = new THREE.SpotLight(new THREE.Color(.2, .3, 1), 120);
+  shop.position.set(10, 3, -7);
+  const update = () => updateRealRoadLamps(camera, lamps, fixture, [shop]);
+  updateRealGround(1, 0, 0);
+  update();
+  assert.equal(u.soraLampCount.value, 1, 'only the lamp ahead of the eye');
+  assert.deepEqual(u.soraLampDirections.value[0].toArray(), [.6, -.8, 6, .2], 'horizontal bearing, lens height and inverse range');
+  assert.equal(u.soraShopCount.value, 1);
+  const colour = u.soraShopScatter.value[0] as THREE.Color;
+  assert.ok(colour.b > 0 && Math.abs(colour.r / colour.b - .2) < 1e-6);
+  configureReal('road', { strokes: -1 });
+  assert.equal(u.soraRoadStrokes.value, 0, 'the pigment wash can be removed independently');
+  assert.equal(u.soraLampCount.value, 1);
+  configureReal('road', { strokes: REAL_ROAD_DEFAULTS.strokes, lampScatter: 0 });
+  update();
+  assert.equal(u.soraRoadStrokes.value, 1);
+  assert.equal(u.soraLampCount.value + u.soraShopCount.value, 0, 'disabled scatter clears both light lists');
+  configureReal('road', { lampScatter: REAL_ROAD_DEFAULTS.lampScatter });
+  update();
+  camera.rotation.y = Math.PI;
+  update();
+  assert.equal(u.soraShopCount.value, 0);
+  assert.equal(colour.b, 0, 'cleared the earlier shop');
+  assert.deepEqual(u.soraLampDirections.value[0].toArray(), [0, 1, 6, .2]);
+  updateRealGround(0, 0, 0);
+  update();
+  assert.equal(u.soraLampCount.value, 0);
+  assert.ok(u.soraLampDirections.value.every((dir: THREE.Vector4) => dir.lengthSq() === 0), 'a dry scene keeps no old slots');
+  material.dispose();
+});
+
+test('dry sunrise catches the dim lamp lenses without enabling water, and clears at noon', () => {
+  const material = new THREE.MeshStandardMaterial();
+  decorateRealAsphalt(material);
+  const shader = program();
+  material.onBeforeCompile(shader, renderer);
+  const u = shader.uniforms, camera = new THREE.PerspectiveCamera();
+  const fixture = { colour: new THREE.Color(1, .6, .1), intensity: 0, lens: 109 };
+  const update = () => updateRealRoadLamps(camera, [{ lens: new THREE.Vector3(-4, 6, -22) }], fixture, []);
+  updateRealGround(0, 0, 0);
+  update();
+  assert.equal(u.soraLampCount.value, 1);
+  assert.ok(u.soraLampScatter.value.r > 0 && u.soraLampScatter.value.r < 1);
+  assert.equal(realGroundUniforms.soraRealWet.value, 0);
+  fixture.lens = 0;
+  update();
+  assert.equal(u.soraLampCount.value, 0);
+  assert.equal(u.soraLampScatter.value.r, 0);
+  assert.equal(u.soraRoadSunrise.value, 0);
+  material.dispose();
 });
 
 test('the ground uniforms follow the game and the live options, clamped', () => {
@@ -219,11 +310,11 @@ test('road paint returns the lights toward the eye (glass beads) and keeps a sky
 test('a real course makes no lane-ribbon materials, so none stays registered with the street pools', () => {
   // The teardown finds a course's materials through the road; paint and yellow exist only with their ribbons.
   const world = readFileSync('src/game/three/world.ts', 'utf8');
-  const legacy = world.indexOf("if (!isRealPicture()) {\n      const paint = new THREE.MeshStandardMaterial({ color: '#d7cebe', roughness: 0.89 });");
+  const legacy = world.indexOf("if (!isRealPicture()) {\n      const stripes =");
   assert.ok(legacy > 0, 'paint made inside the legacy-ribbon branch');
-  assert.equal(count(world, "new THREE.MeshStandardMaterial({ color: '#d7cebe'"), 1);
-  assert.equal(count(world, "new THREE.MeshStandardMaterial({ color: '#c2a368'"), 1);
-  assert.ok(world.indexOf("for (const material of [paint, yellow]) { this.vehicleAmbient.decorate(material); this.streetPools.decorate(material); }") > legacy);
+  const material = world.indexOf("new THREE.MeshStandardMaterial({ color: colour === 'white' ? '#d7cebe' : '#c2a368'");
+  assert.ok(material > legacy && world.indexOf('if (!stripes[colour].length) continue;', legacy) < material);
+  assert.ok(world.indexOf('this.streetPools.decorate(paint);', material) > material);
   assert.ok(!world.includes('[ground, shoulder, paint, yellow]'));
 });
 
@@ -237,11 +328,11 @@ test('the road never sets PIPELINE\'s realSsrOn: the local cube capture keeps it
 
 test('the wet asphalt sparkles and its film breaks into dashes at the pixel\'s own scale, with small sparse rings', () => {
   // The stones: a stationary white-noise mask, one cell in four, mipmapped and anisotropy filtered (a pixel reads the
-  // share in its own footprint), no lattice of its own. Round 27, fourth pass: the stones are the red channel of an RG
-  // texture (the green holds the period lettering, so the shader stays inside its 16 texture units).
-  const facets = createFacetTexture(), rg = facets.image.data as Uint8Array, size = facets.image.width;
-  const data = rg.filter((_, i) => i % 2 === 0);
-  assert.equal(size, 512); assert.equal(facets.format, THREE.RGFormat); assert.equal(facets.generateMipmaps, true);
+  // share in its own footprint), no lattice of its own. The other channels are glyphs, pigment and warmth.
+  const facets = createFacetTexture(), rgba = facets.image.data as Uint8Array, size = facets.image.width;
+  const data = rgba.filter((_, i) => i % 4 === 0);
+  assert.equal(size, 512); assert.equal(facets.format, THREE.RGBAFormat); assert.equal(facets.generateMipmaps, true);
+  assert.deepEqual([...rgba.slice(1, 4)], [0, 51, 128], 'blank lettering and neutral pigment while the painting loads');
   assert.equal(facets.minFilter, THREE.LinearMipmapLinearFilter); assert.ok(facets.anisotropy >= 8);
   let on = 0, along = 0, across = 0;
   for (let y = 0; y < size; y++) for (let x = 0; x < size; x++) {
@@ -252,7 +343,7 @@ test('the wet asphalt sparkles and its film breaks into dashes at the pixel\'s o
   assert.ok(Math.abs(share - .25) < .01, `share ${share}`);
   // Neighbours independent: the joint share of two stones side by side is the share squared.
   for (const pair of [along, across]) assert.ok(Math.abs(pair / (size * size) - share * share) < .006, `pair ${pair / (size * size)}`);
-  assert.deepEqual([...rg.slice(0, 128)], [...(createFacetTexture().image.data as Uint8Array).slice(0, 128)], 'the same stones every build');
+  assert.deepEqual([...rgba.slice(0, 128)], [...(createFacetTexture().image.data as Uint8Array).slice(0, 128)], 'the same stones every build');
 
   const material = new THREE.MeshStandardMaterial({ map: new THREE.Texture() });
   decorateRoadFinish(material).setEnabled(false);
@@ -311,7 +402,8 @@ test('a world keeps its picture family: its road and rails are built once for it
   const use = world.slice(world.indexOf('  private useRoadPicture(real: boolean): void {'), at);
   assert.ok(use.includes('this.roadFinish.setEnabled(!real);'));
   // The real road decorated as before: the finish (off) under the wet asphalt.
-  assert.ok(use.indexOf('decorateRoadFinish(road).setEnabled(false);') < use.indexOf('decorateRealAsphalt(road);'));
+  const finish = use.indexOf('decorateRoadFinish(road).setEnabled(false);');
+  assert.ok(finish >= 0 && finish < use.indexOf('decorateRealAsphalt(road, this.tyreWater);'));
   // The rails are finished where the course builds them (bounce light, zinc in the real picture, pools).
   for (const step of ["decorateWorldGi(material, { fill: .6, shops: .35, wrap: .55, floor: .1, key: 'rail-v6' })",
     'if (isRealPicture()) for (const material of [railMaterial, this.railBeam]) decorateRealRail(material);',
@@ -349,6 +441,65 @@ test('a damp road keeps a few wet patches, not a mirror; a soaked one films ever
   assert.equal(share(.85), 1, 'Tokyo\'s damp default films everywhere');
 });
 
+test('runoff gathers on the crown side of each wheel path and deep water submerges both shoulders', () => {
+  const material = new THREE.MeshStandardMaterial();
+  decorateRealAsphalt(material);
+  const shader = program(); material.onBeforeCompile(shader, renderer);
+  const f = shader.fragmentShader;
+  // Probe a resolved rut in a downpour, with no local grain variation.
+  const slope = /sBankSlope = ([\d.]+) \* sRutQ \* sRut \* sign\(sAcross - sLane\)/.exec(f);
+  const lift = /sDrain = sRelief \+ ([\d.]+) \* sBankSlope \+ ([\d.]+) \* max\(sBankSlope, 0\.\)/.exec(f);
+  const limit = /sLowRest -= max\((-?[\d.]+), sDrain\) \* sSoaked/.exec(f);
+  const shoulder = /sPool = smoothstep\(sLevel - sBank, sLevel \+ sBank \+ ([\d.]+) \* sSoaked, sLow\)/.exec(f);
+  assert.ok(slope && lift && limit && shoulder);
+  const pooled = (q: number, wheel: number, depth: number) => {
+    const grade = Number(slope[1]) * q * Math.exp(-q * q) * wheel;
+    const drain = Number(lift[1]) * grade + Number(lift[2]) * Math.max(grade, 0);
+    return THREE.MathUtils.smoothstep(depth - Math.max(Number(limit[1]), drain), -.015, .015 + Number(shoulder[1]));
+  };
+  for (const wheel of [-1, 1]) {
+    const lip = Math.SQRT1_2 * wheel;
+    assert.ok(pooled(-lip, wheel, .04) > .75);
+    assert.ok(pooled(lip, wheel, .04) < .1);
+    assert.equal(pooled(lip, wheel, .2), 1);
+    assert.equal(pooled(-lip, wheel, -.1), 0);
+  }
+  assert.equal(count(f, 'soraRGNoiseTex(sInkUV / vec2(.29, .23)'), 1, 'the paint and wet stone share their texture');
+  assert.ok(f.includes('float sScour = sSoaked * smoothstep('), 'dry sunrise lamps keep their original spread');
+  material.dispose();
+});
+
+test('wet city repairs and their tar seams break the same film for lamps and reflections', t => {
+  const material = new THREE.MeshStandardMaterial();
+  t.after(() => material.dispose());
+  decorateRealAsphalt(material);
+  const shader = program(); material.onBeforeCompile(shader, renderer);
+  const f = shader.fragmentShader;
+  const start = f.indexOf('float sGlaze =');
+  const end = f.indexOf('float sFilmRough =');
+  assert.ok(start > f.indexOf('sTar = max(sTar, sURim)') && end > start);
+  const film = f.slice(start, end);
+  assert.doesNotMatch(film, /(?:texture|texelFetch|soraRGNoise)\w*\s*\(/);
+  assert.match(film, /soraArcadeNight \+ soraWetStreet.*sSoaked \* \(1\. - sPool\)/);
+  assert.match(film, /sDepth = clamp\(sDepth \+ sGlaze \* sFill, 0\., 1\.\)/);
+  for (const use of ['sRough = mix(mix(sDry, sFilmRough', 'soraLightFacets(sW.xz, sFoot, max(sDepth, sPool))',
+    'sMirror = max(sDepth, sPool)']) assert.ok(f.indexOf(use) > end, use);
+
+  // Compare the full range of the wash with a wheel path and a distant
+  // pixel. The sealed edge stays below the standing-water gloss band.
+  const contrast = /sContrast = ([\d.]+) \* \(1\. - ([\d.]+) \* sRut\) \* \(1\. - smoothstep\(([\d.]+), ([\d.]+), sShutter\)\)/.exec(film);
+  const seam = /sFill = mix\(sVariation \+ sRepair, ([\d.]+) - sDepth, sTar\)/.exec(film);
+  const rough = /mix\(([\d.]+), ([\d.]+), sDepth\)/.exec(f);
+  assert.ok(contrast && seam && rough);
+  const [, amount, polish, near, far] = contrast.map(Number);
+  const spread = (rut: number, shutter: number) => amount * (1 - polish * rut) * (1 - THREE.MathUtils.smoothstep(shutter, near, far));
+  const gloss = (depth: number) => 1 - THREE.MathUtils.lerp(Number(rough[1]), Number(rough[2]), depth);
+  assert.ok(gloss(.5 + spread(0,.02)) - gloss(.5 - spread(0,.02)) > .06);
+  assert.ok(spread(1,.02) < .5 * spread(0,.02));
+  assert.equal(spread(0,1), 0);
+  assert.ok(gloss(Number(seam[1])) > .9 && gloss(Number(seam[1])) < .97);
+});
+
 test('wet asphalt is near black under its film, the paint far less so; heavy rain rings it densely; tops glint', () => {
   // The diffuse under a complete film: wet asphalt keeps a small share of its albedo, the paint most of its own.
   const material = new THREE.MeshStandardMaterial({ map: new THREE.Texture() });
@@ -373,7 +524,7 @@ test('wet asphalt is near black under its film, the paint far less so; heavy rai
   assert.ok(REAL_GROUND_GLSL.includes('float wide = sqrt(width * width + along / 6.);'));
   assert.ok(REAL_GROUND_GLSL.includes('* width * width / (wide * wide * wide);'));
   assert.ok(REAL_GROUND_GLSL.includes('vec3 soraRealRipples(vec2 xz, float footprint) { return soraRealRipples(xz, footprint, vec2(footprint, 0.), vec2(0., footprint)); }'));
-  assert.ok(f.includes('sRings = soraRealRipples(sW.xz, sFoot, sFx2, sFz2, sCrest);') && f.includes('vec2 sFx2 = dFdx(sW.xz), sFz2 = dFdy(sW.xz);'));
+  assert.ok(f.includes('sRings = soraRealRipples(sW.xz, sFoot, sFx2, sFz2, sCrest);') && f.includes('vec2 sFx2 = sStepX.xz, sFz2 = sStepY.xz;'));
   // The ridges' share of the pixel comes back with the slope (all of a ridge wider than the pixel, its width otherwise).
   assert.ok(REAL_GROUND_GLSL.includes('vec3 soraRealRipples(vec2 xz, float footprint, vec2 fx, vec2 fz, out float crest) {'));
   assert.ok(REAL_GROUND_GLSL.includes('return r > 1e-5 ? vec3(n * dh, crest * width / wide) : vec3(0.);'));
@@ -391,7 +542,7 @@ test('wet asphalt is near black under its film, the paint far less so; heavy rai
   // Glints: two draws of the stones (the sparkle's, and one turned 48 degrees at 1.37 times the size) meet in 1 of 16
   // close-up cells; a pixel's share over its mean, less one, over 15: 1 on a tilted top close up, 0 once averaged.
   const facets = createFacetTexture(), data = facets.image.data as Uint8Array, size = facets.image.width;
-  const at = (u: number, v: number) => data[2 * ((((Math.floor(v) % size) + size) % size) * size + (((Math.floor(u) % size) + size) % size))]! > 0 ? 1 : 0;
+  const at = (u: number, v: number) => data[4 * ((((Math.floor(v) % size) + size) % size) * size + (((Math.floor(u) % size) + size) % size))]! > 0 ? 1 : 0;
   let both = 0, samples = 0;
   for (let i = 0; i < 200000; i++) {
     const x = (i * 0.6180339887 % 1) * 40, z = (i * 0.7548776662 % 1) * 40, k = 1 / (512 * .007);

@@ -193,7 +193,7 @@ test('course lamp weights stay continuous across the 4940 m Irohazaka stream bou
   for (const id of new Set([...before.keys(), ...after.keys()])) assert.ok(Math.abs((before.get(id) ?? 0) - (after.get(id) ?? 0)) < .001);
   const world = await source('game/three/world.ts');
   assert.match(world, /giLampPicks\.select\(this\.giLampHeads, reference/);
-  assert.match(world, /giLampHeads = this\.periodCity\.active \? courseGiLampHeads\(course, p => poseAt\(course, p\)\)/);
+  assert.match(world, /giLampHeads = this\.periodCity\.active \? courseGiLampHeads\(course, p => poseAt\(course, p\), this\.lampStation, posts\)/);
 });
 
 test('gather programs share one texture revision per change and skip daylight uploads', () => {

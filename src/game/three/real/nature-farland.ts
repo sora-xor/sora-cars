@@ -1,6 +1,10 @@
 import * as THREE from 'three';
 import { isRealPicture } from '../graphics';
+import { realLight } from './light-state';
+import { STANDS_GLSL, woodlandUniforms } from './nature-stands';
+import { addSurveyTreelines } from './nature-survey';
 import { realOptions } from './options';
+import { RANGE_CANOPY_GLSL, realCanopyTile, realTerrainUniforms } from './nature-terrain';
 
 /**
  * The far ridges in autumn (round 27, NATURE; coordinator pass 2 item 4). period-city/far-land.ts colours its wooded
@@ -37,6 +41,28 @@ let routeAutumn = 0;
 export const FAR_CANOPY_ANCHOR = 'vec3 leaves = tone * (value / own) *';
 /** The anchor in far-land.ts's fragment shader: its ridge colour, once lit and mottled. */
 export const FAR_RIDGE_ANCHOR = 'vec3 ridge = mix(farRidgeAway, farRidgeToward, vSunward) * farRidge.w * light;';
+/** The forest seen below the road, before its lighting, distance haze and snow. */
+export const FAR_SLOPE_ANCHOR = 'vec3 land = ground * landTint';
+const FAR_SLOPE_GLSL = /* glsl */ `
+        // Project along the ground with an oblique component for steep
+        // banks. Crowns stay put as the camera moves over the valley.
+        float foliage = natureRangeContrast(canopyFace, canopyDx, canopyDy);
+        // The survey stores the downhill gradient in world XZ. Carry the
+        // same key as the trees across gullies and ridges. Open fields and
+        // the snow face above the forest retain their own lighting.
+        vec3 slopeNormal = normalize(vec3(vSlope.x, 1., vSlope.y));
+        float facing = dot(slopeNormal, natureRangeKey);
+        float aspect = smoothstep(-.26, .54, facing + .17 * foliage);
+        float clear = (1. - .79 * natureRangeCloud) * smoothstep(.04, .47, length(vSlope));
+        vec3 flank = mix(vec3(.64, .77, .86), vec3(1.47, 1.26, 1.04), aspect);
+        ground *= (1. + .78 * foliage * vWood) * mix(vec3(1.), flank, vWood * clear);
+        // Down in the valley only the tops of the crowns catch the low sun. Grade the reflected
+        // light towards skylight in the shade, keeping each stand's own colour on its lit face.
+        float forest = clamp(natureFarAutumn * 1.62, 0., 1.) * vWood;
+        float value = dot(ground, vec3(.2126, .7152, .0722));
+        vec3 skylight = (value + .024) * vec3(.054, .085, .145);
+        ground = mix(ground, ground * vec3(.22, .16, .13) + skylight, forest);
+        `;
 
 export const FAR_AUTUMN_GLSL = /* glsl */ `
           if (natureFarAutumn > 0.) {
@@ -47,9 +73,63 @@ export const FAR_AUTUMN_GLSL = /* glsl */ `
             float natureLum = dot(ridge, vec3(.2126, .7152, .0722));
             vec3 natureLit = natureTurned * (natureLum * 1.35 / dot(natureTurned, vec3(.2126, .7152, .0722)));
             ridge = mix(ridge, natureLit, natureFarAutumn * smoothstep(.5 - natureFarAutumn * .3, .62 - natureFarAutumn * .3, natureStand));
+            ridge = mix(ridge, natureLum * vec3(.33, .36, .44), natureFarAutumn);
           }`;
 
 const decorated = new WeakSet<THREE.ShaderMaterial>();
+
+// Apply the side view of a crown to slopes facing the valley. The original
+// plan's vWood fades out by 3500 m, so carry the survey's full forest mask
+// separately. Roofs, park clearings and the summit stay in their own light.
+const SURVEY_WOODS = /* glsl */ `
+        float canopyRange = length(vWorld - cameraPosition);
+        // The low resolution survey can give the top of a convex hill
+        // almost no gradient. Its visible face still carries a full grove.
+        vec3 normal = abs(cross(faceDx,faceDy));
+        float pitch = length(normal.xz) / max(.000001,normal.y);
+        float rise = max(smoothstep(.012,.17,length(vSlope)), .58 * smoothstep(.025,.14,pitch));
+        float coverage = rise * smoothstep(.12,.74,vStandWood);
+        coverage *= smoothstep(115.,430.,canopyRange) * (1. - smoothstep(8200.,15100.,canopyRange));
+        // Protect the small light sources along the valley floor.
+        coverage *= 1. - smoothstep(.28,.51,max(result.r,result.b));
+        if (coverage > .001) {
+          vec4 site = forestSite(vWorld);
+          // The forest thins on exposed shoulders. The last low stands
+          // survive in sheltered folds below the first snow. Keep the
+          // upper rock and summit free of the crown layer.
+          float altitude = vWorld.y + 85. * foliage + 174. * (site.b - .5);
+          float treeline = 1. - smoothstep(1750.,2060.,altitude);
+          if (treeline > .001) {
+            // On broad shelves the side projection collapses to a single
+            // scanline. Blend back into the plan view before this happens.
+            // Blend the true face normal toward the survey normal so
+            // individual triangles do not have their own tree colour.
+            vec3 weights = mix(abs(slopeNormal),normal / max(1.e-8,length(normal)),.4);
+            weights *= weights;
+            // Favour the upright tree elevations on sloping ground.
+            // Gravity keeps trunks vertical even on a steep escarpment.
+            weights.y *= 1. - .91 * rise;
+            weights /= max(1.e-12,dot(weights,vec3(1.)));
+            vec2 shift = forestShift(site);
+            vec3 crowns = weights.y * forestSample(vWorld.xz+shift,faceDx.xz,faceDy.xz)
+              + weights.z * forestSample(vWorld.xy+shift,faceDx.xy,faceDy.xy)
+              + weights.x * forestSample(vWorld.zy+shift,faceDx.zy,faceDy.zy);
+            float turn = clamp(natureFarAutumn * 1.62,0.,1.);
+            float stand = farNoise(canopyFace / 124. + foliage * .41);
+            vec3 mass = forestLight(result, crowns, mix(forestKey.x,forestKey.z,weights.x),
+              aspect, turn, stand, canopyRange, 1. - rise,site,vWorld);
+            result = mix(result, mass, coverage * treeline);
+          }
+          if (treeline < .999) {
+            float level = dot(result,vec3(.2126,.7152,.0722));
+            float stone = farNoise(canopyFace / 67. + site.rg * 1.7);
+            vec3 shoulder = level * vec3(.80,.87,.98) * (.79 + .33 * site.b + .14 * stone);
+            vec3 high = mix(shoulder, min(hazeColour,vec3(.39)), .055 + .08 * forestRain);
+            float rock = (1. - treeline) * (1. - smoothstep(2140.,2340.,vWorld.y));
+            result = mix(result,high,coverage * rock * .63);
+          }
+        }
+        `;
 
 /** The route's autumn share (1 on the momiji routes), as the world last set it: the street trees turn by it too. */
 export function realRouteAutumn(): number { return routeAutumn; }
@@ -72,15 +152,41 @@ export function decorateRealFarAutumn(root: THREE.Object3D, autumn: number): num
   let count = 0;
   root.traverse(object => {
     const material = (object as THREE.Mesh).material;
-    if (!(material instanceof THREE.ShaderMaterial) || decorated.has(material) || !material.uniforms.farRidgeAway) return;
+    if (!(material instanceof THREE.ShaderMaterial) || !material.uniforms.farRidgeAway) return;
     if (!material.fragmentShader.includes(FAR_RIDGE_ANCHOR) || !material.fragmentShader.includes('uniform vec3 landTint;')) return;
+    if (decorated.has(material)) {
+      material.uniforms.natureRangeMap!.value = realCanopyTile(autumn > .5);
+      return;
+    }
     decorated.add(material);
-    Object.assign(material.uniforms, farAutumnUniforms);
+    Object.assign(material.uniforms, farAutumnUniforms, woodlandUniforms(), {
+      natureRangeMap: { value: realCanopyTile(autumn > .5) },
+      natureCanopyRelief: realTerrainUniforms.natureCanopyRelief,
+      natureRangeKey: { value: realLight.key.direction },
+      natureRangeCloud: { get value() { return realLight.cloud; } },
+    });
+    material.vertexShader = material.vertexShader
+      .replace('varying float vWood;', 'varying float vWood, vStandWood;')
+      .replace('vWood = landWood', 'vStandWood = landWood; vWood = landWood');
     // The uniforms ahead of far-land.ts's own functions (its canopy reads the cedar's share).
     material.fragmentShader = material.fragmentShader
-      .replace('uniform vec3 landTint;', 'uniform float natureFarAutumn;\nuniform float natureFarCedar;\nuniform float natureFarBroad;\nuniform vec3 landTint;')
+      .replace('uniform vec3 landTint;', `${RANGE_CANOPY_GLSL}
+${STANDS_GLSL}
+varying float vStandWood;
+uniform vec3 natureRangeKey;
+uniform float natureRangeCloud;
+uniform float natureFarAutumn;\nuniform float natureFarCedar;\nuniform float natureFarBroad;\nuniform vec3 landTint;`)
+      .replace('void main() {', `void main() {
+        vec3 faceDx = dFdx(vWorld), faceDy = dFdy(vWorld);
+        vec2 canopyFace = vWorld.xz + vWorld.y * vec2(.28, -.61);
+        vec2 canopyDx = dFdx(canopyFace), canopyDy = dFdy(canopyFace);`)
       .replace(FAR_CANOPY_ANCHOR, `${FAR_CANOPY_ANCHOR} (conifer ? natureFarCedar : natureFarBroad) *`)
-      .replace(FAR_RIDGE_ANCHOR, `${FAR_RIDGE_ANCHOR}\n${FAR_AUTUMN_GLSL}`);
+      .replace('return mix(shade, leaves, inside);', `return mix(shade, leaves, mix(inside, .34 + .64 * clump, natureFarAutumn));`)
+      .replace(FAR_SLOPE_ANCHOR, FAR_SLOPE_GLSL + FAR_SLOPE_ANCHOR)
+      .replace(FAR_RIDGE_ANCHOR, `${FAR_RIDGE_ANCHOR}\n${FAR_AUTUMN_GLSL}
+          ridge *= (1. + foliage * .61) * mix(vec3(1.), flank, clear * .73);`)
+      .replace(/if \(vNantai.x > 0\.\) result|gl_FragColor = vec4\(result, 1\.\);/, SURVEY_WOODS + '$&');
+    if (object instanceof THREE.Mesh && material.defines.WOODED_RANGE) addSurveyTreelines(object.geometry, object, material);
     material.needsUpdate = true;
     count++;
   });

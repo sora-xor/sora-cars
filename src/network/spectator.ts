@@ -1,11 +1,9 @@
-import { ed25519 } from '@noble/curves/ed25519';
-import { checkpointSigningFrame } from '../chain/certificates';
 import type { RaceReplayV1 } from '@iroha/iroha-js/race';
-import type { SignedGameCheckpointV1 } from '@iroha/iroha-js/game';
-import { BATCH_TICKS, RacePeerSession, unhex } from './session';
+import type { GameCheckpointV1, SignedGameCheckpointV1 } from '@iroha/iroha-js/game';
+import { BATCH_TICKS, RacePeerSession } from './session';
 import type { RaceScope, PeerMessage, ProtocolEvent } from './session';
 import { simulateNativeReplay } from './controller';
-import { stateRoot, checkpointTranscriptRoot } from '../chain/races';
+import { stateRoot } from '../chain/races';
 import { copyRace, createRace, stepRaceBatch, raceFinished } from '../game/engine';
 import { gameTrack } from '../chain/races';
 import type { RaceState } from '../game/engine';
@@ -28,7 +26,6 @@ export class RaceSpectator {
   #candidate: RaceState | null = null;
   #socket: WebSocket | null = null;
   #failed = false;
-  #activeSlots: readonly number[];
   #appearances: ClubAppearance[];
   #appearanceSignatures = new Map<number, string>();
   /** Each racer's announced car (car-builds.ts); null until their packet arrives. */
@@ -38,28 +35,25 @@ export class RaceSpectator {
    * it rounds before another's (their sockets are separate), and the session keeps only the next round's. They wait
    * here, unverified and bounded, until the certified frontier reaches them; dropping one stalled the feed for good. */
   #ahead: unknown[] = [];
-  constructor(scope: RaceScope, resume?: { replay: RaceReplayV1; checkpoint: SignedGameCheckpointV1; activeSlots: readonly number[] }) {
+  constructor(scope: RaceScope, resume?: { replay: RaceReplayV1; checkpoint: SignedGameCheckpointV1; pqSignatures: readonly string[]; activeSlots: readonly number[] }) {
     this.#scope = structuredClone(scope);
     this.#appearances = scope.participants.map(() => emptyAppearance());
     this.#builds = scope.participants.map(() => null);
-    this.#activeSlots = resume?.activeSlots ?? scope.participants.map(p => p.slot);
     this.#state = resume ? simulateNativeReplay(resume.replay) : createRace(gameTrack(scope.track), scope.participants.length);
-    if (resume) this.#verifySnapshot(resume.replay, resume.checkpoint);
-    this.#session = new RacePeerSession(scope, -1, null, resume);
+    // Session verification binds both signature vectors to the exact replay
+    // transcript and scope. Independently reproduce its physical state here.
+    this.#session = new RacePeerSession(scope, -1, null, null, resume);
+    if (resume && (resume.checkpoint.checkpoint.state_root !== stateRoot(scope, this.#state) || resume.checkpoint.checkpoint.terminal !== raceFinished(this.#state))) throw new Error('Spectator snapshot does not match the deterministic replay.');
     this.#session.onEvent = event => this.#event(event);
     if (!resume) this.#session.anchor(stateRoot(scope, this.#state));
   }
-  #verifySnapshot(replay: RaceReplayV1, signed: SignedGameCheckpointV1): void {
-    const cp = signed.checkpoint, scope = this.#scope;
-    if (cp.session_id !== scope.raceId || String(cp.epoch) !== String(scope.epoch) || cp.scope.manifest !== scope.activeScope.manifest || cp.scope.admission !== scope.activeScope.admission || cp.tick !== replay.frames.length || cp.transcript_root !== checkpointTranscriptRoot(scope, replay) || cp.state_root !== stateRoot(scope, this.#state) || cp.terminal !== raceFinished(this.#state) || signed.signatures.length !== this.#activeSlots.length) throw new Error('Spectator snapshot does not match the authenticated game scope or deterministic replay.');
-    const bytes = checkpointSigningFrame(scope.networkId, cp);
-    signed.signatures.forEach((signature, index) => {
-      if (signature.slot !== this.#activeSlots[index] || !/^[0-9A-F]{128}$/.test(signature.signature) || !ed25519.verify(unhex(signature.signature.toLowerCase()), bytes, unhex(scope.participants[signature.slot]!.inputKeyHex), { zip215: false })) throw new Error('Spectator checkpoint lacks a valid signature from every active racer.');
-    });
-  }
+  pqSignaturesFor(checkpoint: GameCheckpointV1): string[] { return this.#session.pqSignaturesFor(checkpoint); }
   #event(event: ProtocolEvent): void {
     if (this.#failed) return;
-    if (event.type === 'anchored') this.onStatus('Initial state independently verified against every active racer signature.');
+    if (event.type === 'anchored') {
+      this.onStatus('Initial state independently verified against every original racer signature.');
+      this.onCheckpoint(event.checkpoint);
+    }
     else if (event.type === 'inputs') {
       this.#candidate = copyRace(this.#state);
       stepRaceBatch(this.#candidate, Array.from({ length: 6 }, (_, tick) => event.controls.map(row => row[tick]!)));

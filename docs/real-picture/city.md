@@ -1,10 +1,71 @@
 # The real picture: the city (round 26, CITY)
 
-The real picture (`?picture=real`) draws the period city's buildings as photographed materials: the same lots, shops,
-signs, lanterns, SORA banners and emblems as the pixel picture (layout, typology and trades are untouched), drawn with
-real surfaces, rooms behind the windows, photographed shop interiors behind plate glass, and signs that emit by kind.
-The pixel and clean pictures are unchanged: every change below is behind `isRealPicture()` or inside
-`src/game/three/real/`, and the real picture's materials are only built in a real-picture page.
+The Real picture (`?picture=real`) shares the period city's lots, trades and sign atlas with
+Pixel and Clean. Lit rooms, glass, photographed shop interiors and fittings give each frontage
+its own appearance. Pixel and Clean keep their existing geometry.
+
+Real uses two independent options when building a course. Both default to 1.
+`city.tradeSigns` matches signs, directory names and window neon to individual shop tenants.
+`city.raceSigns` lets sponsors rent space on existing shop signs and painted walls. Setting it to
+zero leaves those spaces to the local businesses. Race barriers and festival lanterns keep their
+own branding. Bowed awnings are part of the building, so switching off `city.streetKit` keeps
+their frames and the wall behind them in place.
+
+## Shop maintenance and street detail
+
+In Real, the nearest row of lots can have gas risers and meters, electrical
+cabinets, downpipe shoes and slotted drains. A meter needs 20 cm of clearance
+beside the building and a separate electrical box needs 50 cm. The shutter
+slats use a filtered height profile on one panel. The pull, bottom rail and
+paper notice stand proud of it. These details use the existing wall, metal and
+sign batches. Set `city.clutter` before building a course to compare the street
+with and without the fittings. The notices and meter faces add a single
+2048 × 64 strip to the shared atlas.
+
+At close range, cut timber uses the same cedar relief as the weatherboards.
+The roof shader projects the overlapping tile noses according to viewing angle
+and varies the glaze, staining and moss along the pitch. The roof plane keeps
+its original silhouette.
+
+The renderer checks individual roadside fittings against the camera frustum
+before drawing each batch. Small ornaments have distance limits of 65–104 m
+at the usual driving focal length. Rails and round windows retain their full
+range. The renderer keeps nearby objects around the camera and the player's
+reflection probe, plus the rear camera's full range in cockpit view. A camera
+cut restores the original instance transforms and tints for the new view.
+
+## Guests, curtains and the crowd
+
+On the Hakone station approach, look above the shop entrances for the two tables opposite the square. The [guest and room sheets](../../art/tatami/README.md) give the clear windows a mix of occupied and quiet rooms. The borrowed light through the paper screens still uses the residential atlas. The seated guests use curved cutouts. They stay still as the camera passes.
+
+The [Blender curtain study](../../art/noren/README.md) supplies the drape of the shop curtains. At the two station counters the characters for sweets and soba follow individual cloth panels. The inn doorway has a divided crest. All three keep their existing lettering or crest textures.
+
+The roadside flag bearers use a moving jaw and eyelids. Their expression and cloth motion use the same race clock, so approaching a group again does not restart the gesture. Spectator positions and the path of the flag poles are unchanged.
+
+## Plate glass and parked vehicles
+
+In Real mode, `city.plateGlass` controls the seals, dust at the edges, colour cast
+and shallow bow of a reflection. The shader measures distances in metres and
+fades fine details as the pane recedes. Paper screens, shutters, timber frames
+and opaque walls keep their own materials. Use
+`window.__soraReal.configure('city', { plateGlass: 0 })` for a comparison and
+set it back to 1 to restore the default.
+
+The room trace offsets rays through glass with a refractive index of 1.52.
+The assumed thicknesses are 3 mm at homes, 4 mm at inns, 6 mm at offices and
+8 mm at shop fronts. Selected homes add a chest of drawers and sometimes a
+CRT television. The shader intersects these volumes inside the window using
+`city.furnish` and `city.furnishPx` for detail control. The back and side
+walls still use photographs.
+
+The stationary saloons and wagons at landmarks share the block’s metal mesh.
+The car layer still handles race traffic and the six nearby parked vehicle
+slots. Landmark cars use no racing slots and have no physics. The Real body
+and the simpler Pixel and Clean body fit the same bay.
+
+The Yasukawa shop thresholds, joinery, merchandise and forecourt paving belong
+to the shared period scenery. The fittings and the choice of cars in each
+bay are artistic interpretations. The hall keeps its split gable.
 
 ## How it is wired
 
@@ -21,8 +82,8 @@ uniforms (window lighting, lamp heads, GI emitters, shop rooms) are shared: no n
 | `shop`, tile `mannequins` | `RS_BOUTIQUE_GLSL rsBoutique` | The boutique (critique row 6): a 3.2 m recess (`boutiqueDepth`), three dressed mannequins (photographic cut-outs, `mannequins-v1.webp`) at 22, 44 and 66 % of the depth in front of the photograph's own, a rail of clothes along each side wall, two tracks of spots on the ceiling, polished stone floor with pools under the spots, narrow mullions every 1.2 m. All traced in the bay: no geometry. |
 | `sign` | `realSignShader` | Lightbox faces glow with uneven tube light (bands 30 cm apart) under glossy acrylic; enamel strips and small painted boards (`vColor` blue marker) emit nothing (`printGlow` 0) and are matte paint. The big painted advertisement on a building's flank (旭光石油 KYOKKO OIL and the others; `REAL_FLOODLIT_SIGN` marker) is flood-lit: buildings.ts `realFloodlights` puts two lamps per board height of width on steel arms over its top edge (0.3 board heights out, 0.12 above), and the shader's `rcFlood` draws their light on the paint (inverse square, incidence, a wide beam aimed low; bright near the lamps, a fifth at the foot, mean 1 times `floodGain` 0.22, so the red ink stays red under the lamps). Natural mip (no sharper-mip crawl). |
 | `neon` (kept, decorated) | `realNeonShader` | Bare tubes: the print's tube cores times `neonGain`, the painted halo dimmed (the pipeline's bloom draws the glow), lanterns and lit boxes stay panels; natural mip. |
-| `metal` | `realMetalShader` | Painted steel and aluminium, wetter and glossier in the rain. |
-| `awning`, `roof`, `stone` (kept, decorated) | `realAwningShader`, `realWetShader` | Woven canvas, soiling, wet darkening, glow from the shop light under it; wet roofs and stone. |
+| `metal` | `realMetalShader` | Painted steel and aluminium grow glossier in the rain. Convex mirrors on mountain bends use the sky cube and an approximate autumn tree line. They do not reflect live traffic. |
+| `awning`, `roof`, `stone` (kept, decorated) | `realAwningShader`, `realWetShader` | Woven canvas catches light from the shop below. Rounded tiles follow the pitch of each roof. Rolls and overlaps fade independently with distance. The stone scan's occlusion channel locates damp, mossy joints. |
 | vending machines | buildings.ts `vending` | In the real picture a machine's front is one of the three drink machines photographed on the `vending-row` side wall. |
 | far towers | skyline.ts `realSkyline` | The 1986 landmark towers take LIGHT's haze colour at night (not the cutscenes' violet) and their lit floors and aviation lights dim through it (`skylineLights`). |
 | far towers' air | skyline.ts `realSkylineAir` | The towers' and far ridges' walls take the real picture's air (LIGHT's fog: haze and ground mist, by their placed distance of 400-520 m) in every mood (`skylineAir`), so by day they stand pale in the haze instead of as black cut-outs and at night sink into it under their lit floors. The pixel and clean pictures keep them unfogged. |
@@ -241,11 +302,11 @@ Tests: the third-pass block of `tests/real-picture-city-r27.test.ts`.
   (`realMoped`), stacked beer cases, crates, potted plants at the shop fronts (clear of the shop's pavement light and of
   each other), gas meters, their pipe and its drip stain on a flank, and a closing shop's roller shutter part way down
   from its box (every shop opening the builder made: `Context.openings`).
-- **Tokyo's dawn frontage** (layout.ts `PeriodStreetPlan.realFrontage`, real layouts only): at tokyo:1:0.3 the right
-  side was the National Theatre's and the Supreme Court's 40 m set-back lawns behind one blank wall. 1990–2215 m on
-  side −1 now places shop-houses (62 %) and tenant buildings ('town' district, their own seeds, hash 2728) where the
-  ground is free, after every other lot (which stand as they stood); where the world leaves the ground open there they
-  stand at the road's height. The frontage brings its own shop fronts, signs, fire stairs, roof tanks and billboards.
+- **Hayabusachō in Tokyo** keeps the National Theatre and Supreme Court 40 m behind the road at 1,990–2,215 m.
+  Both pictures reserve their gardens and leave paved openings in the hedge. The [theatre garden](../../world/research/routes/tokyo-1986.md#hayabusachō-forecourts)
+  has black pines with low ground cover. The court approach is wider and edged with low planting.
+- **Mikasa in Nara** has [two hillside inns](../../world/research/routes/nara-1986.md#mikasa-hillside-inns)
+  off the left side of the loop. The uphill hairpins beyond run through forest.
 - **Flank room** (`PeriodLot.realFlankGap`, real layouts only, review finding): each lot's room to the next footprint
   beside each flank (tested at 0.2, 0.5 and 1.45 m). A fire stair (1.31 m out) stands on the flank toward oncoming
   traffic, else the other, only with 1.45 m clear; round 26's floodlight arms over a flank board stop 0.2 m short of the
@@ -278,7 +339,7 @@ dusk parts (`dusk4`: duskPaper 0, duskRooms 1) cost −0.07 ms [−0.43, 0.24] a
 +0.19 [−0.08, 0.46]). If a stretch ever needs it, the ladder step is `signage` 0 / `clutter` 0 (build time).
 
 Tests: the fourth-pass block of `tests/real-picture-city-r27.test.ts` (the pool program's hash, the flank room and the
-stairs, the signage, the clutter, the dawn frontage, the dusk paper) and the kit-aware "keeps every draw" test of
+stairs, the signage, the clutter, the Hayabusachō forecourts, the dusk paper) and the kit-aware "keeps every draw" test of
 `tests/real-picture-city-walls.test.ts`.
 
 ### Round 27, fifth pass: the booth, dusk windows, the start's signs, neon by day
@@ -329,8 +390,7 @@ rain) 385 draws (338–567) before and after, triangles 1,429,079 → 1,437,712 
 draws (497–681) before and after, triangles 1,351,558 → 1,352,431. The switch proof at tokyo:0:0.95 reads 341 draws and
 1,212,513 triangles for the real picture standing. No frame-time claim: the GPU is shared.
 
-Not done: entrance steps and door mats, air-conditioner units on side walls, a kissaten and a tobacco window on the
-dawn frontage.
+Entrance steps, door mats and air-conditioner units on side walls remain unfinished.
 
 Tests: the fifth-pass block of `tests/real-picture-city-r27.test.ts` (the booth, the machines' foot, dark houses,
 the dusk shader, neon by day, the start's sleeves and fascias, the planned signs, the magenta lightbox), the fourth-pass

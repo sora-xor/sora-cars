@@ -1,9 +1,11 @@
 import * as THREE from 'three';
 import { MAPLE_LEAF_GLSL } from './maple-leaf-glsl';
 import { ManagedTextureLoader } from './asset-texture-loader';
+import { scannedSurface } from './surfaces';
 import { isRealPicture } from './graphics';
+import { slopeCut } from './slope-cut';
 import { REAL_CANOPY_TILE, REAL_FLOOR_AFTER, REAL_FLOOR_BEFORE, REAL_ROCK_FRAGMENT, realLeafCarpet, REAL_ROCK_HEADER, REAL_ROCK_NORMAL, REAL_ROCK_UNDER_CANOPY, REAL_ROCK_VERTEX, REAL_ROCK_VERTEX_HEADER, realCanopyTile,
-  shareRealTerrainUniforms } from './real/nature-terrain';
+  REAL_BANK_HEADER, REAL_CANOPY_FRAGMENT, REAL_CANOPY_NORMAL, shareRealTerrainUniforms } from './real/nature-terrain';
 
 export interface TerrainPose { x: number; y: number; z: number; heading: number; width: number; p: number }
 
@@ -309,8 +311,10 @@ function groundMaterial(autumn = 0, canopy: GroundCanopy = 'none'): THREE.MeshSt
   const canopied = canopy !== 'none';
   // Round 26: the real picture's photographed canopy and bare rock on steep banks (real/nature-terrain.ts).
   const real = isRealPicture();
+  // Queue the shared verge scan with the terrain, before program warm-up.
+  const bankSoil = real && canopied ? scannedSurface('forest_ground_04').map : undefined;
   material.customProgramCacheKey = () => (autumn > 0 ? 'sora-forest-ground-blend-v3-autumn' : 'sora-forest-ground-blend-v2') + (canopied ? '-canopy' : '')
-    + (real ? '-r26-real-v3' : '');
+    + (real ? '-r26-real-v5' : '');
   material.onBeforeCompile = shader => {
     shader.uniforms.soraAutumnFinish = terrainAutumnFinish; shader.uniforms.soraGroundGlare = terrainGroundGlare;
     shader.uniforms.soraAutumnGolden = terrainAutumnGolden;
@@ -325,6 +329,7 @@ function groundMaterial(autumn = 0, canopy: GroundCanopy = 'none'): THREE.MeshSt
     if (canopied) {
       shader.uniforms.soraCanopy = terrainCanopy;
       shader.uniforms.soraCanopyMap = { value: real ? realCanopyTile(canopy === 'autumn') : canopyTile(canopy === 'autumn') };
+      if (bankSoil) shader.uniforms.natureBankSoil = { value: bankSoil };
       shader.vertexShader = shader.vertexShader
         .replace('#include <common>', '#include <common>\nattribute float terrainCanopy;\nvarying vec4 vSoraCanopy;\nvarying vec3 vSoraCanopyNormal;')
         .replace('#include <project_vertex>', '#include <project_vertex>\nvSoraCanopy = vec4((modelMatrix * vec4(transformed, 1.)).xyz, terrainCanopy);\nvSoraCanopyNormal = normalize(mat3(modelMatrix) * objectNormal);');
@@ -352,7 +357,7 @@ const mat2 soraGrassRotationB = mat2(-0.8137335, 0.5812382, -0.5812382, -0.81373
 vec4 soraGrassSample(sampler2D source, vec2 uvA, vec2 uvB) {
   return mix(texture2D(source, uvA), texture2D(source, uvB), vTerrainBlend.y);
 }
-${autumn > 0 ? AUTUMN_HEADER : ''}${canopied ? (real ? CANOPY_HEADER.replaceAll(`/ ${CANOPY_TILE}.)`, `/ ${REAL_CANOPY_TILE}.)`) : CANOPY_HEADER) : ''}${real ? REAL_ROCK_HEADER : ''}vec3 soraGrassNormalSample(vec2 uvA, vec2 uvB) {
+${autumn > 0 ? AUTUMN_HEADER : ''}${canopied ? (real ? REAL_BANK_HEADER + CANOPY_HEADER.replaceAll(`/ ${CANOPY_TILE}.)`, `/ ${REAL_CANOPY_TILE}.)`) : CANOPY_HEADER) : ''}${real ? REAL_ROCK_HEADER : ''}vec3 soraGrassNormalSample(vec2 uvA, vec2 uvB) {
   vec3 a = texture2D(soraGrassNormal, uvA).xyz * 2.0 - 1.0;
   vec3 b = texture2D(soraGrassNormal, uvB).xyz * 2.0 - 1.0;
   // Row-vector multiplication applies the inverse rotation, keeping each
@@ -367,13 +372,13 @@ vec2 soraGrassUvB = soraGrassRotationB * vMapUv * 7.5 + vec2(-29.73, 11.23);
 vec4 soraTerrainSurface = mix(texture2D(roughnessMap, vRoughnessMapUv),
   soraGrassSample(soraGrassSurface, soraGrassUvA, soraGrassUvB), vTerrainBlend.x);
 ${THREE.ShaderChunk.map_fragment.replace('texture2D( map, vMapUv )',
-  'mix(texture2D(map, vMapUv), soraGrassSample(soraGrassColor, soraGrassUvA, soraGrassUvB), vTerrainBlend.x)')}${autumn > 0 && real ? REAL_FLOOR_BEFORE : ''}${autumn > 0 ? AUTUMN_LITTER : ''}${autumn > 0 && real ? REAL_FLOOR_AFTER : ''}${real ? REAL_ROCK_FRAGMENT : ''}${canopied ? canopyFragment() : ''}${real && canopied ? REAL_ROCK_UNDER_CANOPY : ''}`)
+  'mix(texture2D(map, vMapUv), soraGrassSample(soraGrassColor, soraGrassUvA, soraGrassUvB), vTerrainBlend.x)')}${autumn > 0 && real ? REAL_FLOOR_BEFORE : ''}${autumn > 0 ? AUTUMN_LITTER : ''}${autumn > 0 && real ? REAL_FLOOR_AFTER : ''}${real ? REAL_ROCK_FRAGMENT : ''}${canopied ? real ? REAL_CANOPY_FRAGMENT : canopyFragment() : ''}${real && canopied ? REAL_ROCK_UNDER_CANOPY : ''}`)
       .replace('#include <roughnessmap_fragment>', THREE.ShaderChunk.roughnessmap_fragment
         .replace('texture2D( roughnessMap, vRoughnessMapUv )', 'soraTerrainSurface'))
       .replace('#include <normal_fragment_maps>', THREE.ShaderChunk.normal_fragment_maps
         .replace('vec3 mapN = texture2D( normalMap, vNormalMapUv ).xyz * 2.0 - 1.0;',
           'vec3 mapN = normalize(mix(texture2D(normalMap, vNormalMapUv).xyz * 2.0 - 1.0, soraGrassNormalSample(soraGrassUvA, soraGrassUvB), vTerrainBlend.x));')
-        + (real ? REAL_ROCK_NORMAL : ''))
+        + (real ? REAL_ROCK_NORMAL : '') + (real && canopied ? REAL_CANOPY_NORMAL : ''))
       .replace('#include <aomap_fragment>', THREE.ShaderChunk.aomap_fragment
         .replace('texture2D( aoMap, vAoMapUv ).r', 'soraTerrainSurface.r'))
       // Grass, moss and soil mirror nothing (terrainGroundGlare).
@@ -393,7 +398,7 @@ ${THREE.ShaderChunk.map_fragment.replace('texture2D( map, vMapUv )',
 /** `skip(p, side)` leaves a side flat at a progress (a harbour, a river gorge); the flat route ribbon shows there.
  * `canopy` the season of the canopy's crowns beyond the verge (autumn on the autumn city routes' wooded hills). */
 export function createTerrain(poses: readonly TerrainPose[], style: number, skip?: (p: number, side: number) => boolean,
-  canopy: Exclude<GroundCanopy, 'none'> = 'summer'): THREE.Group {
+  canopy: Exclude<GroundCanopy, 'none'> = 'summer', bank: 'rural' | 'town' = 'rural'): THREE.Group {
   const group = new THREE.Group(); group.name = 'SORA continuous forest banks';
   group.userData.terrainProfile = 'continuous-forest-bank-v1';
   if (style === 3 || poses.length < 2) return group;
@@ -410,16 +415,24 @@ export function createTerrain(poses: readonly TerrainPose[], style: number, skip
   };
   const positionAt = (p: number, distance: number, side: number, out: THREE.Vector3): THREE.Vector3 => {
     const pose = stationAt(p), lateral = side * (pose.width + distance);
+    // Town forest plots end between streets. Keep the root bed through the
+    // last row of trees (53 m), then turn the bank down into the city floor.
+    // A full rural flank crosses the next bend at Iimoriyama at roof height.
+    const fall = bank === 'town' ? THREE.MathUtils.smoothstep(distance, 53, 72) : 0;
     return out.set(pose.x + Math.cos(pose.heading) * lateral,
-      pose.y + terrainHeightAt(distance, pose.p, side), pose.z - Math.sin(pose.heading) * lateral);
+      pose.y + THREE.MathUtils.lerp(terrainHeightAt(distance, pose.p, side), -4, fall), pose.z - Math.sin(pose.heading) * lateral);
   };
   const columns: number[] = [];
   for (let band = 0; band < CLEARANCES.length - 1; band++) {
     const begin = CLEARANCES[band]!, length = SEGMENTS[band]!;
+    if (bank === 'town' && begin === 48) {
+      columns.push(48, 51, 53, 55, 58, 61, 64, 67, 70);
+      break;
+    }
     const count = Math.ceil(length / [1.5, 2, 4, 7][band]!);
     for (let i = 0; i < count; i++) columns.push(begin + length * i / count);
   }
-  columns.push(CLEARANCES.at(-1)!);
+  columns.push(bank === 'town' ? 72 : CLEARANCES.at(-1)!);
   const stations: number[] = [];
   for (let i = 0; i < poses.length - 1; i++) {
     const a = poses[i]!, b = poses[i + 1]!, count = Math.max(1, Math.ceil((b.p - a.p) / 2.5));
@@ -434,6 +447,7 @@ export function createTerrain(poses: readonly TerrainPose[], style: number, skip
     let end = start + 1;
     while (end < stations.length - 1 && stations[end]! - stations[start]! < 160) end++;
     for (const side of [-1, 1]) {
+      if (bank === 'town' && skip && stations.slice(start, end + 1).every(p => skip(p, side))) continue;
       const positions: number[] = [], normals: number[] = [], uvs: number[] = [], colors: number[] = [], blends: number[] = [], indices: number[] = [];
       const canopy: number[] = [];
       for (let row = start; row <= end; row++) for (const distance of columns) {
@@ -506,7 +520,7 @@ export interface SlopeTerrain {
  * (Wakakusa-yama's summit), which an autumn hillside grows as straw-coloured
  * grass rather than leaf litter; the nearest road station decides. Presentation only.
  */
-export function createSlopeTerrain(poses: readonly TerrainPose[], dips: readonly { x: number; z: number; radius: number; depth: number }[] = [],
+export function createSlopeTerrain(poses: readonly TerrainPose[], dips: readonly ((x: number, z: number, height: number) => number)[] = [],
   keep?: (p: number) => boolean, autumn = 0, lawn?: (p: number, side: -1 | 1) => boolean): SlopeTerrain {
   const group = new THREE.Group(); group.name = 'SORA switchback hillside';
   const cellSize = 25, reach = 130, influence = reach + 20, step = 6, stations: SlopeStation[] = [];
@@ -604,10 +618,7 @@ export function createSlopeTerrain(poses: readonly TerrainPose[], dips: readonly
     const away = THREE.MathUtils.smoothstep(nearest - edge, 1, 9);
     let height = THREE.MathUtils.lerp(nearestY - .12, sum / weight, away);
     height += (noise(x * .045, z * .045) - .5) * 3 * away + (noise(x * .17 + 31, z * .17 - 7) - .5) * .8 * away;
-    for (const dip of dips) {
-      const distance = Math.hypot(x - dip.x, z - dip.z);
-      if (distance < dip.radius) height -= dip.depth * (1 - THREE.MathUtils.smoothstep(distance, dip.radius * .55, dip.radius));
-    }
+    for (const dip of dips) height = dip(x, z, height);
     return { height: height + GROUND_OFFSET, station: closest };
   };
   const heightAt = (x: number, z: number): number => ground(x, z).height;
@@ -631,6 +642,7 @@ export function createSlopeTerrain(poses: readonly TerrainPose[], dips: readonly
   }
   const tile = 32, columns = Math.ceil((maxX - minX + 2 * reach) / step), rows = Math.ceil((maxZ - minZ + 2 * reach) / step);
   const x0 = minX - reach, z0 = minZ - reach;
+  const cut = slopeCut(poses, x0, z0, step, rows);
   for (let ti = 0; ti < columns; ti += tile) for (let tj = 0; tj < rows; tj += tile) {
     const width = Math.min(tile, columns - ti) + 1, depth = Math.min(tile, rows - tj) + 1;
     const heights = new Float32Array(width * depth), lawns = new Float32Array(width * depth);
@@ -641,35 +653,38 @@ export function createSlopeTerrain(poses: readonly TerrainPose[], dips: readonly
       if (lawn && station && lawn(station.p, roadSide(x, z, station))) lawns[i * depth + j] = 1;
     }
     if (!any) continue;
-    const indices: number[] = [];
-    for (let i = 0; i < width - 1; i++) for (let j = 0; j < depth - 1; j++) {
-      const a = i * depth + j, b = a + depth, c = a + 1, d = b + 1;
-      if (Number.isFinite(heights[a]) && Number.isFinite(heights[b]) && Number.isFinite(heights[c]) && Number.isFinite(heights[d])) {
-        indices.push(a, c, b, b, c, d);
-      }
-    }
+    const { indices, extra } = cut(ti, tj, width, depth, heights, lawns);
     if (!indices.length) continue;
-    const count = heights.length;
+    const count = heights.length + extra.length;
     const positions = new THREE.Float32BufferAttribute(count * 3, 3), normals = new THREE.Float32BufferAttribute(count * 3, 3);
     const uvs = new THREE.Float32BufferAttribute(count * 2, 2), colors = new THREE.Float32BufferAttribute(count * 3, 3);
     const blends = new THREE.Float32BufferAttribute(count * 2, 2), normal = new THREE.Vector3();
-    for (let i = 0; i < width; i++) for (let j = 0; j < depth; j++) {
-      const k = i * depth + j, x = x0 + (ti + i) * step, z = z0 + (tj + j) * step, h = heights[k]!;
-      const left = heights[Math.max(0, i - 1) * depth + j]!, right = heights[Math.min(width - 1, i + 1) * depth + j]!;
-      const down = heights[i * depth + Math.max(0, j - 1)]!, up = heights[i * depth + Math.min(depth - 1, j + 1)]!;
-      normal.set((Number.isFinite(left) ? left : h) - (Number.isFinite(right) ? right : h), 2 * step,
-        (Number.isFinite(down) ? down : h) - (Number.isFinite(up) ? up : h)).normalize();
-      positions.setXYZ(k, x, Number.isFinite(h) ? h : 0, z); normals.setXYZ(k, normal.x, normal.y, normal.z);
+    const grass = new THREE.Float32BufferAttribute(count, 1);
+    const vertex = (k: number, x: number, y: number, z: number, lawn: number) => {
+      positions.setXYZ(k, x, y, z); grass.setX(k, lawn);
       uvs.setXY(k, (x * .9323 + z * .3616) / 15, (-x * .3616 + z * .9323) / 15);
       const shade = .8 + noise(x * .055, z * .055) * .14 + noise(x * .19 + 63, z * .19 - 19) * .08;
       colors.setXYZ(k, shade * 1.015, shade, shade * .97);
       blends.setXY(k, .25 + noise(x * .12 - 83, z * .12 + 27) * .35, .12 + noise(x * .25 + 17, z * .25 - 91) * .76);
+    };
+    for (let i = 0; i < width; i++) for (let j = 0; j < depth; j++) {
+      const k = i * depth + j, x = x0 + (ti + i) * step, z = z0 + (tj + j) * step, h = heights[k]!;
+      vertex(k, x, Number.isFinite(h) ? h : 0, z, lawns[k]!);
+      if (extra.length) continue;
+      const left = heights[Math.max(0, i - 1) * depth + j]!, right = heights[Math.min(width - 1, i + 1) * depth + j]!;
+      const down = heights[i * depth + Math.max(0, j - 1)]!, up = heights[i * depth + Math.min(depth - 1, j + 1)]!;
+      normal.set((Number.isFinite(left) ? left : h) - (Number.isFinite(right) ? right : h), 2 * step,
+        (Number.isFinite(down) ? down : h) - (Number.isFinite(up) ? up : h)).normalize();
+      normals.setXYZ(k, normal.x, normal.y, normal.z);
     }
+    extra.forEach(({ x, y, z, lawn }, i) => vertex(heights.length + i, x, y, z, lawn));
     const geometry = new THREE.BufferGeometry();
     geometry.setAttribute('position', positions); geometry.setAttribute('normal', normals); geometry.setAttribute('uv', uvs);
     geometry.setAttribute('color', colors); geometry.setAttribute('terrainBlend', blends);
-    geometry.setAttribute('terrainLawn', new THREE.Float32BufferAttribute(lawns, 1));
-    geometry.setIndex(indices); geometry.computeBoundingBox(); geometry.computeBoundingSphere();
+    geometry.setAttribute('terrainLawn', grass);
+    geometry.setIndex(indices);
+    if (extra.length) geometry.computeVertexNormals();
+    geometry.computeBoundingBox(); geometry.computeBoundingSphere();
     const mesh = new THREE.Mesh(geometry, material); mesh.name = `Switchback hillside ${ti},${tj}`; mesh.receiveShadow = true;
     group.add(mesh);
   }

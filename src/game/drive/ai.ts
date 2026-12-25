@@ -1,7 +1,7 @@
 import { CONTROL } from '../rules';
 import { courseFirst, courseGap, courseHeading, courseLast, sampleCourse, type DriveCourse } from './course';
 import { atan2, clamp, cos, sin } from './dmath';
-import { damageEffects } from './damage';
+import { carEffects } from './parts';
 import { DRIFT_BEND, DRIVE_HZ, DriveStatus, roadWheel, steerTick, steeringCurvature, type DriveCar, type DriveRace } from './race';
 import type { VehicleSpec } from './vehicle';
 
@@ -300,7 +300,7 @@ export class DriveAI {
       memory.reverseSteer = car.psi > 0 ? 1 : -1;
       return CONTROL.brake;
     }
-    const effects = damageEffects(car.damage, car.detached);
+    const effects = carEffects(car);
     const rain = race.weather(race.tick).rain;
     const mu = spec.grip * effects.grip * (rain ? spec.rainGrip : 1) * skill.corner;
     const speed = Math.max(car.u, 0);

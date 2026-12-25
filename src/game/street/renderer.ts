@@ -5,12 +5,17 @@ import { WRONG_WAY, drawCornerCue, drawDamageGauge, drawGaps, drawGoal, drawMove
 import type { RaceFeed } from '../drive/standings';
 import { streetPresentation, type StreetPresentation } from './presentation';
 import { streetRouteStyle } from './routes';
+import { LINE_COLOUR, paintRoadLines } from '../road-lines';
+import { periodStreetObjects, periodStreetTrack, type StreetDriveRevision } from './period-road';
+import { roadSection } from '../road-sections';
 import { drawHarborShore, drawIllustratedShop, drawIllustratedTree } from '../illustrated-scenery';
-import { getRaceWorld } from '../three/world';
+import { getRaceWorld, streetBackdrop } from '../three/world';
 import { raceCanvasMaxPixels } from '../three/real/canvas';
+import { raceCanvasContext } from '../three/real/hdr-display';
 import { isRealPicture } from '../three/graphics';
 import { PIXEL_OVERLAY_COLOURS, dashedCellLine, drawAtmosphere, pixelOverlayGrid, rainColumn } from '../three/pixel-art/overlay';
 import type { CarBuild } from '../car-builds';
+import { projectCarRoundel } from '../car-roundel';
 
 /** Presentation-only view of the native street session. These floats never return to physics. */
 export interface StreetRenderCar {
@@ -33,10 +38,12 @@ export interface StreetRenderCar {
   /** Driving model only: damage points, zone damage, detached parts, wheel angle, brakes, and 1 while a wreck still collides. */
   damage?: number; damageFront?: number; damageRear?: number; damageLeft?: number; damageRight?: number;
   detached?: number; wheel?: number; braking?: number; solid?: number;
+  /** Crush, hanging panels, bent wheels and coolant (drive/parts.ts). */
+  body?: import('../drive/parts').CarBody;
   /** Seconds until the marshals recover a stuck car, while the HUD shows the wait; −1 otherwise. */
   recovery?: number;
 }
-export interface StreetRenderState { tick: number; cars: readonly StreetRenderCar[]; worldBrokenMask?: number }
+export interface StreetRenderState { periodWidths?: true; streetRevision?: StreetDriveRevision; tick: number; cars: readonly StreetRenderCar[]; worldBrokenMask?: number }
 export interface StreetRenderOptions {
   storySummer?: boolean;
   playerSlot: number;
@@ -46,7 +53,9 @@ export interface StreetRenderOptions {
   rain?: number;
   /** Frozen catalog order is the native broken-mask bit order. */
   objects?: readonly StreetObject[];
-  camera?: 'chase' | 'bumper' | 'aerial';
+  camera?: import('../renderer').ReplayCamera;
+  /** Interpolated simulation time for cockpit motion. */
+  raceSeconds?: number;
   hud?: boolean;
   raceMode?: string;
   deliveryStop?: { label: { ja: string; en: string }; waiting: boolean };
@@ -206,7 +215,7 @@ export class StreetRaceRenderer {
   #objectBreakTicks = new Map<number, number>();
 
   constructor(canvas: HTMLCanvasElement) {
-    const context = canvas.getContext('2d', { alpha: false });
+    const context = raceCanvasContext(canvas);
     if (!context) throw new Error('Street driving requires a Canvas 2D context.');
     this.#canvas = canvas; this.#ctx = context;
     this.#flag.src = `${import.meta.env.BASE_URL}assets/sora-flag.png`;
@@ -230,7 +239,8 @@ export class StreetRaceRenderer {
     this.#ctx.imageSmoothingQuality = 'high';
   }
 
-  draw(track: CompiledStreetTrack, state: StreetRenderState, options: StreetRenderOptions, time: number): void {
+  draw(source: CompiledStreetTrack, state: StreetRenderState, options: StreetRenderOptions, time: number): void {
+    const track = state.periodWidths ? periodStreetTrack(source) : source;
     // The picture's cap moved (Settings -> Picture, or the GPU probe drew another picture than the one asked for): the
     // backing store is sized for it now, not at the next resize (review 3 #9, as in the Arcade renderer).
     if (raceCanvasMaxPixels() !== this.#maxPixels) this.resize();
@@ -250,7 +260,8 @@ export class StreetRaceRenderer {
       this.#mapProjection = null;
       this.#atmosphereSpan = atmosphereSpan(track, style.atmosphereSectors);
     }
-    const objects = options.objects ?? NO_OBJECTS, brokenMask = state.worldBrokenMask ?? 0;
+    const objects = state.periodWidths && options.objects ? periodStreetObjects(source, options.objects, state.streetRevision) : options.objects ?? NO_OBJECTS;
+    const brokenMask = state.worldBrokenMask ?? 0;
     if (reset || objects !== this.#lastObjects) {
       this.#objectBreakTicks.clear();
     } else if (state.tick > this.#lastTick) {
@@ -308,16 +319,18 @@ export class StreetRaceRenderer {
     this.#horizon += shake;
     const world = getRaceWorld(this.#canvas);
     if (world) {
-      ctx.drawImage(world.renderStreet(track, state, options, time), 0, 0, w, h);
-      if (camera !== 'aerial' && !reduced && !still && velocity > 0.5) this.#speedLines(player.progressMm, velocity, surge);
+      ctx.drawImage(world.renderStreet(source, state, options, time), 0, 0, w, h);
+      // Screen-space embellishments would fall inside the cabin, across the instruments.
+      const inside = camera === 'cockpit' && isRealPicture();
+      if (!inside && camera !== 'aerial' && !reduced && !still && velocity > 0.5) this.#speedLines(player.progressMm, velocity, surge);
       // The native weather window falls as rain, or as snow on the snow routes.
-      if ((options.rain ?? 0) > 0 && style.id === track.id && style.precipitation === 'snow') {
+      if (!inside && (options.rain ?? 0) > 0 && style.id === track.id && style.precipitation === 'snow') {
         drawAtmosphere(ctx, this.#canvas, w, h, 'snow', reduced || still ? 0 : sceneTime, 1, 1);
       // The real picture's rain falls in the world (three/real/rain.ts), lit by the lamps behind it.
       } else if ((options.rain ?? 0) > 0) { if (!isRealPicture()) this.#rain(sceneTime, reduced); }
       // Chidorigafuchi's cherry trees shed petals along the moat; other routes
       // carry their own snow or leaves.
-      else if (style.id === track.id && style.atmosphere) drawAtmosphere(ctx, this.#canvas, w, h, style.atmosphere,
+      else if (!inside && style.id === track.id && style.atmosphere) drawAtmosphere(ctx, this.#canvas, w, h, style.atmosphere,
         reduced || still ? 0 : sceneTime, 1, atmosphereZone(track, player.progressMm, this.#atmosphereSpan));
       if (chapterTitle) this.#chapterTitle(chapter, reduced, options.hud !== false, options.presentationTopInset ?? 0);
       if (options.hud !== false) this.#hud(track, state, options, player, centre, kmh, chapterTitle);
@@ -329,6 +342,7 @@ export class StreetRaceRenderer {
     this.#wet = (options.rain ?? 0) > 0;
     if (camera === 'aerial') { ctx.fillStyle = palette?.ground ?? '#3b3444'; ctx.fillRect(0, 0, w, h); }
     else this.#sky(centre, sceneTime, reduced, chapter, palette, track.id === 'yokohama-delivery-1986');
+    const backdrop = streetBackdrop(track, options.storySummer);
     const queue: DrawItem[] = [], roadQueue: DrawItem[] = [];
     const submit = (position: Vec, draw: () => void) => {
       const depth = this.#view(position).z;
@@ -340,7 +354,8 @@ export class StreetRaceRenderer {
     const asphalt = wet ? palette?.road[0] ?? '#394656' : palette ? mixColor(palette.road[0], '#514a52', 0.3) : '#464550';
     for (let p = roadStart; p < roadEnd; p += 5000) {
       if (track.topology === 'sprint' && p < 0) continue;
-      const a = poseAt(track, p), b = poseAt(track, Math.min(p + 5000, roadEnd)), cell = Math.floor(p / 5000);
+      const end = Math.min(p + 5000, roadEnd);
+      const a = poseAt(track, p), b = poseAt(track, end), cell = Math.floor(p / 5000);
       const roadDepth = this.#view({ x: (a.x + b.x) / 2, y: (a.y + b.y) / 2, z: (a.z + b.z) / 2 }).z;
       if (roadDepth > -5000) roadQueue.push({ depth: roadDepth, draw: () => {
         const strip = (l: number, r: number, color: string, seal = false) => this.#poly([
@@ -352,15 +367,16 @@ export class StreetRaceRenderer {
         strip(-1.1, 1.1, '#9a9290', true);
         strip(-1.035, 1.035, '#59545d', true);
         strip(-1, 1, asphalt, true);
-        // Thin curb joints, fine lane paint and settled asphalt replace the
-        // alternating full-width bars that made the street read as pixel art.
+        const section = (s: number, pose: RoadPose) => roadSection(track.id,
+          (track.topology === 'circuit' ? mod(s, track.lengthMm) : s) / 1000, pose.width / 1000);
+        paintRoadLines(section(p, a), section(end, b), cell % 2 === 0, (from, to, colour) => {
+          this.#poly([offset(a, from * 1000 - 75), offset(a, from * 1000 + 75),
+            offset(b, to * 1000 + 75), offset(b, to * 1000 - 75)], LINE_COLOUR[colour]);
+        });
         for (const side of [-1, 1]) {
-          strip(side * 0.925 - 0.008, side * 0.925 + 0.008, '#d7ccc0');
           this.#poly([offset(a, side * a.width * 1.04, 2), offset(a, side * a.width * 1.1, 2),
             offset(a, side * a.width * 1.1, 2, 75), offset(a, side * a.width * 1.04, 2, 75)], '#77717a');
         }
-        strip(-0.017, -0.008, '#d9bb7d'); strip(0.008, 0.017, '#d9bb7d');
-        if (cell % 2 === 0) for (const side of [-1, 1]) strip(side * 0.48 - 0.006, side * 0.48 + 0.006, '#b3adb3');
         const lane = (mod(cell * 17, 19) / 19 - 0.5) * 1.65;
         const surface = poseAt(track, p + 2400);
         if (wet) {
@@ -389,10 +405,16 @@ export class StreetRaceRenderer {
         const post = offset(a, side * (a.width + 300));
         submit(post, () => this.#post(post, a.heading, cell % 2 === 0));
         if (cell % 5 === 0) {
-          const kind = mod(cell + side * 7 + a.sector, 7);
-          const clearance = kind === 0 || kind === 2 || kind === 3 ? 2400 : 4900;
-          const prop = offset(a, side * (a.width + clearance));
-          submit(prop, () => this.#streetObject(prop, cell + side * 7, a.sector, sceneTime, reduced, side));
+          const district = backdrop.districtAt(p, side);
+          if (district === 'pond' || district === 'harbour' || district === 'quay' || district === 'freight-yard') continue;
+          const green = ['forest', 'shrine', 'temple', 'park', 'moat', 'government'].includes(district);
+          const seed = Math.floor((track.topology === 'circuit' ? mod(p, track.lengthMm) : p) / 5000) + side * 7;
+          const kind = green ? 0 : mod(seed + a.sector, 7);
+          const small = kind === 0 || kind === 2 || kind === 3;
+          const prop = offset(a, side * (a.width + (small ? 2400 : 6600)));
+          if (backdrop.clear(prop.x, prop.z, small ? 1 : 5.9))
+            submit(prop, () => this.#streetObject(prop, seed, kind, sceneTime, reduced, side,
+              district === 'moat' && track.id === 'tokyo-1986' && !options.storySummer));
         }
       }
       if (mod(cell, 50) === 0 && p >= 0) {
@@ -411,7 +433,7 @@ export class StreetRaceRenderer {
       else submit(at, () => {
         this.#catalogProp(at, object, objectBroken(brokenMask, index));
         const tick = this.#objectBreakTicks.get(index);
-        if (tick !== undefined && !reduced) this.#propDebris(at, object, index, state.tick - tick);
+        if (tick !== undefined && !reduced) this.#propDebris(at, index, state.tick - tick);
       });
     });
     for (const gate of track.gates) {
@@ -652,58 +674,32 @@ export class StreetRaceRenderer {
     const x = object.halfWidthMm, z = object.halfLengthMm;
     const p = (lateral: number, height: number, forward: number) => offset(at, lateral, height, forward);
     if (broken) {
-      if (object.kind === 'tree_planter') {
-        // A knocked-down, portable sapling: low leaves, trunk and terracotta
-        // fragments replace its upright silhouette only after the native bit.
-        this.#poly([p(-x, 24, -z), p(-x * 0.4, 70, -z * 0.6), p(-x * 0.6, 24, 0)], '#a85d52');
-        this.#poly([p(x * 0.5, 24, z * 0.3), p(x, 80, 0), p(x * 0.85, 24, z)], '#ce8b68');
-        this.#poly([p(-70, 45, -z), p(100, 45, -z), p(x * 0.35, 85, z), p(x * 0.15, 85, z)], '#a28666');
-        this.#poly([p(-x * 0.7, 110, 0), p(x * 0.65, 125, -z * 0.1), p(x, 130, z * 0.6),
-          p(x * 0.2, 100, z), p(-x * 0.8, 90, z * 0.7)], '#527861');
-      } else {
-        this.#poly([p(-x, 30, -z), p(x, 30, -z), p(x, 30, z), p(-x, 30, z)], '#b53b4a');
-        this.#poly([p(-x * 0.8, 32, -z * 0.55), p(x * 0.8, 32, -z * 0.55),
-          p(x * 0.8, 32, -z * 0.43), p(-x * 0.8, 32, -z * 0.43)], CREAM);
-        this.#flagFace(p(-x * 0.45, 35, z * 0.55), p(x * 0.45, 35, z * 0.55), p(-x * 0.45, 35, -z * 0.35));
-      }
+      this.#poly([p(-x, 30, -z), p(x, 30, -z), p(x, 30, z), p(-x, 30, z)], '#b53b4a');
+      this.#poly([p(-x * 0.8, 32, -z * 0.55), p(x * 0.8, 32, -z * 0.55),
+        p(x * 0.8, 32, -z * 0.43), p(-x * 0.8, 32, -z * 0.43)], CREAM);
+      this.#flagFace(p(-x * 0.45, 35, z * 0.55), p(x * 0.45, 35, z * 0.55), p(-x * 0.45, 35, -z * 0.35));
       return;
     }
-    if (object.kind === 'tree_planter') {
-      // These catalog trees are small potted saplings, visibly unlike the
-      // decorative mature trees beyond the pavement. Their pot is the footprint.
-      this.#poly([p(-x, 520, -z), p(-x, 520, z), p(-x * 0.7, 30, z * 0.7), p(-x * 0.7, 30, -z * 0.7)], '#86514c');
-      this.#poly([p(x, 520, -z), p(x, 520, z), p(x * 0.7, 30, z * 0.7), p(x * 0.7, 30, -z * 0.7)], '#9f6657');
-      this.#poly([p(-x * 0.7, 30, -z * 0.7), p(x * 0.7, 30, -z * 0.7), p(x, 520, -z), p(-x, 520, -z)], '#be785e');
-      this.#poly([p(-x, 520, -z), p(x, 520, -z), p(x, 520, z), p(-x, 520, z)], '#55463f');
-      this.#flagFace(p(-x * 0.42, 420, -z - 10), p(x * 0.42, 420, -z - 10), p(-x * 0.42, 100, -z - 10));
-      this.#poly([p(-55, 500, 0), p(55, 500, 0), p(65, 1920, 0), p(-35, 1920, 0)], '#a48a63');
-      const crown = Math.max(x * 1.2, 400);
-      this.#poly([p(-crown, 1390, 0), p(-crown, 1870, 0), p(-crown * 0.35, 1870, 0),
-        p(-crown * 0.35, 2370, 0), p(crown * 0.48, 2370, 0), p(crown * 0.48, 2060, 0),
-        p(crown, 2060, 0), p(crown, 1500, 0), p(crown * 0.1, 1500, 0), p(crown * 0.1, 1390, 0)], '#5c8a65');
-      this.#poly([p(-crown * 0.25, 2140, -20), p(crown * 0.36, 2140, -20),
-        p(crown * 0.36, 2300, -20), p(-crown * 0.25, 2300, -20)], '#99ad70');
-    } else {
-      for (const side of [-1, 1]) {
-        // Narrow hinged feet make the breakaway construction visible.
-        this.#poly([p(side * x - 60, 20, -z), p(side * x + 60, 20, -z),
-          p(side * x + 60, 800, 0), p(side * x - 60, 800, 0)], '#c0b39b');
-        this.#poly([p(side * x - 60, 20, z), p(side * x + 60, 20, z),
-          p(side * x + 60, 800, 0), p(side * x - 60, 800, 0)], '#827c78');
-      }
-      this.#poly([p(-x, 660, 0), p(x, 660, 0), p(x, 1750, 0), p(-x, 1750, 0)], '#cc3c48');
-      this.#flagFace(p(-x * 0.9, 1540, -12), p(-x * 0.12, 1540, -12), p(-x * 0.9, 1050, -12));
-      const a = this.#project(p(x * 0.05, 1280, -15)), b = this.#project(p(x * 0.92, 1280, -15));
-      if (a && b && b.x - a.x > 9) {
-        const ctx = this.#ctx; ctx.fillStyle = CREAM; ctx.textAlign = 'left';
-        ctx.font = `bold ${clamp(Math.round((b.x - a.x) / 3.2), 5, 24)}px Sora, LabSora, sans-serif`;
-        ctx.fillText('SORA', a.x, a.y, b.x - a.x);
-      }
-      this.#poly([p(-x, 720, -15), p(x, 720, -15), p(x, 820, -15), p(-x, 820, -15)], CREAM);
+    // Native and earlier replay obstacles use the same race marker as in 3D.
+    for (const side of [-1, 1]) {
+      // Narrow hinged feet make the breakaway construction visible.
+      this.#poly([p(side * x - 60, 20, -z), p(side * x + 60, 20, -z),
+        p(side * x + 60, 800, 0), p(side * x - 60, 800, 0)], '#c0b39b');
+      this.#poly([p(side * x - 60, 20, z), p(side * x + 60, 20, z),
+        p(side * x + 60, 800, 0), p(side * x - 60, 800, 0)], '#827c78');
     }
+    this.#poly([p(-x, 660, 0), p(x, 660, 0), p(x, 1750, 0), p(-x, 1750, 0)], '#cc3c48');
+    this.#flagFace(p(-x * 0.9, 1540, -12), p(-x * 0.12, 1540, -12), p(-x * 0.9, 1050, -12));
+    const a = this.#project(p(x * 0.05, 1280, -15)), b = this.#project(p(x * 0.92, 1280, -15));
+    if (a && b && b.x - a.x > 9) {
+      const ctx = this.#ctx; ctx.fillStyle = CREAM; ctx.textAlign = 'left';
+      ctx.font = `bold ${clamp(Math.round((b.x - a.x) / 3.2), 5, 24)}px Sora, LabSora, sans-serif`;
+      ctx.fillText('SORA', a.x, a.y, b.x - a.x);
+    }
+    this.#poly([p(-x, 720, -15), p(x, 720, -15), p(x, 820, -15), p(-x, 820, -15)], CREAM);
   }
 
-  #propDebris(at: RoadPose, object: StreetObject, index: number, age: number): void {
+  #propDebris(at: RoadPose, index: number, age: number): void {
     if (age < 0 || age > 27) return;
     const ctx = this.#ctx, t = age / 27;
     ctx.globalAlpha = 1 - t;
@@ -712,17 +708,17 @@ export class StreetRaceRenderer {
       const centre = offset(at, Math.cos(direction) * radius, 100 + Math.sin(Math.PI * t) * (600 + i * 90), Math.sin(direction) * radius);
       const p = { ...at, ...centre };
       this.#poly([offset(p, -60, -40), offset(p, 75, -30), offset(p, 30, 90)],
-        object.kind === 'tree_planter' ? i % 2 ? '#b98165' : '#86a474' : i % 2 ? '#e86661' : CREAM);
+        i % 2 ? '#e86661' : CREAM);
     }
     ctx.globalAlpha = 1;
   }
 
-  #streetObject(p: Vec, seed: number, sector: number, time: number, reduced: boolean, side: number): void {
+  #streetObject(p: Vec, seed: number, kind: number, time: number, reduced: boolean, side: number, blossom: boolean): void {
     const screen = this.#project(p); if (!screen || screen.scale < 0.0016) return;
-    const ctx = this.#ctx, s = screen.scale * 100, kind = mod(seed + sector, 7);
+    const ctx = this.#ctx, s = screen.scale * 100;
     ctx.save(); ctx.translate(screen.x, screen.y); ctx.scale(s, s);
     if (kind === 0 || kind === 3) {
-      drawIllustratedTree(ctx, 0, 0, kind === 0 ? 70 : 78, kind === 3 && sector % 3 === 1, seed, time, reduced ? 0 : 24);
+      drawIllustratedTree(ctx, 0, 0, kind === 0 ? 70 : 78, blossom, seed, time, reduced ? 0 : 24);
     } else if (kind === 2) {
       // Parked period commuter bike and its pavement owner; decorative, not a collision assertion.
       ctx.strokeStyle = '#202a37'; ctx.lineWidth = 1.6;
@@ -833,8 +829,9 @@ export class StreetRaceRenderer {
       for (const [at, color] of stops) paint.addColorStop(at, mixColor(color, this.#fogColor, haze));
       return paint;
     };
-    const faces: { points: Vec[]; color: string | CanvasGradient; depth: number }[] = [];
-    const face = (points: Vec[], color: string | CanvasGradient) => faces.push({ points, color,
+    type Roundel = [centre: Vec, right: Vec, down: Vec];
+    const faces: { points: Vec[]; color: string | CanvasGradient; depth: number; badge?: Roundel }[] = [];
+    const face = (points: Vec[], color: string | CanvasGradient, badge?: Roundel) => faces.push({ points, color, badge,
       depth: points.reduce((sum, vertex) => sum + this.#view(vertex).z, 0) / points.length });
     // Contact shadow and long, low-opacity lamp reflections stay on the ground.
     ctx.save();
@@ -873,7 +870,8 @@ export class StreetRaceRenderer {
           const a = spoke * TAU / 6;
           face([wheel(1048, a, 62), wheel(1048, a - 0.13, 185), wheel(1048, a + 0.13, 185), wheel(1048, a + 0.3, 62)], '#adb6bd');
         }
-        if (detailed) face(disk(1050, 60), '#bdc1be');
+        if (detailed) face(disk(1050, 60), '#bdc1be',
+          [p(side * 1050, 355, z), p(side * 1050, 355, z + side * 52), p(side * 1050, 303, z)]);
       }
       const flank = gradient(p(side * 970, 800, 0), p(side * 970, 240, 0), [[0, light], [0.2, body], [0.68, shade], [1, '#344051']]);
       const sill: Vec[] = [p(side * 950, 285, -1990), p(side * 985, 320, -1690)];
@@ -915,12 +913,14 @@ export class StreetRaceRenderer {
       face([p(-x, y, z), p(x, y, z), p(x - 1, y + 3, z + 2), p(-x + 1, y + 3, z + 2)], '#6b8090');
     }
     face([p(-642, 1390, -540), p(642, 1390, -540), p(642, 1370, 680), p(-642, 1370, 680)],
-      gradient(p(-642, 1390, 0), p(642, 1390, 0), [[0, body], [0.17, light], [0.47, '#ece6db'], [0.82, body], [1, shade]]));
+      gradient(p(-642, 1390, 0), p(642, 1390, 0), [[0, body], [0.17, light], [0.47, '#ece6db'], [0.82, body], [1, shade]]),
+      carWidth > 16 ? [p(0, 1380, 70), p(400, 1380, 70), p(0, 1387, -330)] : undefined);
     face([p(-642, 1370, 680), p(642, 1370, 680), p(785, 873, 1120), p(-785, 873, 1120)], '#354a5e');
     face([p(-597, 1320, 715), p(597, 1320, 715), p(717, 930, 1070), p(-717, 930, 1070)],
       gradient(p(0, 1320, 715), p(0, 930, 1070), [[0, '#a2b1bd'], [0.28, '#6f869e'], [1, '#2f455b']]));
     face([p(-785, 873, 1120), p(785, 873, 1120), p(970, 735, 1970), p(-970, 735, 1970)],
-      gradient(p(0, 873, 1120), p(0, 735, 1970), [[0, light], [0.38, body], [0.88, light], [1, shade]]));
+      gradient(p(0, 873, 1120), p(0, 735, 1970), [[0, light], [0.38, body], [0.88, light], [1, shade]]),
+      carWidth > 24 ? [p(0, 804, 1545), p(230, 804, 1545), p(0, 841, 1315)] : undefined);
     for (const side of [-1, 1]) face([p(side * 610, 878, 1140), p(side * 626, 878, 1140),
       p(side * 730, 750, 1890), p(side * 713, 750, 1890)], light);
     face([p(-950, 280, -1990), p(950, 280, -1990), p(960, 735, -2020), p(-960, 735, -2020)],
@@ -948,7 +948,11 @@ export class StreetRaceRenderer {
       gradient(p(0, 926, -1730), p(0, 944, -1910), [[0, shade], [0.42, body], [1, light]]));
     face([p(-1030, 913, -1910), p(1030, 913, -1910), p(1030, 944, -1910), p(-1030, 944, -1910)], '#3e4b5a');
     faces.sort((a, b) => b.depth - a.depth);
-    for (const f of faces) this.#poly(f.points, f.color);
+    // Paint with the panel so nearer bodywork can still hide the decal.
+    for (const f of faces) {
+      this.#poly(f.points, f.color);
+      if (f.badge) projectCarRoundel(ctx, this.#project(f.badge[0]), this.#project(f.badge[1]), this.#project(f.badge[2]));
+    }
     const mark = this.#project(p(0, 578, -2050));
     if (mark && Math.cos(heading - this.#heading) > 0.3 && mark.scale > 0.005 && this.#flag.complete && this.#flag.naturalWidth) {
       const tl = this.#project(p(-190, 680, -2050)), tr = this.#project(p(190, 680, -2050)), bl = this.#project(p(-190, 478, -2050));
@@ -1077,14 +1081,17 @@ export class StreetRaceRenderer {
     }
     const bottom = (mobile ? h - 35 : h - 26) - (options.bottomInset ?? 0);
     ctx.textAlign = 'right'; ctx.fillStyle = CREAM; ctx.font = `900 italic ${mobile ? 35 : 48}px Sora, LabSora, sans-serif`;
-    ctx.fillText(String(Math.round(kmh)).padStart(3, '0'), w - pad, bottom);
+    // The compact damage gauge needs 79 units between boost and speed,
+    // plus a gap on each side. Reserve that space even on tall phones.
+    const available = w - 2 * pad - (mobile ? 79 + 2 * 12 : 124 + 2 * 22);
+    const meterWidth = mobile ? Math.min(86, available * .51) : 150;
+    ctx.fillText(String(Math.round(kmh)).padStart(3, '0'), w - pad, bottom, options.deliveryStop ? w / 2 : available - meterWidth);
     ctx.font = '9px Sora, LabSora, sans-serif'; ctx.fillText('KM/H', w - pad, bottom + 14);
-    const meterWidth = mobile ? 86 : 150;
     ctx.textAlign = 'left';
     if (!options.deliveryStop) {
       ctx.fillStyle = '#2b263a'; ctx.fillRect(pad, bottom - 7, meterWidth, 6);
       if (car.energy !== undefined) { ctx.fillStyle = '#f2da91'; ctx.fillRect(pad, bottom - 7, meterWidth * clamp(car.energy / 1000, 0, 1), 6); }
-      ctx.fillStyle = '#e5d3bc'; ctx.font = '9px SoraJP, LabJP, sans-serif'; ctx.fillText('ターボ / TURBO', pad, bottom - 15);
+      ctx.fillStyle = '#e5d3bc'; ctx.font = '9px SoraJP, LabJP, sans-serif'; ctx.fillText('ターボ / TURBO', pad, bottom - 15, meterWidth);
     }
     const slip = Math.abs(angle((car.bodyYawMicroturn - car.velocityYawMicroturn) * TAU / 1e6));
     if (car.status === 0 && (car.drifting === 1 || slip > 0.08) && kmh > 20) {

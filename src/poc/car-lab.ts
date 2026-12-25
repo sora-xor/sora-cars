@@ -7,7 +7,9 @@ import type { CarModel } from '../game/three/car';
 import { createDuskEnvironment } from '../game/three/dusk-environment';
 import { plateTexture, raceNumberTexture } from '../game/three/period-cars/fleet';
 import { createPeriodCar } from '../game/three/period-cars/model';
-import { soraEmblemTexture, soraStripTexture } from '../game/three/sora-emblem';
+import { isRealPicture } from '../game/three/graphics';
+import { loadKakeruTrim } from '../game/three/real/car-urushi';
+import { soraEmblemTexture, soraStripTexture, soraWordmarkTexture } from '../game/three/sora-emblem';
 
 /**
  * Car lab (car-lab.html): every period body side by side, or one build on a turntable, under the race's dusk HDR.
@@ -32,7 +34,7 @@ new HDRLoader().load(asset('lighting/qwantani-dusk.hdr'), texture => {
 });
 const flag = new THREE.TextureLoader().load(asset('sora-flag.png')); flag.colorSpace = THREE.SRGBColorSpace;
 const emblemUrl = asset('branding/sora-emblem-source.png');
-const decals = { flag, emblem: soraEmblemTexture(emblemUrl, 512, .3), strip: soraStripTexture(emblemUrl), plate: plateTexture(), number: raceNumberTexture };
+const decals = { flag, emblem: soraEmblemTexture(emblemUrl, 512, .3), strip: soraStripTexture(emblemUrl), wordmark: soraWordmarkTexture(emblemUrl), plate: plateTexture(), number: raceNumberTexture };
 const hooks = { dissolve: addDissolve, night: carNight };
 setDetailedCarNight(0.6);
 
@@ -41,6 +43,7 @@ let cars: { model: CarModel; build: CarBuild }[] = [];
 let view = params.get('view') ?? 'three', spin = params.has('spin'), angle = 0;
 async function make(build: CarBuild): Promise<CarModel> {
   if (build.body === 'hachiroku') return loadDetailedCar(build, decals);
+  if (build.body === 'kakeru' && isRealPicture()) await loadKakeruTrim(import.meta.env.BASE_URL);
   return createPeriodCar(build.body, build, decals, hooks);
 }
 async function show(builds: CarBuild[]): Promise<void> {

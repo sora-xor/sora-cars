@@ -154,3 +154,71 @@ test('a cancelled wait ends, though a lost context never completes its program (
     assert.equal(checks, after, 'and the driver is not queried again');
   } finally { recovered = true; }
 });
+
+test('a streamed template warms once per layout, including new shader variants and independent shadow keys', async () => {
+  const { StreamPrograms, shadowCasterBatches } = await import('../src/game/three/shader-warmup');
+  const group = new THREE.Group(), material = new THREE.MeshStandardMaterial(), geometry = new THREE.PlaneGeometry();
+  const a = new THREE.Mesh(geometry,material), b = new THREE.Mesh(geometry,material);
+  const c = new THREE.InstancedMesh(geometry,material,2);
+  a.castShadow = b.castShadow = c.castShadow = true;
+  group.add(a,b,c);
+  const cache = new StreamPrograms();
+  assert.deepEqual(cache.collect(group),[a,c]);
+  assert.equal(shadowCasterBatches(group,cache.depth).flatMap(create=>create()).length,2);
+  assert.deepEqual(cache.collect(group),[]);
+  assert.deepEqual(shadowCasterBatches(group,cache.depth),[]);
+  c.setColorAt(0,new THREE.Color());
+  assert.deepEqual(cache.collect(group),[c]);
+  assert.equal(shadowCasterBatches(group,cache.depth).flatMap(create=>create()).length,1);
+  material.needsUpdate = true;
+  assert.deepEqual(cache.collect(group),[a,c]);
+  assert.deepEqual(new StreamPrograms().collect(group),[a,c]);
+});
+
+test('opening block preparation only registers vertex buffers with the real geometry and restores the renderer', async t => {
+  const { warmBlockVertices } = await import('../src/game/three/shader-warmup');
+  const block = new THREE.Group();
+  const wall = new THREE.BoxGeometry(), roof = new THREE.BoxGeometry(), shared = new THREE.BoxGeometry();
+  const material = new THREE.MeshBasicMaterial(), prop = new THREE.Mesh(shared, material);
+  t.after(() => { wall.dispose(); roof.dispose(); shared.dispose(); material.dispose(); });
+  prop.userData.sharedGeometry = true;
+  block.add(new THREE.Mesh(wall, material), new THREE.Mesh(wall, material), prop);
+  block.visible = false;
+  const renderer = {
+    sortObjects: true, autoClear: true, shadowMap: { enabled: true },
+    render(scene: THREE.Scene) {
+      assert.deepEqual([renderer.autoClear, renderer.shadowMap.enabled, renderer.sortObjects], [false, false, false]);
+      const items = scene.children as THREE.Mesh<THREE.BufferGeometry, THREE.Material>[];
+      assert.deepEqual(items.map(mesh => mesh.geometry.id), [roof.id, wall.id]);
+      assert.ok(items.every(mesh => !mesh.material.visible && !mesh.frustumCulled));
+      throw new Error('interrupted');
+    },
+  } as unknown as THREE.WebGLRenderer;
+  assert.throws(() => warmBlockVertices(renderer,block,[roof]), /interrupted/);
+  assert.ok(renderer.autoClear && renderer.shadowMap.enabled && renderer.sortObjects);
+  assert.ok(!block.visible && prop.visible && prop.material === material && material.visible);
+});
+
+test('parked batches with identical geometry warm both plain and tinted shadow programs', async t => {
+  const { StreamPrograms } = await import('../src/game/three/shader-warmup');
+  const group = new THREE.Group(), material = new THREE.MeshStandardMaterial(), geometry = new THREE.PlaneGeometry();
+  t.after(() => { material.dispose(); geometry.dispose(); });
+  const batch = () => {
+    const mesh = new THREE.BatchedMesh(1, 4, 6, material);
+    mesh.addInstance(mesh.addGeometry(geometry));
+    mesh.castShadow = true;
+    group.add(mesh);
+    t.after(() => { mesh.dispose(); });
+    return mesh;
+  };
+  const plain = batch(), paint = batch(), twin = batch();
+  const programs = new StreamPrograms();
+  assert.deepEqual(programs.collect(group), [plain]);
+  assert.equal(shadowCasterBatches(group, programs.depth).flatMap(make => make()).length, 1);
+  paint.setColorAt(0, new THREE.Color('#972525'));
+  twin.setColorAt(0, new THREE.Color('#765e4a'));
+  assert.deepEqual(programs.collect(group), [paint]);
+  assert.equal(shadowCasterBatches(group, programs.depth).flatMap(make => make()).length, 1);
+  assert.equal(shadowCasterBatches(group).flatMap(make => make()).length, 2);
+  assert.deepEqual(shadowCasterBatches(group, programs.depth), []);
+});

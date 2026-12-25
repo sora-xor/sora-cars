@@ -1,5 +1,7 @@
 # Live races on the real 1986 roads: feasibility and plan
 
+**Historical engineering study.** The circuit sizes, proof timings and profile identities below describe the 2026 road experiments. First-release Stock settlement uses [public replay and checkpoint signatures](game-terminal-history.md). See [native browser generation](native-browser-generation.md) for the current profile identity and the separate simulation exports.
+
 Status on November 19, 2026. Local and live Arcade races now draw the same real
 roads. RaceV1 still requires release qualification. The feasibility study below
 describes the November 12 baseline. “Implementation” records the subsequent

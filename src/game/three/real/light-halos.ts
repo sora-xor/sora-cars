@@ -44,6 +44,7 @@ export class RealHalos {
     haloColour: { value: new THREE.Color() },
     haloCore: { value: 40 },
     haloGain: { value: 1 },
+    haloCity: { value: 0 },
     haloFog: { value: 0 },
     haloMist: { value: 0 },
     haloAir: { value: new THREE.Color() },
@@ -66,7 +67,7 @@ export class RealHalos {
         attribute vec4 haloAt;
         uniform float haloPixels, haloFog, haloMist, haloSkirtFall;
         varying vec2 vOffset;
-        varying float vWeight, vCore, vDistance, vWide, vSkirt, vReach, vThrough;
+        varying float vWeight, vCore, vUnresolved, vWide, vSkirt, vReach, vThrough;
         void main() {
           vec4 view = viewMatrix * vec4(haloAt.xyz, 1.);
           float distance = length(view.xyz);
@@ -82,7 +83,12 @@ export class RealHalos {
           vReach = reach;
           vOffset = position.xy * reach;
           view.xy += vOffset;
-          vWeight = haloAt.w; vDistance = distance;
+          // Once the cast fixture spans several pixels its own curved glass
+          // supplies the core. A white billboard here would cover the housing.
+          vUnresolved = 1. - smoothstep(3., 8., ${(2 * LENS_RADIUS).toFixed(3)} / pixelMetres);
+          // Only the air between the glass and the lens scatters. At
+          // close range a full billboard veils the entire fixture.
+          vWeight = haloAt.w * smoothstep(0., 7., distance);
           // The same air as the fog between the lamp and the camera: the haze and the ground mist (real/light-fog.ts).
           float rise = max((haloAt.y - cameraPosition.y) / ${MIST_HEIGHT.toFixed(1)}, -3.);
           float path = abs(rise) > 1e-3 ? (1. - exp(-rise)) / rise : 1. - .5 * rise;
@@ -91,21 +97,32 @@ export class RealHalos {
         }`,
       fragmentShader: /* glsl */ `
         uniform vec3 haloColour, haloAir;
-        uniform float haloCore, haloGain;
+        uniform float haloCore, haloGain, haloCity;
         varying vec2 vOffset;
-        varying float vWeight, vCore, vDistance, vWide, vSkirt, vReach, vThrough;
+        varying float vWeight, vCore, vUnresolved, vWide, vSkirt, vReach, vThrough;
         void main() {
           float r = length(vOffset);
           // The lens: a disc of constant radiance whose energy is kept as it widens to a pixel and a half.
-          float lens = (1. - smoothstep(vCore * .7, vCore, r)) * haloCore * pow(${LENS_RADIUS.toFixed(3)} / vCore, 2.);
+          float lens = (1. - smoothstep(vCore * .7, vCore, r)) * haloCore * vUnresolved * pow(${LENS_RADIUS.toFixed(3)} / vCore, 2.);
           // The wet air's forward scatter: a tight bright shell and a soft wider glow, gone by the reach. The glow widens
           // with the lamp's distance (the droplets' forward lobe holds its angle), its radiance falling as it does
           // (vSkirt), so the overlapping skirts of a far row do not pile into a band.
           float shell = exp(-r / .32) * .8 + exp(-r / vWide) * .24 * vSkirt;
+          // Forward spill at the bottom of a resolved shade. Keep the
+          // housing clear and taper it away before adjacent halos meet.
+          float below = max(0., -vOffset.y);
+          float slit = abs(vOffset.x) / (.16 + .46 * below);
+          shell += (1. - vUnresolved) * 1.56 * smoothstep(.09, .33, below)
+            * exp(-1.97 * below - slit * slit);
           shell *= 1. - smoothstep(vReach * .6, vReach, r);
           // Lens: white-hot (the sodium's colour saturates toward white), the halo the lamp's own colour.
           vec3 hot = mix(haloColour, vec3(1.), .35);
           vec3 light = (hot * lens + haloColour * shell * haloGain) * vWeight * vThrough;
+          // At night on the long Tokyo avenues, keep a small amber corona
+          // around each distant bulb as its shade falls below pixel size.
+          // Limit it to the inner halo so adjacent lamps remain separate.
+          float corona = exp(-4.8 * r / vCore) + .16 * exp(-2.8 * r / vWide) * vSkirt;
+          light += haloColour * haloCity * haloGain * vUnresolved * corona * 11. * vWeight * vThrough;
           gl_FragColor = vec4(light, 1.);
         }`,
     });

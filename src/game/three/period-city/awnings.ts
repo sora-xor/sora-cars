@@ -25,6 +25,8 @@ const NOREN_WORDS = ['そば', 'すし', 'めし', '甘味', '酒', 'うどん',
 export const NOREN_HEIGHT = .72;
 const NOREN_PANEL = .55;
 const ROWS = Math.ceil((WORDS.length + NOREN_WORDS.length) / COLUMNS), WIDTH = COLUMNS * CELL.width, HEIGHT = ROWS * CELL.height;
+/** The Real cloth shader distinguishes short doorway curtains from striped awnings. */
+export const NOREN_ATLAS = { columns: COLUMNS, rows: ROWS, first: WORDS.length } as const;
 /** The valance's share of a print, from its bottom edge. */
 export const AWNING_VALANCE = 40 / CELL.height;
 const STRIPES = 14;

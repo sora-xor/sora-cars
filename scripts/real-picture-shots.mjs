@@ -86,8 +86,6 @@ try {
         track = bundle.track; streetPresentation = presentation.streetPresentation;
       }
       const ready = () => ['sceneryAsset', 'carAsset', 'understoryAsset', 'lightingAsset', 'groundAsset', 'shaderAsset'].every(key => canvas.dataset[key] === 'detailed');
-      // The frame is read at the world canvas's own size (the game's 2D canvas carries a transform of its own).
-      const copy = document.createElement('canvas'), copy2d = copy.getContext('2d');
       let preRan = false;
       window.__shots = {
         async capture(scene, strip, step, keep) {
@@ -104,8 +102,8 @@ try {
           } else {
             state = structuredClone(window.soraCars.state());
             if (scene.lap !== null) {
-              const lapLength = window.soraCars.trackLength?.() ?? state.cars.reduce((m, c) => Math.max(m, c.progress), 0);
-              const shift = Math.round(scene.lap * lapLength) - state.cars[text.playerSlot].progress;
+              const courseMm = getRaceWorld(canvas).course.length * 1000;
+              const shift = Math.round(scene.lap * courseMm) - state.cars[text.playerSlot].progress;
               for (const car of state.cars) car.progress += shift;
             }
             options = { playerSlot: text.playerSlot, names: text.names, controls: 1, hud: false, skins: state.cars.map(c => c.slot === text.playerSlot ? 0 : (c.slot + 1) % 6) };
@@ -129,11 +127,14 @@ try {
           for (let i = 0; i < settle; i++) { draw(); if (i % 8 === 7) await new Promise(r => setTimeout(r, 0)); }
           window.__soraPixelArt?.resetHistory?.();
           for (let i = 0; i < 7; i++) draw();
+          // Read the world canvas in the same task as its draw. Copying an
+          // offscreen WebGL surface through drawImage can reuse an earlier
+          // snapshot while requestAnimationFrame is paused between shots.
+          let size;
           const grab = () => {
             const source = draw();
-            if (copy.width !== source.width || copy.height !== source.height) { copy.width = source.width; copy.height = source.height; }
-            copy2d.drawImage(source, 0, 0);
-            return copy.toDataURL('image/png');
+            size = [source.width, source.height];
+            return source.toDataURL('image/png');
           };
           const images = [grab()];
           for (let i = 1; i <= strip; i++) {
@@ -141,7 +142,7 @@ try {
             for (let c = 0; c < state.cars.length; c++) state.cars[c][progress] = base[c] + Math.round(i * step * 1000);
             if (i % keep === 0) images.push(grab()); else draw();
           }
-          return { images, ready: ready(), size: [copy.width, copy.height] };
+          return { images, ready: ready(), size };
         },
       };
     }, { route: first.route ?? null, rain: Number(cfg.rain), pre: cfg.pre, settle: Number(cfg.settle) });

@@ -10,8 +10,8 @@ import { RACE_ROAD } from '../src/game/race-roads-table';
 import { vehicleSpec } from '../src/game/drive/vehicle';
 import { DRAFT_RANGE, STOCK_TUNE, TRACTION_SPEED, TUNE_BOUNDS, TUNE_FIELDS, inWake, isStockTune, stepTunedRace, validateTune, type CarTune } from '../src/game/tuned-engine';
 import {
-  MAX_FUNDS, PRACTICE_FIELDS, PURSE, STARTING_FUNDS, STORY_TORU, TECH_BRANCHES, TECH_NODES, applyAward, buildValue, buyPart, fieldRivals,
-  fitPart, fittedParts, garageTune, missingRequirements, newGarage, partState, raceAward, readGarage, rivalBuild, storyClearBonus, storyRivals, techNode, tuneFor,
+  GarageVisit, MAX_FUNDS, PRACTICE_FIELDS, PURSE, STARTING_FUNDS, STORY_TORU, TECH_BRANCHES, TECH_NODES, applyAward, buildValue, buyPart, fieldRivals,
+  fitPart, fittedParts, garageTune, missingRequirements, newGarage, partState, practicePrizes, projectParts, projectTune, raceAward, readGarage, rivalBuild, setGarageGoal, storyClearBonus, storyRivals, techNode, tuneFor,
   type GarageSave,
 } from '../src/game/garage-tech';
 
@@ -211,6 +211,115 @@ test('buying spends prize money, a fork’s second option goes into storage and 
   assert.equal(buildValue(fittedParts(save)), cost('engine-intake') + cost('engine-cams') + cost('engine-highrev'));
 });
 
+test('a garage visit unwinds a whole project in reverse order, including the route and cleared goal', () => {
+  const visit = new GarageVisit();
+  const start = setGarageGoal(rich(), 'chassis-lsd', 'chassis-rally');
+  const states = [start];
+  for (const step of projectParts(start, start.goal!)) states.push(visit.buy(states.at(-1)!, step.id));
+  let save = states.pop()!;
+  assert.equal(save.goal, undefined);
+  assert.equal(visit.undo(save, 'chassis-tyres'), save, 'cannot remove a prerequisite first');
+  while (states.length) {
+    const id = visit.latest(save)!.id;
+    save = visit.undo(save, id);
+    assert.deepEqual(save, states.pop());
+    assert.equal(visit.undo(save, id), save, 'the same button cannot refund twice');
+  }
+  assert.deepEqual(save, start);
+  assert.equal(visit.latest(save), undefined);
+});
+
+test('undo handles storage and immediate fitting, preserving later changes on the rest of the car', () => {
+  const garage = ['engine-intake', 'engine-cams', 'engine-highrev', 'turbo-controller', 'turbo-intercooler', 'turbo-twin', 'turbo-big'].reduce(buyPart, rich());
+  const id = 'engine-torque';
+  for (const autoFit of [false, true]) {
+    const visit = new GarageVisit();
+    const bought = visit.buy(setGarageGoal(garage, id), id, autoFit);
+    assert.equal(partState(bought, id), autoFit ? 'fitted' : 'stored');
+    const changed = setGarageGoal(fitPart(fitPart(bought, id), 'turbo-big'), 'body-windtunnel', 'body-light');
+    assert.deepEqual(visit.undo(changed, id), setGarageGoal(fitPart(garage, 'turbo-big'), 'body-windtunnel', 'body-light'));
+  }
+});
+
+test('receipts expire on leaving the garage, reloading or changing the balance', () => {
+  const id = 'chassis-tyres';
+  const visit = new GarageVisit(), save = visit.buy(newGarage(), id);
+  assert.equal(save.money, 0);
+  assert.throws(() => visit.buy(save, 'body-cage'));
+  assert.equal(visit.latest(save)?.id, id, 'failed purchase does not replace the receipt');
+  const award = raceAward(save, { field: 'club', trackId: 0, cars: 8, place: 1, clean: true });
+  for (const changed of [readGarage(save), applyAward(save, award)]) {
+    assert.equal(visit.latest(changed), undefined);
+    assert.equal(visit.undo(changed, id), changed);
+  }
+  visit.end();
+  assert.equal(visit.undo(save, id), save, 'even a race without a payout ends the visit');
+});
+
+test('a pinned route previews the exact car built through either setup and every cross-branch prerequisite', () => {
+  const projects = [
+    ['engine-fulltune', ['engine-intake', 'engine-cams'], ['turbo-controller', 'turbo-intercooler']],
+    ['turbo-antilag', ['turbo-controller', 'turbo-intercooler'], ['engine-intake', 'engine-cams']],
+    ['chassis-lsd', ['chassis-tyres', 'chassis-coilovers'], ['turbo-controller']],
+    ['body-windtunnel', ['body-cage', 'body-bumpers'], ['chassis-tyres', 'chassis-coilovers']],
+  ] as const;
+  for (const [goal, branch, cross] of projects) {
+    const choices = techNode(goal)!.requiresAny!;
+    for (const via of choices) {
+      const steps = [...branch, via, ...cross, goal];
+      let save = setGarageGoal(rich(), goal, via);
+      const preview = projectTune(save, goal);
+      assert.deepEqual(save, { ...rich(), goal, goalVia: via }, 'previewing spends nothing');
+      assert.deepEqual(projectParts(newGarage(), goal, via).map(part => part.id), steps);
+      for (const [i, step] of steps.entries()) {
+        save = readGarage(JSON.parse(JSON.stringify(save)));
+        assert.equal(save.goal, goal);
+        assert.equal(save.goalVia, save.owned.includes(via) ? undefined : via);
+        assert.deepEqual(projectParts(save, goal).map(part => part.id), steps.slice(i), `${goal} via ${via} before ${step}`);
+        assert.deepEqual(projectTune(save, goal), preview, 'the finished car stays the same as prerequisites are bought');
+        save = buyPart(save, step);
+      }
+      assert.equal(save.money, MAX_FUNDS - buildValue(steps));
+      assert.deepEqual(garageTune(save), preview, `${goal} via ${via}`);
+      assert.ok(!('goal' in save) && !('goalVia' in save), 'buying the goal clears the whole pin');
+      assert.deepEqual(projectTune(save, goal), preview, 'an already fitted part is counted once');
+
+      // Buying the other option stores it. The preview shows the result of fitting it, with the capstone intact.
+      const other = choices.find(id => id !== via)!;
+      const swap = projectTune(save, other), stored = buyPart(save, other);
+      assert.deepEqual(garageTune(stored), preview);
+      assert.notDeepEqual(swap, preview);
+      assert.deepEqual(projectTune(stored, other), swap);
+      assert.deepEqual(garageTune(fitPart(stored, other)), swap);
+    }
+  }
+  assert.throws(() => projectTune(newGarage(), 'ghost-part'), RangeError);
+});
+
+test('the LSD starts with affordable tyres and falls back to the cheaper route when no valid setup is pinned', () => {
+  const start = newGarage(), goal = 'chassis-lsd', goalVia = 'chassis-rally';
+  const pinned = setGarageGoal(start, goal, goalVia), plain = { ...start, goal };
+  const steps = ['chassis-tyres', 'chassis-coilovers', 'chassis-touge', 'turbo-controller', goal];
+  assert.deepEqual(projectParts(start, goal).map(part => part.id), steps);
+  assert.deepEqual(projectTune(start, goal), tuneFor(steps));
+  assert.equal(buyPart(pinned, steps[0]!).money, 0);
+  assert.notDeepEqual(projectTune(pinned, goal), projectTune(start, goal));
+  for (const invalid of ['chassis-tyres', 'engine-highrev', 'ghost-part', 42, [goalVia]]) {
+    assert.deepEqual(readGarage({ ...pinned, goalVia: invalid }), plain);
+  }
+  assert.deepEqual(readGarage({ ...start, goalVia }), start, 'a route cannot survive without its goal');
+  assert.deepEqual(setGarageGoal(pinned, 'body-cage', goalVia), { ...start, goal: 'body-cage' });
+  assert.deepEqual(setGarageGoal(pinned), start);
+
+  // The player took the other fork after all. Do not sell them the rally setup as a second prerequisite.
+  const changed = steps.slice(0, 3).reduce(buyPart, setGarageGoal(rich(), goal, goalVia));
+  assert.equal(changed.goal, goal);
+  assert.ok(!('goalVia' in changed));
+  assert.deepEqual(readGarage({ ...changed, goalVia }), changed);
+  assert.deepEqual(projectParts(changed, goal).map(part => part.id), ['turbo-controller', goal]);
+  assert.deepEqual(projectTune(changed, goal), tuneFor(steps));
+});
+
 test('saved garages keep only parts this build recognises with their requirements intact', () => {
   assert.deepEqual(readGarage(null), newGarage());
   assert.deepEqual(readGarage({ version: 2 }), newGarage());
@@ -230,7 +339,7 @@ test('prize money pays by place and tier, rewards clean driving and pays each st
   const save = newGarage();
   assert.deepEqual(raceAward(save, { place: 1, cars: 8, field: 'club', clean: true }), { purse: 6000, clean: 1000, chapter: 0, total: 7000, unlocked: 'touge' });
   assert.equal(raceAward(save, { place: 4, cars: 8, field: 'club', clean: false }).unlocked, null, 'only a podium opens the next field');
-  assert.equal(raceAward(save, { place: 8, cars: 8, field: 'legends', clean: false }).total, Math.round(PURSE[7]! * 3.4));
+  assert.equal(raceAward(save, { place: 8, cars: 8, field: 'legends', clean: false }).total, Math.round(1500 * 3.4));
   assert.equal(raceAward(save, { place: 2, cars: 2, field: 'club', clean: false }).purse, PURSE[7]);
   assert.equal(raceAward({ ...save, fields: ['club', 'touge'] }, { place: 1, cars: 8, field: 'club', clean: false }).unlocked, null);
   assert.throws(() => raceAward(save, { place: 9, cars: 8, field: 'club', clean: false }));
@@ -242,6 +351,37 @@ test('prize money pays by place and tier, rewards clean driving and pays each st
   assert.equal(raceAward(save, { place: 5, cars: 8, field: null, chapter: 4, objective: false, clean: false }).chapter, 0);
   assert.deepEqual(applyAward(save, raceAward(save, { place: 1, cars: 8, field: 'club', clean: true })).fields, ['club', 'touge']);
   assert.equal(applyAward({ ...save, money: MAX_FUNDS - 1 }, story, 4).money, MAX_FUNDS);
+});
+
+test('practice rewards longer courses across the field and quotes the actual win and clean bonus', () => {
+  const save = newGarage();
+  assert.deepEqual([0, 1, 2].map(track => practicePrizes('club', track)), [
+    { win: 10800, clean: 1800 }, { win: 9000, clean: 1500 }, { win: 6000, clean: 1000 },
+  ]);
+  for (const { id: field, prize } of PRACTICE_FIELDS) for (const [trackId, course] of [180, 150, 100].entries()) {
+    const { win, clean } = practicePrizes(field, trackId);
+    const result = { cars: 8, field, trackId, finished: true, clean: true };
+    assert.equal(raceAward(save, { ...result, place: 1 }).total, win + clean);
+    const shares = field === 'club' ? PURSE : [6000, 4500, 3500, 3100, 2700, 2300, 1900, 1500];
+    for (const [i, share] of shares.entries()) {
+      const award = raceAward(save, { ...result, place: i + 1 });
+      assert.equal(award.purse, Math.round(share * prize * course / 10000));
+      assert.equal(award.clean, clean);
+      assert.equal(raceAward(save, { ...result, place: i + 1, clean: false }).total, award.purse);
+    }
+    const story = raceAward(save, { ...result, field: null, place: 1, chapter: 0, objective: true });
+    assert.equal(story.total, 8400 + storyClearBonus(0), 'course premium applies only in practice');
+  }
+  assert.throws(() => practicePrizes('club', 3), RangeError);
+});
+
+test('a wreck or timeout pays nothing and unlocks nothing, even with a podium ranking', () => {
+  const save = newGarage();
+  for (const field of ['club', 'legends', null] as const) for (const place of [1, 3, 8]) {
+    const award = raceAward(save, { place, cars: 8, field, trackId: 0, finished: false, chapter: 0, objective: true, clean: true });
+    assert.deepEqual(award, { purse: 0, clean: 0, chapter: 0, total: 0, unlocked: null });
+    assert.deepEqual(applyAward(save, award, 0), save);
+  }
 });
 
 test('opponent builds respect prerequisites and budgets, spread through the field', () => {

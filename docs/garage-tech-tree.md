@@ -1,12 +1,30 @@
 # Garage tech tree
 
-The garage now has a **整備ノート / tech tree** (`#/tuning`, from 車庫 / GARAGE).
-Prize money earned in local practice and story races buys performance parts. In
-story mode the tree also opens by itself after each chapter's cutscenes, as the
-**pre-race garage** (below). Parts change only those local races. **Live XOR races and the Tokyo street run
-always use the equal-performance stock car**, as
-[performance-classes.md](performance-classes.md) requires: no per-player
-multipliers ever reach a staked session, a proof or a RaceV1 transcript.
+Open **車庫 / Garage → 整備ノート / Tech tree** (`#/tuning`) to spend local
+prize money on performance parts. The same notebook opens before every
+Arcade story race. Choose a course to see the crew’s next pick.
+
+| Course | First pick with ¥12,000 | What to look for next |
+| --- | --- | --- |
+| Hakone | Sport tyres for ¥12,000 | Coilovers and the touge setup help through the hairpins. |
+| Yokohama | Roll cage for ¥5,100 | Save for tyres and the rally setup for wet corners. |
+| Nikko | Boost controller for ¥6,900 | At Club Night, spend the remaining ¥5,100 on the cage. Then build toward high-rev spec for the straight. |
+
+**Changed your mind?** Use **Undo purchase** to recover the full price
+before leaving the notebook or starting a race. You can undo several buys,
+newest first. The game saves each purchase immediately. Leaving or reloading
+ends the chance to undo it.
+
+**Save a setup for each road.** Once you own both options in a fork, use
+**Swap & compare** to fit one, then **Save for this road**. For example,
+save torque for Hakone and high-rev for Nikko. Changing course leaves the car
+alone. **Fit saved** restores those choices for free, in practice or before
+a story race. A saved setup remembers only the forks you could switch when
+you saved it. **Update saved** adds new choices or replaces the old ones.
+Clearing a setup leaves the car and purchased parts intact.
+
+Practice and Arcade story share this car. [Live races and proofs](performance-classes.md)
+always use equal performance.
 
 ## Where it applies
 
@@ -50,11 +68,11 @@ replays are unaffected by the garage.
 | `offroadLoss` | Friction against the guard rails, as the square of the field's ratio to stock: Arcade rails stand just beyond the road edge, so leaving the road means scraping one. Beyond a street route's edge it is also the verge's drag. |
 | `contactLoss`, `treeLoss`, `signLoss` | Toughness: damage per hit, 50% from car contact, 30% from rail and tree impacts, 20% from props. |
 | `driftCharge` | Boost energy each tick of a drift through a bend, steering into it at more than 90 km/h: half a point per point of the field in a tight corner (380 m radius), scaled by the bend's curvature, up to double. |
-| `draft` | In another car's wake (5–26 m behind, within 1.6 m), more drag removed and the limiter raised by the field (mm per tick × 0.03 = m/s). |
+| `draft` | The wind-tunnel body reduces drag and raises the limiter in another car’s wake. The car must travel at least 108 km/h, more than 4.5 m and less than 26 m behind, with under 1.6 m of lateral separation. |
 
 ## Story mode: the pre-race garage
 
-Every chapter runs: opening cutscenes → **出走前の整備 / pre-race garage** → race →
+Each Arcade chapter goes from opening cutscenes → **出走前の整備 / pre-race garage** → race →
 victory or retry cutscene → results. Retries and the next chapter both pass
 through the garage again. It is the tech tree with tonight's race on top
 (`src/game/story-pit.ts`, view `pit`, not a URL of its own):
@@ -75,7 +93,8 @@ through the garage again. It is the tech tree with tonight's race on top
   tonight's course (`setupSheet`; losses in red, below zero), the better one
   marked 今夜はこちら / BEST TONIGHT when it is at least 0.3 s ahead, and one
   press to swap an owned option in (free) or buy and fit the other.
-- **Tree cards carry tonight's seconds** (今夜 1.2秒速く / 1.2 S FASTER TONIGHT).
+- **The cards show tonight’s estimated time gain.** A swap shows the difference
+  from the fitted part when both measurements cover the same driving styles.
 - **Tonight's grid.** Rei's and Toru's build sheets: value and style, every
   fitted part with the ones new since their last race flagged 新 / NEW, and the
   crew's read (`rivalRead`): whether their setup options suit tonight's road,
@@ -92,8 +111,11 @@ pre-race garage, instead of linking away to the tech tree page.
 
 ### Course plans
 
-Each course has a fixed purchase order, `COURSE_TIPS[track].plan`, and the pick
-is the first step the car still lacks. The plans are held to story races
+Each course has a purchase order in `COURSE_TIPS[track].plan`. The crew first
+looks through the whole plan for useful free swaps in storage. When the car is
+set up for the road, the crew shows the first missing purchase and how much
+more to save if needed. Equal Cars pauses these recommendations.
+The plans are checked against story races
 (`tests/story-pit-balance.test.ts`). On Hakone's and Yokohama's first nights
 (IDs 0 and 1), a rookie on the crew's picks arrives with the car and money story
 mode gives them after clearing every earlier chapter on the first try, in 2nd
@@ -108,13 +130,20 @@ best clear-road time per yen from a stock car.
 | --- | --- | --- |
 | Hakone | Yui | Sport tyres → roll cage → coilovers → bumpers → steel armour → touge setup → … torque spec |
 | Yokohama | Daichi | Roll cage → tyres → intake → boost controller → coilovers → bumpers → armour → rally setup → … torque spec |
-| Nikko | Jun | Boost controller → intake → roll cage → tyres → intercooler → cams → high-rev spec → coilovers → … touge setup |
+| Nikko | Jun | Boost controller → intake → roll cage → tyres → intercooler → cams → high-rev spec → coilovers → … touge setup → big turbine |
 
-On the current report Yui's sport tyres podium 91% of the time on Hakone's first
-night (232 of 256; nothing 26%, roll cage 50%, intake 34%, boost controller 30%).
-On Yokohama’s first night, rookies arrive with those tyres already fitted. With
-no further purchase they clear 251 of 256 first attempts (98%). Daichi’s roll
-cage and intake clear 255 of 256 after either a second place or a clean win.
+On Hakone’s first night Yui’s sport tyres earned a podium in **227 of 256**
+rookie runs. The roll cage earned 134, intake 52, boost controller 45 and
+saving the money 53. Rookies arrived in Yokohama on those tyres. They cleared
+255 of 256 first attempts with Daichi’s roll cage and intake, 253 with just
+the cage, and 254 with no further purchase.
+
+On Nikko, fitting the big turbine after the touge setup cut the regular
+driver’s average deficit in the finale from 2.38 s to 1.34 s when the plan was
+chosen (with the new impacts it is 2.28 s). Buying a twin turbo before the
+suspension gained time on the first Nikko race in Act 3, but cost more time on
+the return to Hakone. The plan keeps the suspension first. Hakone and Yokohama
+both leave anti-lag until last.
 
 Since the Arcade courses moved onto their real roads (November 2026) the plans
 follow what each road rewards. Hakone's bends are taken at the tyres' limit, and
@@ -141,12 +170,12 @@ with the high-rev spec is offered the torque spec on Hakone, to own both and
 re-fit per road. Otherwise the player's choice stands and the plan moves on: the
 lightweight body is not swapped for Yui's armour (different drivers), a big
 turbine is not doubled by a twin on Hakone, and on Nikko a rally setup owner is
-not sold Jun's touge setup (neither is built for that road). Buying a fork option in
-the tree fits it only if the car has neither option fitted; one bought there
-while the other is fitted goes into storage, and the fitted one stays until the
-player swaps, free. In the pre-race garage the pick and the setup sheet buy *and
-fit* (`buyfit:`), because they are tonight's choice. When the plan's option is
-the stored one, the pick is to swap it in.
+not sold Jun's touge setup (neither is built for that road). The button tells you what happens to a second option.
+**Buy & store** in the tree or a practice goal keeps the current setup.
+**Buy & fit** on the comparison sheet, crew pick or pre-race goal switches
+to the new part. Both choices let you swap later for free. Equal Cars pauses
+purchases and swaps while you browse. You can still undo a purchase from
+the same visit.
 
 ## The tree
 
@@ -159,9 +188,9 @@ it into storage. Every capstone needs a part from another branch.
 | Branch (crew) | I | II | III (fork) | IV |
 | --- | --- | --- | --- | --- |
 | エンジン ENGINE (Aki) | Intake & exhaust ¥6.9k | Cams & ported head ¥15k | High-rev spec ¥18k (Nikko) / Torque spec ¥30k (Hakone) | Full-tune engine ¥66k (+ Intercooler) |
-| ターボ TURBO (Jun) | Boost controller ¥6.9k | Intercooler ¥9k | Big turbine ¥20k / Twin turbo ¥20k | Anti-lag ¥70k (+ Cams) |
-| 足回り CHASSIS (Daichi) | Sport tyres ¥12k | Coilovers ¥22k | Touge setup ¥34k (Hakone) / Rally setup ¥36k (Yokohama) | Mechanical LSD ¥95k (+ Boost controller) |
-| ボディ BODY (Yui) | Roll cage ¥5.1k | Reinforced bumpers ¥8k | Lightweight ¥42k / Steel armor ¥25k | Wind-tunnel body ¥75k (+ Coilovers) |
+| ターボ TURBO (Jun) | Boost controller ¥6.9k | Intercooler ¥9k | Big turbine ¥20k / Twin turbo ¥20k | Anti-lag ¥58k (+ Cams) |
+| 足回り CHASSIS (Daichi) | Sport tyres ¥12k | Coilovers ¥22k | Touge setup ¥34k (Hakone) / Rally setup ¥36k (Yokohama) | Mechanical LSD ¥84k (+ Boost controller) |
+| ボディ BODY (Yui) | Roll cage ¥5.1k | Reinforced bumpers ¥7.3k | Lightweight ¥42k / Steel armor ¥25k | Wind-tunnel body ¥75k (+ Coilovers) |
 
 The engine names fit every body the tree serves (four-cylinder TENKU 86, the
 rotary and the sixes), so the engine fork is a *spec*, not a cylinder count. The
@@ -175,23 +204,20 @@ much to it somewhere else (`tests/garage-balance.test.ts`):
 
 | Option | Effect | Hakone | Yokohama | Nikko |
 | --- | --- | --- | --- | --- |
-| High-rev spec | +96 top speed, −2 accel, more engine braking, more rail scrape | −0.3 s | 0.5 s | **1.0 s** |
-| Torque spec | −60 top speed, +10 accel, +12 low-speed pull, less rail scrape | **2.1 s** | 1.7 s | 0.0 s |
-| Touge setup | dry grip (+2% load, +4% damping), drift charge, steering; less rain grip | **3.2 s** | 1.7 s | 0.6 s |
-| Rally setup | rain grip, −20 rail scrape, −4 crosswind, +6 low-speed pull | 2.5 s | **3.0 s** | 0.7 s |
+| High-rev spec | +96 top speed, −2 accel, less engine braking, more rail scrape | −0.3 s | 0.7 s | **0.9 s** |
+| Torque spec | −60 top speed, +10 accel, +12 low-speed pull, less rail scrape | **2.1 s** | 1.8 s | 0.1 s |
+| Touge setup | dry grip, drift charge and steering, no extra wet grip | **3.5 s** | 2.0 s | 0.5 s |
+| Rally setup | rain grip, −20 rail scrape, −4 crosswind, +6 low-speed pull | 3.0 s | **3.1 s** | 0.8 s |
 
-Seconds a race averaged over the five driver profiles, from seeded probes (12
-rookie and 8 regular seeds, one run per AI driver;
-`output/dec05/techtree/audit/fork-probe-final.txt` on the branch) until
-`npm run balance:garage` remeasures them into `src/game/garage-race-gains.json`.
-The turbo fork stays a feel choice, both for boost users: the **big turbine**
-pulls harder and a little longer (+420 boost speed, a cheaper burst) but refills
-slower; the **twin turbo** kicks the moment it is pressed (boost kick) and
-refills faster. Each wins somewhere (the big turbine for regulars on Nikko and
-aces on Yokohama, the twin for pros on Nikko). The body fork stays a driving-style choice: lightweight for clean
-drivers, steel armour for drivers who hit things.
+These are the card estimates from `src/game/garage-race-gains.json`, averaged
+across five reference drivers. Each measures one part added to its prerequisites.
+A swap from high-rev to torque saves an estimated 2.4 s on Hakone and costs
+0.8 s on Nikko. The turbo fork depends on how the driver boosts. The big turbine
+pulls harder and longer and refills more slowly. The twin turbo kicks in as
+soon as the driver presses boost and refills quickly. Lightweight rewards
+clean driving and steel armour helps with recovery after contact.
 
-Buying one option at each fork and all four capstones costs ¥487,900–¥518,900. Buying all 20 parts costs ¥615,900. Effects are in
+Buying one option at each fork and all four capstones costs ¥464,200–¥495,200. Buying all 20 parts costs ¥592,200. Effects are in
 `TECH_NODES` (`src/game/garage-tech.ts`), and each part carries a `bestFor` tag
 that the page shows beside its measured seconds a race ("FOR DRIFTERS"). The
 balance tests hold each tag to its promise. Prices follow what each part is
@@ -205,8 +231,8 @@ Four garage-only mechanics are zero at stock, so RaceV1 never sees them:
   *into* it at speed refills the turbo, more in tighter bends. Steering out of
   the bend charges nothing, so wiggling the wheel does not pay. Ace drivers with
   these parts drift through every bend.
-- **Slipstream** (Wind-tunnel body): the speed cap rises in another car's wake,
-  5–26 m behind and within 1.6 m.
+- **Slipstream** (Wind-tunnel body). Every car gets some help in another car’s
+  wake. The body further reduces drag and raises the speed cap.
 - **Boost kick** (twin turbo, anti-lag): extra push while boosting, so short
   bursts reach boost speed sooner.
 - **Traction** (torque spec, full-tune engine, tyres, rally, LSD, cage, bumpers,
@@ -214,43 +240,65 @@ Four garage-only mechanics are zero at stock, so RaceV1 never sees them:
   cornering grip.
 
 The race HUD shows ドリフト充電 / DRIFT CHARGE and スリップストリーム /
-SLIPSTREAM chips while those mechanics are working.
+SLIPSTREAM chips while those mechanics are working. The wind-tunnel chip
+follows the driving model’s wake flag. Drift charge counts only extra energy
+that fits in the tank, including charge gained during a boost. The results
+show the amount gained as a percentage of a tank and the time spent drafting
+when those parts were active.
 
 ### Reading a part
+
+Choose a practice course at the top of the notebook to see the crew’s pick,
+each card’s estimate and the field’s first-place purse. The selection is
+shared with the home screen. Open the field list to compare the value of
+your fitted parts with each unlocked grid, see first and eighth prizes
+and check the clean bonus or unlock conditions. Stored parts stay out of
+the comparison. Start practice from the notebook when ready.
 
 Each card shows what the part does at a glance. Arrows rate it on the garage's
 six car stats (最高速 top speed, 加速 acceleration, ブースト boost, グリップ grip,
 雨・横風 rain & wind, and 耐久 toughness). A chip names any special mechanic it
 adds, trade-offs show in red, and a setup option names its road. The arrows come
 from the part's change on the stat bars' stock-to-finished scale
-(`src/game/part-effects.ts`). Locked cards keep their price beside 未解放.
+(`src/game/part-effects.ts`). On a swap, the chips show the net change from
+the other option, including any lost low-speed pull and wind resistance.
+Locked cards keep their price beside 未解放.
 
-Selecting a part shows:
+Selecting a part opens its detail panel.
 
-- **Seconds saved a race** on Hakone, Yokohama and Nikko for the drivers its tag
-  names, measured on the driving model (`RACE_GAINS` from
-  `src/game/garage-race-gains.json`, held to the balance report by the balance
-  tests). Signed: a setup option can lose time away from its road, shown red
-  below zero, with the other option's three times beneath. The pre-race garage
-  marks tonight's course.
-- **What it still needs:** a locked part names its missing requirements, both
-  setup options where either will do, and totals the whole project from your
-  garage, in buying order (`projectParts`: the mechanical LSD is a ¥169,900
-  project from an empty garage behind its ¥95,000 sticker). Every part still to
-  buy on the way is pencilled round (dashed, 必要 / NEEDED) in the tree.
-- **これを目標にする / SAVE UP FOR THIS:** pins the part as the garage's goal
-  (`GarageSave.goal`, cleared when bought). The notebook page then shows the
-  goal, the parts and yen left, progress against prize money and the next step
-  to buy.
-- **On your car:** every change as the driving model reads it, from your current
+- **Race time.** Each estimate shows the average seconds saved on that road
+  for the drivers the part serves. Red marks a loss. Use Compare to see the
+  other setup. Swaps compare against the fitted option, except for the body
+  fork where the measurements cover different driving styles.
+- **Project cost.** The bill includes every missing part. For example, the
+  ¥84,000 mechanical LSD costs ¥158,900 from an empty garage via touge, or
+  ¥160,900 via rally. The tree marks the prerequisites for the selected route.
+  The preview includes their effects. The time estimate covers the last part alone.
+- **Saving for a part.** Pin a route through the fork or use SAVE UP FOR THIS
+  on a single part. The goal survives a reload and appears in the pre-race
+  briefing. Progress counts money in the garage plus parts already bought
+  for that route. Owning both fork options counts the cheaper qualifying
+  route once. Free swaps leave progress unchanged. Each purchase needs a
+  separate click. Either setup satisfies its fork, and buying the goal
+  clears the pin.
+- **Paying for the next part.** If nothing on the route is affordable,
+  practice shows the cheapest unlocked step and a finish that would fund it.
+  For example, a ¥6,900 gap at Hakone Club Night takes a top-two finish or
+  third with two clean sectors (¥6,300 + ¥900). At Nikko it takes two wins
+  or one win with all four sectors clean. For multiple wins, the target
+  counts clean sectors across those races. Tap the target to compare the
+  required finish in every unlocked field. If you have no pin, the field list
+  shows the shortfall for the crew’s next recommendation instead.
+- **On your car.** The panel shows each change from your current
   car to the car with the part fitted (or without it, for a fitted part): km/h,
   seconds of boost, engine power, tyre, rain and oil grip, rail scrape and damage
   per hit as percentages. Fields the model folds into one quantity (the three
   impact losses into damage per hit, the two rain fields into rain grip) share a
   line. A fork option also lists what the other option takes with it, so a swap
   shows its trade-offs.
-- **The stat bars preview the part:** green where it gains, striped red where it
-  costs.
+- **Stat bars.** Green shows gains and striped red shows losses. The readings
+  include low-speed pull, dry and wet grip, and boost duration and refill time
+  measured in whole simulation ticks.
 
 ## Parts in 3D
 
@@ -279,26 +327,69 @@ A fork option bought into storage gets none of that; it shows 保管中 / IN STO
 
 ## Economy
 
-- New garages start with ¥12,000, enough for the sport tyres Yui picks for Hakone.
-- Purse by place: ¥6,000 / 4,500 / 3,500 / 2,800 / 2,200 / 1,700 / 1,300 / 1,000,
-  plus ¥1,000 for a **clean run** (no tree or sign impacts, at most one second off
-  the road). Practice fields multiply both: Club ×1.0, Touge ×1.6, Championship
-  ×2.4, Legends ×3.4. Story races pay ×1.2.
-- Each story chapter's first clear pays a one-time bonus of ¥8,000 + ¥1,500 per chapter.
-- A podium in a field unlocks the next one.
-- Replays, spectating and live races never pay.
+New garages start with ¥12,000, enough to buy the sport tyres Yui picks for
+Hakone. The table gives base prizes in yen before multipliers.
+
+| Race | 1st | 2nd | 3rd | 4th | 5th | 6th | 7th | 8th |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| Club Night and Arcade story | 6,000 | 4,500 | 3,500 | 2,800 | 2,200 | 1,700 | 1,300 | 1,000 |
+| Touge, Championship and Legends | 6,000 | 4,500 | 3,500 | 3,100 | 2,700 | 2,300 | 1,900 | 1,500 |
+
+A practice podium unlocks the next field. The three tuned fields pay more
+for fourth through eighth to help a newly promoted driver build a competitive
+car. Practice multiplies both placing and clean prizes by the field and the
+course. Club pays ×1.0, Touge ×1.6, Championship ×2.4 and Legends ×3.4.
+
+| Practice course | Multiplier | Club win | Per clean sector at Club | All four at Club |
+| --- | ---: | ---: | ---: | ---: |
+| Hakone | ×1.8 | ¥10,800 | ¥450 | ¥1,800 |
+| Yokohama | ×1.5 | ¥9,000 | ¥375 | ¥1,500 |
+| Nikko | ×1.0 | ¥6,000 | ¥250 | ¥1,000 |
+
+**Practice** divides the whole race into four equal distances. Each sector
+pays a quarter of the clean bonus at the flag if you avoid hard impacts and
+spend at most one second off the road in that sector. A rail brush can cause
+wear and still count as clean. The driving model uses the impact thresholds
+for damage, above 8 m/s of velocity change for rails and above 6 m/s for cars
+or props. A rail gives way, so a rail hit counts as 77% of the car’s own
+velocity change ([driving-model.md](driving-model.md)). Native races count
+non-oil environment contacts. A hit on the crossing tick belongs to the sector
+you just finished. Reversing cannot reopen a sector.
+
+The HUD briefly shows the outcome at each intermediate gate. Results break
+down the prize by place and clean sectors, show what cost each missed bonus,
+and link to the next part on your pinned route or the crew’s pick. The
+shortcut uses your balance after payout. Opening it spends nothing. If you
+finish eighth in a tuned field, **Compare fields** shows the third-place
+purse one field down. It opens the notebook at that grid. You keep the
+current field until you choose a different one.
+
+**Arcade story** uses the Club base scale at ×1.2 on every course. Its
+whole-race clean bonus of ¥1,200 still requires at most one second off road
+and no impacts above 4 m/s on the driving model. A first clear adds ¥8,000
+plus ¥1,500 per Arcade chapter ID.
+
+Wrecks and timeouts pay nothing and grant no podium unlock or story clear.
+Replays, spectating, street runs and live races never pay.
+
+The premium depends only on the road. A regular driver in a stock car takes
+about 177 s, 147 s and 86 s respectively. For the same place and field, the
+fastest earning course pays at most 20% more per minute in the current
+clear-road trials across the five drivers in stock and finished cars.
+The regression limit is 25%. Time between races is excluded.
 
 ## Opponents
 
-| Field | Rival builds | Drivers |
+| Field | Fitted rival parts | Drivers |
 | --- | --- | --- |
-| Club night | Stock | Club, two of the seven pro |
-| Touge battle | ¥24k–96k | Club and pro |
-| Championship | ¥64k–256k | Pro |
-| Legends | ¥108k–432k | Pro and ace |
+| Club Night | Stock | Club, two of the seven pro |
+| Touge Battle | ¥24,000–82,200 | Club and pro |
+| Championship | ¥59,900–222,200 | Pro |
+| Legends | ¥80,200–397,200 | Pro and ace |
 
-Rival builds spread from 40% to 160% of the field's budget through the grid, so
-mid-pack finishes are common and a podium needs a build near the field's median.
+The seven rivals start with 40% to 160% of the field budget. Each buys
+whole parts along its chosen route and can have money left over. The table
+shows what is actually fitted when you start seventh.
 Builds follow three purchase orders (power, boost, tough) through the same tree
 and prerequisites as yours; each buys its own branch first and the tyres and
 suspension before the capstones. On the driving model the rivals are `DriveAI`
@@ -316,17 +407,111 @@ Story rivals use `STORY_REI` / `STORY_TORU`: Rei from chapter ID 2 (boost build,
 pro driver) and Toru from ID 3 (power build, club driver). Since every chapter
 opens with the pre-race garage, the budgets assume a player who upgrades. Rei
 contests the lead through Act 3 with ¥140k, ¥140k, ¥200k and ¥220k (IDs 8–11;
-her cars have ¥122,900, ¥122,900, ¥164,900 and ¥200,900 in fitted parts). She
+her cars have ¥122,200, ¥122,200, ¥164,200 and ¥200,200 in fitted parts). She
 races the high-rev spec from ID 8, the right setup for Nikko and the wrong one
 for Hakone (ID 9; the build sheet says so), adds the lightweight body for the
 showdown and the rally setup, the Yokohama road's, only for the finale at Nikko.
-On a 24-seed probe (`output/dec05/techtree/audit/campaign-r6.txt`), a
-regular on the crew's picks beats the faster of Rei and Toru on the first try by
-0.5 s on average in Act 3 (Nikko −1.4, Hakone +3.3, Yokohama +0.6, Nikko −0.5 s).
-Regulars who buy the cheapest or the priciest part first lose by 0.7 s and
-0.9 s, and a rookie on the picks by 2.6 s; nobody stalls. The fixture's 64-run
-campaigns replace these numbers when `npm run balance:garage` is rerun. Toru's
-showdown (ID 10) build is ¥60k with the pro driver, which needs parts.
+In 64 campaigns the regular driver on the crew’s picks averaged a 1.18 s
+first-try lead over the faster rival in Act 3. The four margins were +0.03 s
+on Nikko, +5.61 s on Hakone, +1.33 s on Yokohama and −2.28 s on Nikko.
+Toru drives as a pro with a ¥60k budget in the showdown (ID 10).
+
+## Practice comparisons
+
+Run `npm run balance:garage -- --practice` to print wins, podiums, mean
+finishing position, clean sectors, bonus counts and mean prize per start.
+It leaves the card times and main report untouched. Add `--quick` for a one-seed check.
+
+The December comparison covers 2,352 eight-car starts from seventh. It was run
+before the new impacts and Legends’ ¥250k budget, and has not been repeated.
+Within each comparison, every build faces the same set of seeds. The regular
+keyboard driver uses the game's player steering. The pro AI uses the same
+controls as other rivals.
+
+Across the regular driver’s 816 starts, the previous whole-race check paid no
+clean bonuses. With the same inputs, 727 starts earned some credit, including
+159 that earned all four quarters. Hakone’s bends still make a perfect run
+much harder than Nikko’s straight.
+
+| Road | Starts | No credit | 1–3 clean sectors | All four |
+| --- | ---: | ---: | ---: | ---: |
+| Hakone | 272 | 88 | 168 | 16 |
+| Yokohama | 272 | 1 | 254 | 17 |
+| Nikko | 272 | 0 | 146 | 126 |
+
+- **Club Night** tested six opening builds over 24 starts per road. At Hakone,
+  sport tyres earned 24 podiums and 16 wins. At Nikko, boost alone won 3
+  times. Adding a roll cage for the remaining ¥5,100 brought that to 13 wins.
+  Cage and intake won 15. Both two-part starts fit the opening budget.
+  At Yokohama even the stock regular won all 24 races, making the harbor
+  a good place to learn the car and earn a first upgrade.
+- **Legends** compared four builds with player steering over 32 starts per
+  road. Swapping just the body on the crew's finished build gave these
+  results. Each result is out of 32 starts.
+
+| Road | Steel armor wins | Lightweight wins | Steel armor podiums | Lightweight podiums |
+| --- | ---: | ---: | ---: | ---: |
+| Hakone | 23 | 14 | 32 | 31 |
+| Yokohama | 11 | 31 | 32 | 32 |
+| Nikko | 0 | 2 | 6 | 11 |
+
+On Yokohama and Nikko, a finished Legends car with armor can now get a
+Lightweight suggestion for clean runs. Saving armor for that road dismisses
+the suggestion. The garage never subtracts the two body cards’ seconds,
+since each card describes a different driving style. On Hakone, the crew’s
+practice plan leaves Twin Turbo and Anti-Lag optional. The separate card
+estimates both round to 0.0 s on that road. In an additional comparison,
+the regular driver raced the Hakone crew build against the same 32 Legends
+grids without those two parts. Buying the pair for ¥78,000 improved the mean
+time from 157.33 s to 157.06 s and wins from 21 to 23. Both builds made all
+32 podiums. The pair remains available to drivers chasing the last few tenths.
+
+The pro AI also raced all 16 finished combinations over the same 32 seeds
+on every road. On Nikko it took 27 podiums with high-rev, big turbine,
+touge and Lightweight. Swapping just the engine to torque dropped that to
+6. On Hakone the pro won only once across all 512 starts. The regular
+driver's results above show why the AI alone is a poor guide to how much
+to soften that field. These are simulations, and individual runs depend on
+traffic, steering and driving style.
+
+## Progression over several races
+
+`npm run balance:garage -- --progression` follows 36 new garages for 36
+starts each. Each of the three roads gets a rookie and a regular keyboard
+driver with six seed groups per driver. Each garage takes affordable crew
+suggestions, races from seventh with player steering and moves up after a
+podium. Add `--quick` for a 12-start smoke test with one seed group.
+
+The December comparison paired the same 1,296 starts per version by road,
+driver, seed group and race number. It too predates the new impacts. The
+previous version used a whole-race clean bonus, the Club prize curve in every
+field and the complete Hakone turbo plan. The revised economy changes when
+drivers can buy parts and reach faster grids. These are simulated campaigns.
+The fixed-build comparisons above isolate car performance.
+
+| Measure | Previous | Revised |
+| --- | ---: | ---: |
+| Median first start with ¥100,000 in parts owned | 17 | 12 |
+| Garages reaching ¥100,000 in parts by start 36 | 35/36 | 36/36 |
+| Podiums | 314 | 424 |
+| Eighth-place finishes | 313 | 250 |
+| Garages opening Legends | 27/36 | 30/36 |
+
+**Nikko needs a different strategy for rookies.** Moving up immediately put
+the rookie in Championship sooner and increased last-place finishes. With
+`--progression --revisit`, the driver drops one field after finishing last
+and moves back up on a podium. These are the six Nikko rookie campaigns
+over 216 starts for each strategy.
+
+| Strategy | Eighth-place finishes | Podiums | Mean earnings over 36 starts |
+| --- | ---: | ---: | ---: |
+| Previous economy, highest unlocked field | 86 | 12 | ¥96,920 |
+| Revised economy, highest unlocked field | 115 | 12 | ¥186,615 |
+| Revised economy, revisit after eighth | 52 | 57 | ¥200,290 |
+
+The rookie never unlocked Legends in these Nikko runs. The comparison
+button offers a choice after a difficult race. It makes no automatic field
+changes and grants no extra prize.
 
 ## How it was balanced
 
@@ -343,8 +528,8 @@ drivers in `tests/helpers/garage-drivers.ts`:
   road, so a run with and without a part meets them at the same places.
 - **Club**, **pro** and **ace** are the opponent AIs.
 
-On a clear road in stock cars, a rookie takes about 2–7% longer than a pro.
-A regular takes 4.8% longer on Hakone, 1.1% on Yokohama and 0.3% on Nikkō.
+On a clear road in stock cars, a rookie takes about 4–8% longer than a pro.
+A regular takes 4.3% longer on Hakone, 1.0% on Yokohama and 2.3% on Nikko.
 Club drivers take about 3–4% longer. Each part is measured along its
 unlock path on all three tracks: on a clear road (40 rookie seeds, 12 regular
 seeds, one run per AI driver), or, for the pack-racing wind-tunnel body, from
@@ -360,8 +545,10 @@ npm run balance:garage -- --quick # rough numbers for iterating, writes tmp/
 ```
 
 A full run takes 25–40 minutes on 15 workers with the machine at load ~200
-(`WORKERS=<n>` sets the pool). The card seconds (`RACE_GAINS`) are written with
-the report, so cards and tests can no longer drift apart.
+(`WORKERS=<n>` sets the pool). The two runs for the new impacts shared a busy
+machine and took 160 minutes on 8 workers and 74 on 12. The card seconds
+(`RACE_GAINS`) are written with the report, so cards and tests can no longer
+drift apart.
 
 The tests re-run seven fingerprint races (every driver kind, drift, slipstream,
 tuned rivals, a practice field's grid and an equal-cars story grid) and compare
@@ -376,31 +563,32 @@ re-measured.
 - Every part saves at least a tenth of a second (3 ticks) a race for the drivers
   its tag names, averaged across the three courses. The cards round each course’s
   `RACE_GAINS` to tenths and show a loss as signed seconds: a setup option can
-  lose time off its own road by design (the high-rev six reads 0.2 S SLOWER
+  lose time off its own road by design (high-rev spec reads 0.3 S SLOWER
   on Hakone). `tests/part-effects.test.ts` holds each one ahead of its other
   option on its own road.
-- Each tier is a worse deal than the one before, so the capstone is the costliest
-  gain in every branch. Value per yen differs by at most 3× within a tier.
+- Each branch’s final upgrade saves the least time per yen in that branch.
+  The test allows up to 3× spread within tiers I–III and 2.25× for tier IV.
+  Pricing anti-lag at ¥58,000 and the mechanical LSD at ¥84,000 brings the
+  final tier from 2.62× to 2.17× (1.84× with the new impacts) while preserving the parts fitted by every
+  rival in the measured grids.
 - Every fork is a real choice. Each engine and chassis option saves at least
   0.3 s a race more than the other on its own road and loses as much somewhere
   else; each body option is the better buy per yen for the drivers its tag
-  names; each turbo wins somewhere for boost users. The high-rev six is top
-  speed (+96, about 7 km/h) with less engine braking and a harder rail scrape;
-  the torque six is low-speed pull. Averaged over the three roads, the high-rev
-  six saves pros and aces 19 ticks a race for ¥18k against the torque six's 43
-  for ¥30k. Rookies and regulars, who scrape the rails, get 45 ticks from the
-  torque six and 5 from the high-rev. The touge setup is tarmac and rain grip
-  with drift charge, the rally setup rail friction, traction and grip. An ace
-  saves 1.71 ticks per ¥1k with rally and 1.35 with touge; recovery drivers 1.91
-  with touge and 1.86 with rally.
-  Lightweight saves clean drivers 1.75 ticks per ¥1k and Armour saves 0.62.
-  Recovery drivers save 1.62 with Armour and 1.38 with Lightweight. Armour
-  takes at most 70% of the damage per hit. Big and Twin turbines each win on some track or for some
-  driver.
-- A finished car saves 9.8–11.2% of stock race time on Hakone, 13.3–13.7%
-  on the revised Yokohama route and 14.2–15.4% at Nikkō for regular, pro
-  and ace drivers. The regular’s clear-road Yokohama time falls from 147.0 s
-  to 126.9 s.
+  names; each turbo wins somewhere for boost users. High-rev spec adds top
+  speed (+96, about 7 km/h) with less engine braking and a harder rail scrape.
+  Torque spec gives more pull at low speed. The touge setup works best
+  on dry Hakone and the rally setup on wet Yokohama. The recommended road
+  depends on the clock as well as the car. A better road time does not
+  guarantee a better finish in traffic.
+- The reinforced bumpers now cost ¥7,300, down from ¥7,400 and before that
+  ¥8,000. On the [reconstructed roads](../world/research/road-widths-1986.md)
+  the bumpers save about 1.54 ticks per ¥1,000 for their audience. The best
+  third-tier deal, the lightweight body, saves 1.90 for clean drivers, and
+  armour 1.86 for drivers recovering from contact. This keeps the third tier
+  within the 25% allowance over the second (23%). No part's effects changed.
+- A finished car saves 9.8–10.6% of stock race time on Hakone, 13.0–13.7%
+  in Yokohama and 12.6–15.5% in Nikkō for the regular, pro and ace drivers.
+  The regular's clear-road Yokohama time falls from 146.7 s to 127.6 s.
 - The fields form a ladder for a pro starting 7th, raced in 32 lanes on each
   track, 0.15 m apart and within 2.4 m of its line (96 races per build; it was
   eight lanes 0.3 m apart, 24 races). Lanes further out run beside the rail: at
@@ -414,13 +602,20 @@ re-measured.
   races the other way. That is sharper than every one of 24 races, both ways. A
   true 95% podium rate fails it 86% of the time (71% for 24 of 24), and a true
   99% rate passes it 93% of the time (79%). A stock car cannot podium club night
-  every time (75 of 96). With the power build, Touge and Championship each
-  yielded 96 podiums at ¥420k. Stock scored none in Touge, and ¥120k scored
-  none in Championship. In Legends, ¥180k scored no podiums and the finished
-  power build scored 76 of 96. Ladder races run the whole field to the flag, so
-  a test car that wrecks takes the place it would really finish in. On the real
-  roads a ¥300k car has every part that pays, so Championship's rivals are built
-  from ¥160k (¥64k–256k) and Legends' from ¥270k (¥108k–432k). Each rung was
+  every time (59 of 96). At ¥420k the power build scored 96 podiums on
+  Touge and 96 in Championship. Stock scored none in Touge. The ¥120k car
+  scored two in Championship, the most this limit allows. In Legends the
+  ¥180k build scored one and the finished power build scored 71 (it needs
+  64). The finished boost build scored 67 and the tough build 19, with 13 of
+  those in Yokohama.
+  The whole field races to the flag
+  so a wrecked test car takes its actual place.
+- Championship's budget is now ¥154k per rival before applying the grid
+  spread, down from ¥160k. The old field on the revised roads yielded
+  only 93 podiums for the ¥420k car. Legends' is ¥250k, down from ¥270k
+  since the new impacts (below). The drivers,
+  purse multipliers and limits are unchanged.
+- In earlier tuning on the uniform-width courses, each rung was
   probed with partial runs of the 96 races before the regeneration (podiums of
   96). In Legends, ¥180k scored 5 from ¥230k, 2 from ¥245k, 1 from ¥260k and
   none from ¥270k; the finished car scored 80, 87, 80 and 76. Making the Legends
@@ -434,25 +629,16 @@ re-measured.
   never let a finished car podium. Two of
   club night's seven regulars drive as pros: with seven crew drivers a stock
   pro podiumed it 94 times in 96.
-- With equal cars a regular clears every Arcade story chapter at least half the
-  time (every one every time, except three of the four Hakone nights, IDs 2, 6
-  and 9, at 11 times in 12). Equal cars keep the chapter's drivers at their
-  story skills (`garageRace`); with the practice skills by slot the opening
-  Hakone night fell to 0 in 12. Against the
-  tuned rivals a stock regular cleared every measured attempt in harbor
-  chapters 4 and 7.
-- On the story's opening night on Hakone (96 seeds), a rookie with Yui's sport
-  tyres (¥12k, the whole starting purse) podiums 88% of the time (84 of 96):
-  more than three times as often as in a stock car (24%), and 38 points more
-  often than when the same ¥12k goes cheapest-first on the roll cage and the
-  intake (50%). The report keeps every seed's result, and the test holds the
-  picks at least 20 points above stock and 10 above cheapest-first, with the
-  seed-by-seed gain above zero at a one-sided 95% bound (0.28 measured: the
-  picks win 39 seeds that cheapest-first loses, the reverse 3). The ¥28,800
-  engine-and-boost build clears 30% of attempts against 50% for the cage and
-  intake. Before the real-road revision this check ran on the first harbor
-  night. On this version, 63 of 64 rookies who bought nothing cleared that night
-  on their first try.
+- With equal cars the regular driver clears every Arcade story chapter in
+  at least 10 of 12 attempts. With tuned rivals, a stock regular cleared
+  12 of 12 attempts in harbor chapters 4 and 7.
+- On Hakone's opening night, a rookie spending the ¥12k purse on Yui's
+  sport tyres made the podium in 85 of 96 races. Buying the cheapest
+  parts first (roll cage and intake) gave 53 podiums, the ¥28.8k power
+  build gave 17, and a stock car managed 16. The test requires a gain of
+  at least 20 percentage points over stock and 10 over the cheapest
+  parts, with a positive one-sided 95% lower bound on the paired gain.
+  The measured lower bound against the cheapest parts was 24 points.
 
 `tests/story-pit-balance.test.ts` plays the story's Arcade chapters the way
 story mode runs them: pre-race garage, race, prize money, retry until cleared.
@@ -480,16 +666,44 @@ after 15 tries counts as a wall. It holds:
 
 | Garage habit (64 runs each) | Mean races recorded (a stall counts as 16) | Act 3 lead over the faster rival |
 | --- | --- | --- |
-| Crew's picks: rookie / regular | 12.1 / 12.0 | −2.6 s / 0.6 s |
-| Cheapest first: rookie / regular | 13.9 / 12.0 | −4.6 s / −0.4 s |
-| Priciest first: rookie / regular | 12.4 / 12.0 | −3.3 s / −0.5 s |
-| Never buys: rookie / regular | 58.6, stalls on Hakone and at the showdown / 27.5, stalls at the showdown | −12.5 s / −8.8 s |
+| Crew's picks (rookie / regular) | 13.7 / 12.0 | −2.6 s / +1.2 s |
+| Cheapest first (rookie / regular) | 15.3 / 12.0 | −4.8 s / −0.9 s |
+| Priciest first (rookie / regular) | 13.5 / 12.0 | −4.0 s / −0.4 s |
+| Never buys (rookie / regular) | 95.3 / 29.8 | −13.8 s / −9.9 s |
 
-Both casual buying habits cleared every campaign. Across 64 rookie campaigns on
-the crew’s picks, no chapter took a third attempt. Every rookie campaign
-that bought nothing stalled at the showdown.
+All 384 campaigns that bought parts cleared every chapter. Following the
+crew's picks took at most five attempts per chapter for rookies and one for
+regulars. With upgrades available to rivals, every driver who bought nothing
+stalled at the showdown. Equal Cars remains a separate option for racing the
+story with stock cars throughout.
+
+A separate check used player steering assistance (version 4) for the
+reference keyboard drivers. It ran the crew’s picks on seeds 1–32 for each
+driver with the player slot passed to `arcadeDriveRace`. All 64 runs cleared
+the 12 Arcade chapters. Rookies averaged 12.50 races and regulars 12.03.
+The largest retry count was two for a rookie and one for a regular.
+These runs are separate from the unassisted balance report and predate the
+new impacts.
 
 ### Findings that shaped the tree
+
+With the new impacts (23 December 2026, contact version 2,
+[driving-model.md](driving-model.md)):
+
+- **Counting a rail hit in full wrecked rookies in finished cars.** At first
+  the faster car hit the rails hard enough at Hakone and Yokohama to wreck. A
+  rail takes 40% of the folding, so its hits now count as the slower hit on a
+  rigid wall that would fold the car as far. A rookie's finished car then beats
+  the stock one on every road (179.9 → 162.8 s on Hakone, 150.7 → 133.6 s in
+  Yokohama and 90.7 → 80.4 s in Nikkō).
+- **Two limits that were already at their edge slipped.** The third body tier
+  became 25.1% better per yen than the bumpers before it (it was 24.4%, and 25%
+  is allowed), so the bumpers went from ¥7,400 to ¥7,300, which changes no
+  rival's parts. A finished car made the Legends podium 57 times in 96, where it
+  had scored exactly the 64 it needs. Probes of the finished and ¥180k cars gave
+  57 and 0 podiums from ¥270k, 60 and 0 from ¥264k, 81 and 4 from ¥260k, 75 and
+  2 from ¥255k, and 71 and 1 from ¥250k. A ¥180k car may have two, so Legends
+  is now built from ¥250k.
 
 December 2026 (the setup-fork re-cut, branch `claude/dec05-techtree`):
 
@@ -663,9 +877,10 @@ On the level circuits (October–November 2026):
 
 ## Limits
 
-The reference drivers are models, not playtests. They bound the balance and catch
-regressions, but human players will value boost, drifting and slipstreams
-differently: the reference humans steer out of wakes and never drift, so the
+The reference drivers provide repeatable simulation results. The main report
+leaves player steering assistance off to keep measurements comparable across
+input revisions. Human players may value boost, drifting and slipstreams
+differently. The reference humans steer out of wakes and never drift, so the
 wind-tunnel body's slipstream and the drift parts are measured on the AI. The
 measured seconds are clear-road averages (packs for the wind-tunnel body); traffic
 changes them. Watch real runs before large retuning. Parts are local progress in

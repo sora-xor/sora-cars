@@ -1,9 +1,7 @@
 import { finalizeBrowserInstructionTransaction as finalize } from '@iroha/iroha-js/transaction-codec';
 import { withOwnedResources, closeWebSocketServer } from './lib/harness-lifecycle.mjs';
-import { currentGameFixtures, currentGameProofFixtures } from './lib/current-game-fixtures.mjs';
-import { nativeSourceRoot } from './lib/native-source-root.mjs';
+import { tsImport } from 'tsx/esm/api';
 import { manifestCommitment, outcomeCommitment } from '../src/chain/certificates.ts';
-import { dirname, join } from 'node:path';
 import assert from 'node:assert/strict';
 import { readFile, mkdir, writeFile, rm } from 'node:fs/promises';
 import { createServer } from 'vite';
@@ -13,48 +11,23 @@ import { createHash } from 'node:crypto';
 import { ed25519, x25519 } from '@noble/curves/ed25519';
 import { AccountAddress } from '@iroha/iroha-js/address';
 import { NetworkId, createConnectSessionPreview } from '@iroha/iroha-js/connect-browser';
-import { buildGameInstructionV1, decodeGameValueV1, encodeGameValueV1, gameHashLiteralV1 } from '@iroha/iroha-js/game';
-import { decodeRaceFrameV1 } from '@iroha/iroha-js/race';
+import { buildGameInstructionV1, encodeGameValueV1, gameHashLiteralV1 } from '@iroha/iroha-js/game';
 import { nftContentHashV1, nftMarketProfileIdV1, nftSaleOfferHashV1, buildNftMarketInstructionV1 } from '@iroha/iroha-js/nft';
 import { browserSignedTransactionHashHex, browserTransactionPayloadHashHex, buildBrowserInstructionTransactionPayload, validateBrowserInstructionTransactionSignable } from '@iroha/iroha-js/transaction-codec';
 import { noritoDecodeInstructionBoxArchive } from '@iroha/iroha-js/norito';
 import { createTestWallet, compactFields } from './fixtures/connect-wallet.mjs';
 
-const releaseProvenance = JSON.parse(await readFile('src/game/generated/provenance.json', 'utf8'));
+const releaseProvenance = JSON.parse(await readFile('src/game/generated/stock-profile.json', 'utf8'));
 assert.equal(releaseProvenance.cryptographicQualification, false, 'exercise the actual unqualified release without overriding its evidence');
-const native = currentGameFixtures();
-const value = name => {
-  const row = native.vectors.find(row => row.name === name);
-  assert.ok(row, `required current native row ${name}`);
-  return row.value;
-};
-const currentProof = currentGameProofFixtures();
-const proofRow = name => {
-  const row = currentProof.vectors.find(row => row.name === name);
-  assert.ok(row, `required genuine native row ${name}`);
-  return row;
-};
-const generated = JSON.parse(await readFile('src/game/generated/race-v1-kernels.json', 'utf8'));
-const currentProfileId = gameHashLiteralV1(Buffer.from(generated.profile_id, 'hex'));
-// Require a fresh native proof and its complete source/provenance. The bounded
-// two-car proof covers six physical ticks and twelve accepted history ticks.
-const corpusPath = process.env.SORA_CARS_GAME_CURRENT_PROOF_CORPUS ?? join(nativeSourceRoot(), 'javascript/iroha_js/test/fixtures/game_current_proof_v1/fixtures.json');
-const proofPath = join(dirname(corpusPath), currentProof.source_proof_file);
 const evidence = process.env.SORA_CARS_TEST_OUTPUT ?? 'output/playwright/wallet';
-const proofBytes = await readFile(proofPath);
-assert.equal(createHash('sha256').update(proofBytes).digest('hex'), currentProof.source_proof_sha256);
-assert.equal(proofBytes.toString('hex').toUpperCase(), proofRow('ExecutionProofEnvelopeV1').encoded_hex);
-const proof = decodeGameValueV1('ExecutionProofEnvelopeV1', proofBytes);
-assert.equal(proof.profile_id, currentProfileId, 'wallet rejection fixture requires the current native execution profile');
-const proofPayload = decodeRaceFrameV1('RaceProofPayloadV1', Uint8Array.from(proof.proof_bytes));
+const { stockFixture } = await tsImport('../tests/helpers/stock-proof.ts', import.meta.url);
+const { record, proof, outcome } = stockFixture();
+const proofBytes = encodeGameValueV1('ExecutionProofEnvelopeV1', proof);
+assert.equal(proof.profile_id, gameHashLiteralV1(Buffer.from(releaseProvenance.profileId, 'hex')));
 const context = { networkId: proof.statement.network_id, raceId: proof.statement.session_id, activeScope: { manifest: proof.statement.manifest_commitment, admission: proof.statement.admission_commitment } };
-assert.equal(outcomeCommitment(context, proofPayload.outcome), proof.statement.outcome_commitment);
-assert.equal(Buffer.from(encodeGameValueV1('GameOutcomeV1', proofPayload.outcome)).toString('hex').toUpperCase(), proofRow('GameOutcomeV1').encoded_hex);
-assert.equal(proofPayload.replay.player_count, 2); assert.equal(proofPayload.replay.frames.length, 6);
-assert.equal(proofPayload.accepted_through_tick, 12);
-assert.equal(proofPayload.history_evidence.transcript.batches.length, 2);
-const open = structuredClone(value('OpenGameSessionV1'));
-open.manifest = structuredClone(proofPayload.manifest);
+assert.equal(outcomeCommitment(context, outcome), proof.statement.outcome_commitment);
+const open = { manifest: record.manifest, session_id: record.race_id, stake: record.stake,
+  asset_definition: record.asset_definition, join_deadline_height: record.deadline_height };
 const network = NetworkId.parse(proof.statement.network_id);
 const key = new Uint8Array(32).fill(87), publicKey = ed25519.getPublicKey(key);
 const account = { privateKey: key, publicKey, accountId: AccountAddress.fromAccount({ algorithm: 'ed25519', publicKey }).toI105() };
@@ -66,17 +39,17 @@ const offer = { network_id: network.toString(), offer_id: nftContentHashV1({ off
 const quote = { version: 1, offer, offer_hash: nftSaleOfferHashV1(offer), custody, status: { kind: 'open', value: null }, created_at_height: 1, closed_at_height: null };
 const reviewedManifestHash = manifestCommitment(network.toString(), open.session_id, open.manifest);
 const fixture = {
-  config: { networkId: network.toString(), profileId: proof.profile_id, applicationId: open.manifest.application_id, nftMarketQualified: true, nftMarketProfileId: nftMarketProfileIdV1(), nftCatalog: { applicationId: open.manifest.application_id, domain: 'sora_cars.universal', xorAssetDefinition: open.asset_definition, sellers: [seller], items: [{ sku: 'test-livery', kind: 'skin', contentHash }] } },
+  config: { networkId: network.toString(), profileId: proof.profile_id, xorAssetDefinition: record.asset_definition, applicationId: open.manifest.application_id, nftMarketQualified: true, nftMarketProfileId: nftMarketProfileIdV1(), nftCatalog: { applicationId: open.manifest.application_id, domain: 'sora_cars.universal', xorAssetDefinition: open.asset_definition, sellers: [seller], items: [{ sku: 'test-livery', kind: 'skin', contentHash }] } },
   asset: open.asset_definition, quote, foreign, open,
-  join: { ...value('JoinGameSessionV1'), session_id: open.session_id, expected_manifest_commitment: reviewedManifestHash, application_data: [0], resources: [], invitation: null },
+  join: { session_id: open.session_id, expected_manifest_commitment: reviewedManifestHash, application_data: record.source_record.participants[0].application_data, input_key: record.participants[0].input_key, expected_asset_definition: record.asset_definition, expected_stake: record.stake, resources: [], invitation: null },
   stake: { session_id: open.session_id, nft_id: ownId, expected_manifest_commitment: reviewedManifestHash },
-  settlement: { session_id: proof.statement.session_id, proof, outcome: proofPayload.outcome },
+  source: record.source_record, settlement: { session_id: proof.statement.session_id, proof, outcome },
 };
 const feePayment = { payer: 'authority', chargeLimits: [{ kind: 'nexus', assetDefinitionId: fixture.asset, maxAmount: '0.25' }] };
-const settlementPayloadBytes = buildBrowserInstructionTransactionPayload({ networkId: network, authority: account.accountId,
-  instructions: [buildGameInstructionV1('SettleGameSessionV1', fixture.settlement)], feePayment, creationTimeMs: 1n, ttlMs: 120_000 }).length;
-assert.ok(settlementPayloadBytes > 64_000, 'retain the actual large-proof fixture; do not pad or replace it');
-assert.ok(settlementPayloadBytes <= 4 * 1024 * 1024, 'the retained proof must fit the advertised large-transaction corridor');
+const unsignedSettlement = creationTimeMs => buildBrowserInstructionTransactionPayload({ networkId: network, authority: account.accountId,
+  instructions: [buildGameInstructionV1('SettleGameSessionV1', fixture.settlement)], feePayment, creationTimeMs, ttlMs: 120_000 });
+const settlementPayloadBytes = unsignedSettlement(1).length;
+assert.ok(settlementPayloadBytes + 472 <= 524_288, 'the complete wallet-facing settlement frame must fit the tested wallet UI');
 const state = { profileQualified: true, marketQualified: true, saleOwner: custody, quote, holdNft: false, pendingReads: [], nftReads: 0, capabilityReads: 0, holdRegistration: false, pendingRegistrations: [], connectedSids: [], wrongApprovalNetwork: false, corruptSignature: false, transportReady: true, signed: [], submitted: [], errors: [] };
 const sessions = new Map();
 const json = (response, value, status = 200) => { response.writeHead(status, { 'content-type': 'application/json' }); response.end(JSON.stringify(value)); };
@@ -126,7 +99,7 @@ const server = own('Vite server', await createServer({ cacheDir: 'node_modules/.
     })().catch(error => { state.errors.push(String(error)); json(response, { error: String(error) }, 500); });
   });
 } }] }), resource => resource.close());
-const sockets = own('wallet WebSocket server', new WebSocketServer({ noServer: true, maxPayload: 4 * 1024 * 1024 + 4096 }), closeWebSocketServer);
+const sockets = own('wallet WebSocket server', new WebSocketServer({ noServer: true, maxPayload: 524_288 }), closeWebSocketServer);
 const upgrade = (request, socket, head) => {
   if (new URL(request.url, 'http://127.0.0.1').pathname === '/v1/connect/ws') sockets.handleUpgrade(request, socket, head, ws => sockets.emit('connection', ws, request));
 };
@@ -143,6 +116,7 @@ sockets.on('connection', (ws, request) => {
       const request = wallet.request(Buffer.from(raw));
       if (!approved) { approved = true; ws.send(wallet.approve(state.wrongApprovalNetwork ? { ...preview, networkId: NetworkId.parse(foreign) } : preview)); return; }
       if (!request) return;
+      assert.equal(raw.byteLength, request.txBytes.byteLength + 472, 'actual encrypted request matches the SDK budget');
       const payloadHashHex = browserTransactionPayloadHashHex(request.txBytes);
       validateBrowserInstructionTransactionSignable({ networkId: network, authority: account.accountId, signingPublicKey: publicKey, payloadBytes: request.txBytes, payloadHashHex }, { networkId: network, authority: account.accountId, signingPublicKey: publicKey });
       const payloadFields = compactFields(request.txBytes); assert.equal(payloadFields.length, 10);
@@ -243,6 +217,30 @@ const results = ['native Torii signing request decrypted and canonical approval 
   assert.equal(walletUri.searchParams.get('role'), 'wallet'); assert.equal(walletUri.searchParams.get('node'), origin);
   assert.equal(walletUri.searchParams.get('token'), 'B'.repeat(43)); assert.equal(walletUri.searchParams.get('relay'), 'D'.repeat(43));
   results.push('pairing QR URI preserves canonical iroha://connect and every network/session/key/nonce/role/node/token binding');
+  for (const accepted of [false, true]) {
+    await page.setViewportSize(accepted ? { width: 1024, height: 768 } : { width: 375, height: 667 });
+    const now = Date.now(), expected = unsignedSettlement(now), digest = browserTransactionPayloadHashHex(expected);
+    const pending = page.evaluate(now => window.connectHarness.previewSettlement(now), now);
+    const dialog = page.getByRole('dialog');
+    await Promise.race([
+      dialog.waitFor({ state: 'visible' }),
+      pending.then(() => assert.fail('Settlement review closed before interaction.')),
+    ]);
+    const contents = await dialog.innerText();
+    for (const token of [record.network_id, record.race_id, record.profile_id, record.asset_definition, digest,
+      record.manifest_commitment, record.admission_commitment, proof.statement.source_record_binding.bytes,
+      proof.statement.outcome_commitment, 'Slot 0 優勝 / Winner', 'Slot 1 参加者 / Entrant',
+      record.source_record.liability + ' XOR', '0.25 XOR', account.accountId, ...record.participants.map(p => p.account)]) {
+      assert.ok(contents.includes(token), 'full settlement terms must be visible: ' + token);
+    }
+    assert.ok(await dialog.evaluate(element => element.scrollWidth <= element.clientWidth && element.scrollTop === 0));
+    if (accepted) await dialog.getByRole('button', { name: /Continue to wallet/ }).click();
+    else await page.keyboard.press('Escape');
+    assert.deepEqual(await pending, { accepted, payloadHash: digest, frameBytes: expected.length + 472 });
+    assert.equal(await dialog.count(), 0);
+    assert.deepEqual(state.signed, [], 'renderer test must never send a settlement for signing');
+  }
+  results.push('current unsigned Stock transaction matches the displayed digest, participants, network, asset and fee. Mobile cancellation and desktop review leave the signing gate closed.');
   const rejects = async (operation, pattern) => { const signed = state.signed.length, submitted = state.submitted.length; const message = await page.evaluate(async operation => { try { await window.connectHarness[operation](); return ''; } catch (error) { return String(error); } }, operation); assert.match(message, pattern); assert.equal(state.signed.length, signed); assert.equal(state.submitted.length, submitted); };
   const localQualification = /bundled execution proof is not cryptographically qualified/;
   for (const qualified of [false, true]) {
@@ -261,6 +259,9 @@ const results = ['native Torii signing request decrypted and canonical approval 
   results.push('endpoint profile and transport readiness remain reports; the bundled unqualified release rejects open, join and settlement before wallet signing');
   await rejects('openForeignProfile', /Session profile differs from this release/);
   results.push('wrong-profile new session cannot request a signature');
+  await rejects('rawProof', /Unsupported game action/);
+  await rejects('mixedActions', /Expected one game instruction/);
+  results.push('a direct proof or a proof bundled with a recovery action cannot request a signature');
   for (const mode of ['other-session', 'other-manifest', 'extra', 'equipment', 'equipment-wager-overlap']) {
     const signed = state.signed.length, submitted = state.submitted.length;
     const message = await page.evaluate(async mode => { try { await window.connectHarness.badBatch(mode); return ''; } catch (error) { return String(error); } }, mode);
@@ -299,15 +300,15 @@ const results = ['native Torii signing request decrypted and canonical approval 
       await page.evaluate(() => window.connectHarness.probe());
       const reads = state.capabilityReads;
       await rejects('settle', localQualification);
-      assert.equal(state.capabilityReads, reads, 'local qualification prevents a transport preflight for the complete retained proof');
+      assert.equal(state.capabilityReads, reads, 'local qualification prevents a transport preflight for the complete Stock proof');
       assert.equal(await page.evaluate(() => window.connectHarness.canStake), false);
     }
-    results.push('a complete retained proof remains unsigned and unsubmitted regardless of advertised Connect corridor capacity');
+    results.push('a complete Stock proof remains unsigned and unsubmitted regardless of advertised Connect corridor capacity');
   }
   await page.evaluate(() => window.connectHarness.disconnect());
   assert.deepEqual(state.errors, []);
   await mkdir(evidence, { recursive: true });
-  return { passed: true, results, bundledExecutionQualified: releaseProvenance.cryptographicQualification, stakingEnabled: false, successfulRaceSigningTested: false, largeProofTransportPreflightTested: false, walletTransport: 'Local mock Torii + test wallet protocol counterpart; actual browser RaceChainClient, WebSocket, X25519, ChaCha20-Poly1305, canonical Norito wallet signable validation, Ed25519 approval and BuyNftV1 payload signatures. Race operations are rejected before signing.', retainedProof: { corpusPath, path: proofPath, physicalTicks: 6, acceptedThroughTick: 12, fullRaceQualified: false, sha256: createHash('sha256').update(proofBytes).digest('hex'), bytes: proofBytes.length, profileId: proof.profile_id, cryptographicallyReverifiedByThisTransportTest: false }, nativeFinalityVerified: false, deployedWalletInteroperability: false, submitted: state.submitted, walletRequests: state.signed };
+  return { passed: true, results, bundledExecutionQualified: releaseProvenance.cryptographicQualification, stakingEnabled: false, successfulRaceSigningTested: false, largeProofTransportPreflightTested: false, walletTransport: 'Local mock Torii + test wallet protocol counterpart; actual browser RaceChainClient, WebSocket, X25519, ChaCha20-Poly1305, canonical Norito wallet signable validation, Ed25519 approval and BuyNftV1 payload signatures. Race operations are rejected before signing.', stockProof: { fixture: 'tests/helpers/stock-proof.ts', physicalTicks: outcome.terminal_tick, acceptedThroughTick: record.next_tick, walletFrameBytes: settlementPayloadBytes + 472, fullRaceQualified: false, sha256: createHash('sha256').update(proofBytes).digest('hex'), bytes: proofBytes.length, profileId: proof.profile_id, cryptographicallyReverifiedByThisTransportTest: false }, nativeFinalityVerified: false, deployedWalletInteroperability: false, submitted: state.submitted, walletRequests: state.signed };
 
 });
 await writeFile(reportPath, JSON.stringify(report, null, 2));

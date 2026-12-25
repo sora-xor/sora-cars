@@ -1,5 +1,9 @@
 # Complete execution-proof transactions
 
+> For first-release Stock settlement, see [public replay](stock-replay.md).
+> This page describes a separate experimental or archival workflow. Its
+> outputs cannot be used as Stock settlement envelopes.
+
 Execution proofs remain inside canonical typed `VerifyExecutionProofV1` and `SettleGameSessionV1` payloads. The transport never substitutes a URL or asks a relay to approve a result. The browser constructs and validates the transaction locally, the wallet approves its explicit fee limit, and consensus independently verifies the statement and settlement.
 
 The SDK permits a payload above its ordinary one MiB limit only when it contains exactly one of these two canonical execution instructions, with a four MiB maximum. Mixed oversized batches and unrelated executable types are rejected. The compiled race adapter uses at most three MiB for STARK bytes and four MiB for the complete canonical proof envelope.

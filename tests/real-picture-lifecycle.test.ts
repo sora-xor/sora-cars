@@ -11,7 +11,7 @@ import { runnerImport } from 'vite';
  * so a frame runs its CPU half and stops where the loading assets stop it, before any rendering.
  */
 const fetches: { url: string; resolve: (response: unknown) => void; reject: (error: unknown) => void }[] = [];
-const harness = { layouts: (_call: number) => true };
+const harness = { layouts: (_call: number) => true, lost: false };
 
 function fakeGl(canvas: object) {
   const constants = new Map<string, number>();
@@ -25,7 +25,7 @@ function fakeGl(canvas: object) {
     getExtension: () => null, getSupportedExtensions: () => [],
     getContextAttributes: () => ({ alpha: false, antialias: false, depth: true, stencil: false, premultipliedAlpha: true, preserveDrawingBuffer: false }),
     checkFramebufferStatus: () => harness.layouts(statusCalls++) ? c('FRAMEBUFFER_COMPLETE') : c('FRAMEBUFFER_UNSUPPORTED'),
-    getError: () => c('NO_ERROR'), isContextLost: () => false,
+    getError: () => c('NO_ERROR'), isContextLost: () => harness.lost,
     getProgramInfoLog: () => '', getShaderInfoLog: () => '', getShaderSource: () => '',
   };
   return new Proxy({}, { get(_, key) {
@@ -51,7 +51,7 @@ function fake2d() {
 const listeners = { addEventListener() {}, removeEventListener() {} };
 const g = globalThis as Record<string, unknown>;
 g.document = {
-  fonts: { load: () => Promise.resolve([]), ready: Promise.resolve() },
+  fonts: { check: () => true, load: () => Promise.resolve([]), ready: Promise.resolve() },
   createElement: () => {
     const canvas: Record<string, unknown> = { width: 1, height: 1, style: {}, dataset: {}, ...listeners, setAttribute() {}, toDataURL: () => '' };
     canvas.getContext = (kind: string) => kind === '2d' ? fake2d() : kind === 'webgl2' ? fakeGl(canvas) : null;
@@ -219,6 +219,24 @@ test('the forest, the tail lamps and the far lamps keep their place in the build
       assert.deepEqual(list.map((item: World) => item.id), list.map((item: World) => item.id).sort((a: number, b: number) => a - b), `${picture}: ${what}`);
     world.dispose();
   }
+  offline(); await settled();
+});
+
+test('a context interruption uses the road fallback until the existing world can draw again', async t => {
+  quiet(t);
+  t.after(() => { harness.lost = false; });
+  life.setPicture('real'); life.setDrawablePictures(null); harness.layouts = () => true;
+  const output = canvas(), original = raceWorld(output);
+  assert.ok(original);
+  const pending = fetches.length;
+  harness.lost = true;
+  assert.equal(raceWorld(output), null);
+  assert.equal(output.dataset.renderer, 'webgl-recovering');
+  assert.equal(raceWorld(output), null);
+  assert.equal(fetches.length, pending, 'no repeated asset requests while the GPU is unavailable');
+  harness.lost = false;
+  assert.equal(raceWorld(output), original);
+  original.dispose();
   offline(); await settled();
 });
 

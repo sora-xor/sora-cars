@@ -95,3 +95,19 @@ test('geometries that cannot take levels are left untouched', async () => {
   assert.equal(await addDetailLevels(box), false);
   assert.equal(box.drawRange.count, Infinity);
 });
+
+test('a close-up reflected in a cube face gets the same geometric precision as a positive 90 degree lens', () => {
+  const cube = new THREE.CubeCamera(.1,100,new THREE.WebGLCubeRenderTarget(128));
+  const camera = new THREE.PerspectiveCamera(90,1,.1,100);
+  const part = new THREE.Mesh(new THREE.PlaneGeometry());
+  part.geometry.computeBoundingSphere();
+  const levels = [{start:0,count:6,error:0},{start:6,count:3,error:.02}];
+  for (const z of [1,12]) {
+    part.position.z = z;
+    part.updateMatrixWorld();
+    const desired = levelForView(levels,part,camera,128);
+    assert.equal(desired,levels[z===1?0:1]);
+    for (const face of cube.children) assert.equal(levelForView(levels,part,face as THREE.Camera,128),desired);
+  }
+  cube.renderTarget.dispose();
+});

@@ -516,16 +516,6 @@
       "corrective_application_sha256": "106212cbcd5090d9f6cfeb004b1f97480ab41859fa7dbf117a28228743cd90d2",
       "no_run_on_known_failed_config2_binaries": true,
       "capture_drift_now_hard_fails_runner": true,
-      "bpng_model_retry": {
-        "build_exit_code": 0,
-        "tests_passed": 2,
-        "tests_failed": 1,
-        "failed_test": "initial_sortition_intent_has_only_the_enclosing_attempt_binding",
-        "binary_sha256": "a677e9cc98be4ea3dc431b034d8d9af619b0cfc8c10513b7245860c00bf28599",
-        "observed_source_inputs": 4906,
-        "observed_source_drift": 0,
-        "reported_by": "BPNG task; root has not rerun this independent gate"
-      },
       "pending_corrective40": {
         "receipt": "/Users/takemiyamakoto/dev/iroha/target/sumeragi-audit-20260905/corrective-40-application.json",
         "sha256": "dd50dacc907b9e0e670aeefdbb9a1ee5731967e8a69d04b1745145127bd43d78",

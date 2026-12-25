@@ -7,8 +7,10 @@ const enum Field { OriginX, OriginZ, Ux, Uz, Vx, Vz, Denominator, HeightA, Heigh
 /** Index the actual static ground triangles once. Decorative foundations sample
  * this surface rather than a different approximation of nearby road grades.
  * Null means a clipped road opening or a point outside the emitted terrain.
+ * With a height hint, pick the nearest deck at a crossing. Foundations
+ * without a hint continue to use the highest surface.
  */
-export function createGroundHeightSampler(ground: THREE.Object3D): (x: number, z: number) => number | null {
+export function createGroundHeightSampler(ground: THREE.Object3D): (x: number, z: number, nearY?: number) => number | null {
   const meshes: THREE.Mesh[] = [];
   let triangleCount = 0;
   ground.updateWorldMatrix(true, true);
@@ -68,7 +70,7 @@ export function createGroundHeightSampler(ground: THREE.Object3D): (x: number, z
   }
   if (used < data.length / 2) data = data.slice(0, used);
 
-  return (x, z) => {
+  return (x, z, nearY) => {
     if (!Number.isFinite(x) || !Number.isFinite(z)) return null;
     const runs = cells.get(Math.floor(x / CELL_SIZE))?.get(Math.floor(z / CELL_SIZE));
     if (!runs) return null;
@@ -82,7 +84,7 @@ export function createGroundHeightSampler(ground: THREE.Object3D): (x: number, z
         const v = (data[t + Field.Vx]! * dx + data[t + Field.Vz]! * dz) / data[t + Field.Denominator]!;
         if (v < -EDGE_TOLERANCE || u + v > 1 + EDGE_TOLERANCE) continue;
         const y = u * data[t + Field.HeightA]! + v * data[t + Field.HeightB]! + (1 - u - v) * data[t + Field.HeightC]!;
-        if (height === null || y > height) height = y;
+        if (height === null || (nearY === undefined ? y > height : Math.abs(y - nearY) < Math.abs(height - nearY))) height = y;
       }
     }
     return height;

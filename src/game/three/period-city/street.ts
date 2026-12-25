@@ -1,12 +1,26 @@
 import * as THREE from 'three';
-import type { CityMeshBuilder, Vec3 } from './geometry';
-import { CANAL_COPING, canalDistance, hashInts, periodCityPlantingClear, periodCityReach, poseAt, seeded, type PeriodCityLayout, type PeriodDistrict,
+import { PAPER_LIGHT, type CityMeshBuilder, type Vec3 } from './geometry';
+import { CANAL_COPING, canalDistance, deckOrTaper, hashInts, periodCityPlantingClear, periodCityReach, poseAt, seeded, type PeriodCityLayout, type PeriodDistrict,
   type PeriodSide } from './layout';
-import { IROHA, neonPrint, NEON_COUNTS, printSlice, signPrint, SORA_BOARDS, SORA_NOBORI } from './signs';
+import { anyNobori, guideIndex, IROHA, neonPrint, NEON_COUNTS, noboriIndex, printSlice, signPrint, SIGN_REGIONS, SORA_BOARDS, SORA_NOBORI } from './signs';
 import { FLORA_KIND } from './flora';
+import { roadPlantingClear } from './planting';
+import { nikkoFrontage } from './yasukawa-plan';
+import { daiyaRoadside } from './daiya-plan';
+import { hakoneRoadside } from './hakone-roadside';
+import { approachAt, fixtureStation, onMountainDeck } from './fixtures';
 import { buildRoadStructures } from './road-structures';
+import { irohaParapet, mountainCoping, mountainRocks, wallDrain } from './mountain-walls';
+import { buildCurveMirror } from './curve-mirror';
+import { steelFootbridge } from './footbridge';
+import { lineGear } from './line-gear';
+import { markUtilityCable } from './wires';
+import { crossingSignals } from './crossing-signals';
+import { onBusApron } from './iroha-sites';
 import { isRealPicture } from '../graphics';
+import { STREET_LAMP } from '../world-gi';
 import { realLitterAcross } from '../real/nature-litter';
+import { autumnCrown, irohazakaCanopy, irohazakaStand, irohazakaVerge, irohazakaVista } from '../period-planting';
 
 /**
  * The street itself, as 1980s Japan furnished it: zebra crossings under
@@ -23,6 +37,7 @@ const BANNERED: ReadonlySet<PeriodDistrict> = new Set(['kanda', 'town', 'onsen',
 const CROSSABLE: ReadonlySet<PeriodDistrict> = new Set([...TOWN, 'moat', 'park', 'shrine', 'temple', 'pond']);
 /** Spacing of the candidate stations for lamps and crossings. */
 const STATION = 8;
+const INN_LAMP_OFFSET = 1.94;
 /**
  * Streets strung with utility poles and overhead wires (電柱と電線), as every cutscene street is: the shopping
  * streets, backstreets and towns (Marunouchi's and Kasumigaseki's lines ran underground).
@@ -30,6 +45,14 @@ const STATION = 8;
 const POLED: ReadonlySet<PeriodDistrict> = new Set(['kanda', 'residential', 'town', 'onsen', 'nikko', 'harbour', 'freight-yard']);
 /** A pole every POLE_STATIONS stations on each side (the two sides offset by half that), standing at the kerb. */
 const POLE_STATIONS = 4, POLE_KERB = .55;
+
+/** The two open mountain approaches use the unwrapped lamp grid. Slide a
+ * conflicting planting along the kerb, retaining the original station's seed. */
+export const APPROACH_LAMP_GAP = 2;
+export function approachPlantStation(p: number): number {
+  const lamp = Math.round(p / STREET_LAMP.spacing) * STREET_LAMP.spacing;
+  return Math.abs(p - lamp) < APPROACH_LAMP_GAP ? lamp + (p < lamp ? -APPROACH_LAMP_GAP : APPROACH_LAMP_GAP) : p;
+}
 
 function routeFrame(b: CityMeshBuilder, layout: PeriodCityLayout, p: number): number {
   const at = poseAt(layout.course, p);
@@ -47,7 +70,8 @@ function apart(layout: PeriodCityLayout, a: number, b: number): number {
 function openStraight(layout: PeriodCityLayout, p: number): boolean {
   const before = poseAt(layout.course, p - 25).heading, after = poseAt(layout.course, p + 25).heading;
   if (Math.abs(Math.atan2(Math.sin(after - before), Math.cos(after - before))) > .12) return false;
-  return layout.landmarks.every(l => apart(layout, l.p, p) > l.length / 2 + 6)
+  // (A building that took over an ordinary street's lots leaves that street its crossings.)
+  return layout.landmarks.every(l => l.replaces || apart(layout, l.p, p) > l.length / 2 + 6)
     && layout.crossings.every(c => apart(layout, c.p, p) > 45) && layout.street.footbridges.every(f => apart(layout, f, p) > 40)
     && (layout.street.arches ?? []).every(a => a.kind === 'heian-torii' || apart(layout, a.p, p) > 30);
 }
@@ -82,6 +106,11 @@ export function streetCrossings(layout: PeriodCityLayout): readonly number[] {
     const p = k * STATION;
     if (!inCourse(layout, p)) continue;
     const right = layout.districtAt(p, -1), left = layout.districtAt(p, 1);
+    if ((layout.street.nikkoStations || layout.street.hakone1986)
+      && (approachAt(layout.landmarks, p + 2, -1, 4) || approachAt(layout.landmarks, p + 2, 1, 4))) continue;
+    if (layout.railApproaches.some(a => Math.abs(a.p - p - 2) < 13)) continue;
+    if (layout.street.approaches && (approachAt(layout.street.approaches, p + 2, -1, 4)
+      || approachAt(layout.street.approaches, p + 2, 1, 4) || onMountainDeck(layout.crossings, p + 2))) continue;
     if ((TOWN.has(right) || TOWN.has(left)) && CROSSABLE.has(right) && CROSSABLE.has(left) && crossingStation(k) && openStraight(layout, p)) list.push(p);
   }
   crossingCache.set(layout, list);
@@ -91,11 +120,10 @@ export function streetCrossings(layout: PeriodCityLayout): readonly number[] {
 /** Zebra stripes and stop lines across the road, signals on arms facing the approach. */
 function crossing(b: CityMeshBuilder, w: number): void {
   // The real picture paints the crossing into the asphalt (real/road.ts); the others lay these flats on it.
-  if (!isRealPicture()) {
-    b.colour.set('#e4e0d6');
-    for (let x = -w + .3; x < w - .3; x += .9) b.flat('wall', x, x + .45, 0, 4, .017);
-    b.flat('wall', -w, w, -2.2, -1.75, .017); b.flat('wall', -w, w, 5.75, 6.2, .017);
-  }
+  if (isRealPicture()) return crossingSignals(b, w);
+  b.colour.set('#e4e0d6');
+  for (let x = -w + .3; x < w - .3; x += .9) b.flat('wall', x, x + .45, 0, 4, .017);
+  b.flat('wall', -w, w, -2.2, -1.75, .017); b.flat('wall', -w, w, 5.75, 6.2, .017);
   for (const side of [-1, 1] as const) {
     const px = side * (w + 1), reach = side < 0 ? 4.2 : 2.6;
     b.colour.set('#5a5c60'); b.cylinder('metal', px, 0, -1.2, .1, 5.8, 8);
@@ -109,9 +137,8 @@ function crossing(b: CityMeshBuilder, w: number): void {
   }
 }
 
-/** A blue steel footbridge over the road, stairs down each pavement, its place-name plate toward the approach. */
-function footbridge(b: CityMeshBuilder, w: number, place: number): void {
-  const steel = '#3f6f7a', span = w + 3.2, deck = 5.1;
+function plainFootbridge(b: CityMeshBuilder, w: number, span: number, deck: number): void {
+  const steel = '#3f6f7a';
   b.colour.set(steel);
   b.box('metal', -span, span, deck, deck + .55, -1.3, 1.3, '');
   for (const z of [-1.3, 1.22]) b.box('metal', -span, span, deck + .55, deck + 1.65, z, z + .08, 'b');
@@ -127,12 +154,22 @@ function footbridge(b: CityMeshBuilder, w: number, place: number): void {
     for (const dx of [-.72, .64]) b.face('metal', [[x + dx, deck, 1.3], [x + dx + .08, deck, 1.3], [x + dx + .08, 1, 11.3], [x + dx, 1, 11.3]], [side, 0, 0]);
     for (const dx of [-.72, .64]) b.face('metal', [[x + dx, deck + 1, 1.3], [x + dx, deck, 1.3], [x + dx, 0, 11.3], [x + dx, 1, 11.3]], [dx < 0 ? -1 : 1, 0, 0]);
   }
+}
+
+/** A blue steel footbridge over the road, stairs down each pavement, its place-name plate toward the approach. */
+function footbridge(b: CityMeshBuilder, layout: PeriodCityLayout, p: number, place: number): void {
+  const w = routeFrame(b, layout, p), span = w + 3.2, deck = 5.1, real = isRealPicture();
+  if (real) {
+    steelFootbridge(b, layout.course, p, span, deck);
+    if (b.bridgeModel?.(span, p, place)) return;
+  } else plainFootbridge(b, w, span, deck);
   b.print = printSlice(signPrint('guide', place), .52, .98); b.colour.set('#f0f0f0');
   b.front('sign', -2.6, 2.6, deck + .02, deck + .53, -1.32);
   // SORA's boards on the railing either side of the plate.
   for (const s of [-1, 1]) {
     const cx = s * Math.min(span - 1.4, 5.2);
-    b.colour.set('#2a2c30'); b.box('metal', cx - 1.16, cx + 1.16, deck + .5, deck + 1.66, -1.38, -1.3, 'bk');
+    // The open pickets expose the backs of the panels from the stairs.
+    b.colour.set('#2a2c30'); b.box('metal', cx - 1.16, cx + 1.16, deck + .5, deck + 1.66, -1.38, -1.3, real ? '' : 'bk');
     b.print = signPrint('board', SORA_BOARDS[s < 0 ? 0 : SORA_BOARDS.length - 1]!); b.colour.set('#ffffff');
     b.front('sign', cx - 1.1, cx + 1.1, deck + .55, deck + 1.6, -1.39);
   }
@@ -141,11 +178,44 @@ function footbridge(b: CityMeshBuilder, w: number, place: number): void {
 /** A blue guide sign hung from an arm over the approaching lanes. */
 function guide(b: CityMeshBuilder, w: number, sign: number): void {
   const px = -(w + 1.2);
+  if (b.guideModel && isRealPicture()) return b.guideModel(px, sign);
   b.colour.set('#7a7e84'); b.cylinder('metal', px, 0, 0, .16, 6.4, 10);
   b.box('metal', px, px + 6, 6, 6.25, -.12, .12, 'b');
   b.colour.set('#5a5e64'); b.box('metal', px + 1, px + 5.4, 3.8, 5.95, 0, .12, 'b');
   b.print = signPrint('guide', sign); b.colour.set('#ffffff');
   b.front('sign', px + 1.05, px + 5.35, 3.85, 5.9, -.02);
+}
+
+/** Lake Chūzenji, on the uphill approach to the gate. A short arm over
+ * the kerb keeps the middle of the street open to the eastern saddle. */
+function stationGuide(b: CityMeshBuilder, layout: PeriodCityLayout, from: number, to: number) {
+  // The advance board just before the Tōbu approach stands between the
+  // 224 and 232 m fixtures. Its face clears the lower service cable.
+  const uphill = 228;
+  if (layout.street.nikkoStations && b.guideModel && isRealPicture() &&
+      from <= uphill && uphill < to && inCourse(layout, uphill)) {
+    b.guideModel(-routeFrame(b, layout, uphill) - .78, guideIndex('中禅寺湖'));
+  }
+  const p = -1.85;
+  if (p < from || p >= to || !layout.street.nikkoStations || !isRealPicture()) return;
+  const pole = -routeFrame(b, layout, p) - 1.13, left = pole + .32, right = left + 3.24;
+  const print = b.print;
+  b.tint('#686570').cylinder('metal', pole, 0, 0, .137, 5.96, 12);
+  b.tint('#504756').cylinder('metal', pole, 0, 0, .186, .38, 12);
+  for (const y of [5, 5.62]) {
+    b.tint('#b4a493').cylinder('metal', pole, y - .13, 0, .18, .26, 12);
+    b.tint('#79717a').box('metal', pole, right - .11, y - .077, y + .077, -.095, .095, 'b');
+  }
+  b.tint('#332e3c').box('metal', left, right, 4.79, 5.82, -.21, -.11, 'b');
+  b.tint('#aa998e').box('metal', left, right, 4.76, 4.82, -.28, -.06, 'b');
+  for (const x of [left + .36, right - .36]) {
+    b.box('metal', x - .073, x + .073, 4.84, 5.77, -.11, .12, '');
+  }
+  b.print = printSlice(signPrint('guide', guideIndex('中禅寺湖')), .5, 1);
+  b.tint('#ffffff').front('sign', left + .02, right - .02, 4.82, 5.8, -.22);
+  // Close the white keyline where the lower destination was cropped away.
+  b.tint('#eee6e2').front('metal', left + .09, right - .09, 4.835, 4.862, -.227);
+  b.print = print;
 }
 
 /** A cloth banner (横断幕) strung across the street between two poles, SORA's emblem in its centre. */
@@ -169,18 +239,47 @@ const LOW_CABLES: readonly (readonly [number, number])[] = [[-.2, 5.6], [.22, 5.
 function poleAt(layout: PeriodCityLayout, k: number, side: PeriodSide): boolean {
   if (((k + (side > 0 ? 0 : POLE_STATIONS / 2)) % POLE_STATIONS + POLE_STATIONS) % POLE_STATIONS !== 0) return false;
   const p = k * STATION;
-  if (!inCourse(layout, p) || !POLED.has(layout.districtAt(p, side))) return false;
+  if (!inCourse(layout, p)) return false;
+  if (!POLED.has(layout.districtAt(p, side)) && !innWalk(layout, p, side)) return false;
+  if (fixtureStation(p, side, [], layout.crossings, layout.landmarks) === null || approachAt(layout.railApproaches, p, side, .75)) return false;
+  if (layout.street.approaches && approachAt(layout.street.approaches, p, side, .75)) return false;
   // A landmark keeps its own side's kerb clear only where its front comes near the road (a moat wall, a gate); across
   // the street and before a set-back hall (Kudan Kaikan) the poles stand as usual.
   return streetCrossings(layout).every(c => apart(layout, c, p) > 10) && layout.street.footbridges.every(f => apart(layout, f, p) > 12)
     && layout.street.guides.every(g => apart(layout, g.p, p) > 10)
     && layout.landmarks.every(l => l.side !== side || l.clearance > 2 || apart(layout, l.p, p) > l.length / 2 + 4);
 }
+
+/** Space for a fitting below a road lamp. Keep clear of the shop lamps
+ * and banner posts, including the offset lanterns on the riverside walk.
+ * On autumn streets the sagging telephone lines share this height. */
+export function lampFittingClear(layout: PeriodCityLayout, p: number, side: PeriodSide): boolean {
+  const nearest = Math.round(p / STATION) * STATION;
+  if (Math.abs(p - nearest) < 1.5 || (innWalk(layout, nearest, side) && Math.abs(p - nearest - INN_LAMP_OFFSET) < 1.5)) return false;
+  if (!layout.street.autumn) return true;
+  // buildStreet only strings a span if both of its poles are present.
+  const phase = side > 0 ? 0 : POLE_STATIONS / 2;
+  const k = Math.floor((p / STATION - phase) / POLE_STATIONS) * POLE_STATIONS + phase;
+  return !poleAt(layout, k, side) || !poleAt(layout, k + POLE_STATIONS, side);
+}
+/** Keep the post and both wire runs behind the Daiya's stone rail and projecting flower baskets. */
+function polePosition(layout: PeriodCityLayout, k: number, side: PeriodSide) {
+  const station = k * STATION;
+  const walk = layout.street.riverside === 'nikko' && innWalk(layout, station, side);
+  // At 176 m both rows meet. Stagger the shaft so the lamp base still fits on the narrow walk.
+  const p = walk && station % STREET_LAMP.spacing === 0 ? station - 1 : station;
+  const at = poseAt(layout.course, p);
+  return { p, at, x: side * (at.width + (walk ? 1.59 : POLE_KERB)) };
+}
 /**
  * A concrete utility pole at the kerb: its shaft, the crossarm with its insulators, a transformer can on some, and a
  * number plate at eye height (route-frame local x).
  */
 function utilityPole(b: CityMeshBuilder, x: number, side: PeriodSide, roll: number): void {
+  if (roll < .35 && b.transformerModel) {
+    b.transformerModel(x);
+    return;
+  }
   b.colour.set('#8c8b86'); b.cylinder('stone', x, 0, 0, .15, 9.4, 8);
   b.colour.set('#34343a'); b.box('metal', x - .8, x + .8, 8.5, 8.62, -.05, .05);
   b.box('metal', x - .03, x + .03, 7.9, 8.5, -.03, .03, 'b');
@@ -192,13 +291,30 @@ function utilityPole(b: CityMeshBuilder, x: number, side: PeriodSide, roll: numb
   }
   b.colour.set('#e8e6dc'); b.box('metal', x - .155, x + .155, 2.4, 2.75, -.02, .02);
 }
+/** A pair of folded enamel plates, strapped to the existing concrete post.
+ * Frame the emblem and name on the board sheet. The original lettering
+ * faces the traffic on each side, without mirroring the reverse. */
+function clubMarker(b: CityMeshBuilder, x: number, index: number): void {
+  const saved = b.print;
+  const [u, v, s, t] = signPrint('board', SORA_BOARDS[index % 2]!);
+  b.print = [u + (s - u) * .305, v, s - (s - u) * .305, t];
+  for (const y of [2.64, 3.16]) {
+    b.tint(0x55534e).box('metal', x - .086, x + .086, y - .03, y + .03, -.236, .236, 'fk');
+  }
+  for (const face of [-1, 1] as const) {
+    const z = .25 * face;
+    b.tint(0x852323).box('metal', x - .333, x + .333, 2.48, 3.32, z - .018, z + .018, face < 0 ? 'f' : 'k');
+    b.tint(0xdad5ca).front('sign', x - .32, x + .32, 2.49, 3.31, z + .019 * face, face);
+  }
+  b.print = saved;
+}
 /**
  * The autumn towns' extras on a pole: clamps for the low cables, and on about a third of the poles a crime-prevention
  * light (防犯灯) on a short arm over the kerb, lit after dark, as the Nanokamachi repaint hangs one on its pole.
  */
 function poleExtras(b: CityMeshBuilder, x: number, side: PeriodSide, lamp: boolean): void {
   b.colour.set('#34343a');
-  for (const [dx, y] of LOW_CABLES) b.box('metal', x + dx - .05, x + dx + .05, y - .06, y + .06, -.06, .06, 'b');
+  if (!isRealPicture()) for (const [dx, y] of LOW_CABLES) b.box('metal', x + dx - .05, x + dx + .05, y - .06, y + .06, -.06, .06, 'b');
   if (!lamp) return;
   const end = x - side * .75;
   b.box('metal', Math.min(x, end), Math.max(x, end), 4.92, 4.98, -.03, .03, 'b');
@@ -213,6 +329,7 @@ function poleExtras(b: CityMeshBuilder, x: number, side: PeriodSide, lamp: boole
 function wire(b: CityMeshBuilder, a: Vec3, c: Vec3, sag: number): void {
   const segments = 8;
   const point = (t: number): Vec3 => [a[0] + (c[0] - a[0]) * t, a[1] + (c[1] - a[1]) * t - sag * 4 * t * (1 - t), a[2] + (c[2] - a[2]) * t];
+  if (isRealPicture()) markUtilityCable(b.wires, segments, sag < .8 ? .017 : .031);
   for (let i = 0; i < segments; i++) b.wires.push(...point(i / segments), ...point((i + 1) / segments));
 }
 /** Where a pole's wire point lies, in chunk-local coordinates (the builder's frame is left at that pole). */
@@ -223,20 +340,97 @@ function wireEnd(b: CityMeshBuilder, layout: PeriodCityLayout, p: number, x: num
   return [at.x - b.originX, at.y, at.z - b.originZ];
 }
 
+function timberLantern(b: CityMeshBuilder, x: number): void {
+  b.colour.set('#42333c');
+  b.box('metal', x - .09, x + .09, 0, 4.36, -.09, .09);
+  b.box('metal', x - .17, x + .17, 0, .62, -.17, .17);
+  b.box('metal', x - .63, x + .63, 4.12, 4.24, -.07, .07);
+  for (const dx of [-.57, .57]) {
+    const a = x + dx;
+    b.colour.setRGB(1.92, .89, .285);
+    b.paperLight(PAPER_LIGHT.andon, () => b.box('lamp', a - .248, a + .248, 3.59, 4.14, -.25, .25, 't'));
+    b.beacon(a, 3.88, 0, 2.6, 1.04, .31, .52);
+    b.colour.set('#432827');
+    for (const h of [3.52, 4.13]) b.box('metal', a - .29, a + .29, h, h + .085, -.29, .29);
+    for (const d of [-.248, .248]) b.box('metal', a + d - .022, a + d + .022, 3.56, 4.18, -.28, -.2, 'bt');
+  }
+}
+
+const spaFlags = ['ゆ', 'みやげ', '温泉', '甘酒', 'コーヒー', '甘味処'].map(noboriIndex);
+const nikkoFlags = ['湯波', 'みやげ', '団子', '酒', '甘味処', 'コーヒー'].map(noboriIndex);
+const kandaFlags = ['大売出し', 'コーヒー', 'そば', '大特価', 'カレー', 'セール', '営業中', '新装開店'].map(noboriIndex);
+const townFlags = ['営業中', '団子', 'そば', '大売出し', '甘味処', '酒', 'うどん', 'コーヒー'].map(noboriIndex);
+const aizuFlags = ['酒', '甘酒', 'そば', 'みやげ', '営業中', '饅頭', '甘味処', '大売出し'].map(noboriIndex);
+
+/** What the two photographed towns hang beside the club's cloth: Nikkō in April, Hakone's hot springs. */
+const nikkoTown = ['桜まつり', '歓迎', '交通安全'].map(noboriIndex), hakoneTown = ['歓迎', '交通安全', '温泉'].map(noboriIndex);
+
+/** Alternate the host club and local merchants across the road. Index by
+ * pole station, so the designs agree across chunk boundaries and gaps.
+ * `town`: the club shares its poles with the town, and keeps one in three. */
+function noboriDesign(b: CityMeshBuilder, district: PeriodDistrict, station: number, side: PeriodSide,
+  landmark: boolean, roll: number, town?: readonly number[]): number {
+  const club = landmark || station === 0 || ((station + (side > 0 ? 1 : 0)) & 1) === 0;
+  if (club && town) {
+    // Every third of these poles is the club's. Count the others, so each of the town's cloths gets its turn.
+    const pole = (station + (side > 0 ? 1 : 0)) / 2, third = ((pole % 3) + 3) % 3;
+    if (station !== 0 && third !== 0) {
+      const turn = Math.floor(pole / 3) * 2 + third - 1;
+      return town[((turn % town.length) + town.length) % town.length]!;
+    }
+  }
+  if (club) return SORA_NOBORI[roll % SORA_NOBORI.length]!;
+  const flags = district === 'kanda' ? kandaFlags : district === 'onsen' ? spaFlags
+    : district === 'nikko' || b.signs === SIGN_REGIONS.nikko ? nikkoFlags
+    : b.signs === SIGN_REGIONS.aizu ? aizuFlags : townFlags;
+  const index = Math.floor(station / 2) + (side > 0 ? 3 : 0);
+  return flags[((index % flags.length) + flags.length) % flags.length]!;
+}
+
+/** Keep the long sightline between lanterns open on some spans. Shops at
+ * the station and hot spring inns have different sets of cloth pennants. */
+function resortLamp(b: CityMeshBuilder, x: number, banner: number, roll: number, landmark: boolean): void {
+  const s = Math.sign(x);
+  if (b.lanternModel) {
+    b.lanternModel(x);
+    for (const dx of [-.548, .548]) b.beacon(x + dx, 3.91, 0, 2.6, 1.04, .31, .52);
+    if (!landmark && roll % 7 === 0) return;
+  } else timberLantern(b, x);
+  const phase = (roll % 997) / 997;
+  const a = x - s * .1, c = x - s * .73;
+  for (const h of [1.47, 3.43]) {
+    b.tint('#a46a42').box('metal', Math.min(a, c) - .04, Math.max(a, c) + .04, h, h + .05, -.035, .035);
+    if (!b.lanternModel) continue;
+    // Iron sleeve and ferrule. The top batten sits against the lantern.
+    b.tint('#392b26').box('metal', x - .109, x + .109, h - .024, h + .074, -.11, .11);
+    b.tint('#a27746').box('metal', c - .053, c + .053, h - .013, h + .063, -.045, .045);
+    if (h > 3) {
+      b.colour.setRGB(.43, .177, .056);
+      b.front('lamp', Math.min(a,c), Math.max(a,c), h + .031, h + .05, -.037);
+    }
+  }
+  b.print = neonPrint('nobori', banner);
+  b.colour.setRGB(phase, .68, s < 0 ? 1 : 0);
+  b.front('flag', Math.min(a, c), Math.max(a, c), 1.5, 3.44, 0);
+}
+
 /** A shopping-street lamp: two globes on a post and a cloth banner, printed both sides, stirring on its arms. */
-function shoppingLamp(b: CityMeshBuilder, x: number, z: number, banner: number, phase: number): void {
-  b.colour.set('#3a3a40'); b.cylinder('metal', x, 0, z, .07, 4.2, 8);
-  b.box('metal', x - .55, x + .55, 3.95, 4.02, z - .04, z + .04, 'b');
-  // Warm globes bright enough (HDR) for the glow stage's halo, and a far light each (the user's rain-night concept).
-  b.colour.setRGB(2, 1.3, .55);
-  for (const dx of [-.5, .5]) { b.cylinder('lamp', x + dx, 3.55, z, .2, .38, 14, false); b.beacon(x + dx, 3.74, z, 2.2, 1.25, .4, .4); }
-  // Each globe's dark cap and collar (finish pass, round nine): bare, a near globe stood as a cream blob on the sky.
-  b.colour.set('#2a2a30');
-  for (const dx of [-.5, .5]) { b.cylinder('metal', x + dx, 3.93, z, .235, .07, 10); b.cylinder('metal', x + dx, 3.49, z, .12, .06, 10, false); }
-  // Arms toward the road carry the banner across the drivers' view.
+function shoppingLamp(b: CityMeshBuilder, x: number, z: number, banner: number, phase: number, p: number): void {
   const s = Math.sign(x), near = x - s * .08, far = x - s * .54;
-  b.colour.set('#2a2a30');
-  for (const y of [1.78, 3.42]) b.box('metal', Math.min(near, far), Math.max(near, far), y, y + .04, z - .02, z + .02, 'b');
+  const globe = isRealPicture() && b.globeModel;
+  if (globe) {
+    globe(x, z);
+    b.wallLamp(x + s * .5, 3.74, z, .92, p);
+  } else {
+    b.colour.set('#3a3a40'); b.cylinder('metal', x, 0, z, .07, 4.2, 8);
+    b.box('metal', x - .55, x + .55, 3.95, 4.02, z - .04, z + .04, 'b');
+    b.colour.setRGB(2, 1.3, .55);
+    for (const dx of [-.5, .5]) b.cylinder('lamp', x + dx, 3.55, z, .2, .38, 14, false);
+    b.colour.set('#2a2a30');
+    for (const dx of [-.5, .5]) { b.cylinder('metal', x + dx, 3.93, z, .235, .07, 10); b.cylinder('metal', x + dx, 3.49, z, .12, .06, 10, false); }
+    for (const y of [1.78, 3.42]) b.box('metal', Math.min(near, far), Math.max(near, far), y, y + .04, z - .02, z + .02, 'b');
+  }
+  for (const dx of [-.5, .5]) b.beacon(x + dx, 3.74, z, 2.2, 1.25, .4, .4);
   b.print = neonPrint('nobori', banner); b.colour.setRGB(phase, .5, s < 0 ? 1 : 0);
   b.front('flag', Math.min(near, far), Math.max(near, far), 1.8, 3.42, z, -1);
 }
@@ -337,10 +531,23 @@ function bankStations(layout: PeriodCityLayout) {
     if (!at) { at = poseAt(layout.course, p); poses.set(p, at); }
     return at;
   };
+  const lookout = layout.street.kurokamidaira;
+  const apex = lookout && pose(lookout.apex);
   const bank = (p: number, side: PeriodSide) => {
+    // The lookout has its own valley wall along the outside of the bay.
+    if (side === 1 && lookout && p > lookout.from && p < lookout.to) return null;
     const heights = side < 0 ? right : left, known = heights.get(p);
     if (known !== undefined) return known;
     const at = pose(p), lateral = side * (at.width + 6);
+    // On the turn below, the lookout wall already retains this slope.
+    // A second battered wall would stick through its base.
+    if (apex && side === 1 && p < apex.p && Math.abs(at.x - apex.x) < 48 && Math.abs(at.z - apex.z) < 48) {
+      const foot = at.width + WALL_FOOT;
+      if (!periodCityPlantingClear(layout, at.x + Math.cos(at.heading) * foot, at.z - Math.sin(at.heading) * foot, .5)) {
+        heights.set(p, null);
+        return null;
+      }
+    }
     const h = layout.groundHeightAt(at.x + Math.cos(at.heading) * lateral, at.z - Math.sin(at.heading) * lateral);
     const height = h === null || !Number.isFinite(h) ? null : h - at.y;
     heights.set(p, height);
@@ -355,6 +562,7 @@ function wallHeight(bank: number | null): number {
 /** The wall's footprint: its foot just beyond the shoulder strip, leaning back three in ten (間知石 masonry's batter). */
 const WALL_FOOT = 1.75, WALL_BATTER = .3;
 const STONE = new THREE.Color('#8e8a82'), COPING = new THREE.Color('#aaa69c');
+const IROHA_STONE = new THREE.Color('#818cb6');
 /**
  * Retaining walls (擁壁) where a mountain road is cut into the hillside: battered masonry from the gutter to the slope,
  * capped with a concrete coping, as the uphill side of every hairpin is walled in the Irohazaka and Nara repaints. Built
@@ -363,6 +571,11 @@ const STONE = new THREE.Color('#8e8a82'), COPING = new THREE.Color('#aaa69c');
 function retainingWalls(b: CityMeshBuilder, layout: PeriodCityLayout, from: number, to: number, stations: BankStations): void {
   const ranges = layout.street.litter;
   if (!ranges?.length) return;
+  const real = isRealPicture(), rocky = real && layout.street.autumn && !layout.street.forestBanks;
+  const iroha = real && layout.street.mountainWoods === 'irohazaka';
+  const retains = (p: number, side: PeriodSide) => inCourse(layout, p) && inCourse(layout, p + 1)
+    && ranges.some(([start, end]) => p >= start && p < end) && VERGES.has(layout.districtAt(p, side))
+    && (wallHeight(stations.bank(p, side)) || wallHeight(stations.bank(p + 1, side)));
   const point = (p: number, lateral: number, up: number): Vec3 => {
     const pose = stations.pose(p);
     return [pose.x + Math.cos(pose.heading) * lateral - b.originX, pose.y + up, pose.z - Math.sin(pose.heading) * lateral - b.originZ];
@@ -371,7 +584,9 @@ function retainingWalls(b: CityMeshBuilder, layout: PeriodCityLayout, from: numb
   for (let k = Math.ceil(from); k < to; k++) {
     if (!inCourse(layout, k) || !inCourse(layout, k + 1) || !ranges.some(([start, end]) => k >= start && k < end)) continue;
     for (const side of [-1, 1] as PeriodSide[]) {
-      if (!VERGES.has(layout.districtAt(k, side))) continue;
+      const district = layout.districtAt(k, side);
+      if (!VERGES.has(district)) continue;
+      if (rocky && district === 'forest' && k % 8 === 0) mountainRocks(b, layout, stations.pose(k), side);
       const h0 = wallHeight(stations.bank(k, side)), h1 = wallHeight(stations.bank(k + 1, side));
       if (!h0 && !h1) continue;
       const w0 = stations.pose(k).width, w1 = stations.pose(k + 1).width;
@@ -379,8 +594,16 @@ function retainingWalls(b: CityMeshBuilder, layout: PeriodCityLayout, from: numb
       const foot0 = point(k, side * (w0 + WALL_FOOT), -.15), foot1 = point(k + 1, side * (w1 + WALL_FOOT), -.15);
       const head0 = point(k, side * (w0 + WALL_FOOT + WALL_BATTER * top0), top0), head1 = point(k + 1, side * (w1 + WALL_FOOT + WALL_BATTER * top1), top1);
       const heading = stations.pose(k + .5).heading, inward: Vec3 = [-side * Math.cos(heading), WALL_BATTER, side * Math.sin(heading)];
-      b.colour.copy(STONE).multiplyScalar(.9 + ((k * 7919) % 13) / 13 * .16);
+      b.colour.copy(iroha ? IROHA_STONE : STONE).multiplyScalar(.9 + ((k * 7919) % 13) / 13 * .16);
       b.face('stone', [foot0, foot1, head1, head0], inward);
+      if (real) {
+        if (k % 3 === 0 && h0 && h1) wallDrain(b, foot0, foot1, head1, inward);
+        mountainCoping(b, k, side, head0, head1,
+          point(k, side * (w0 + WALL_FOOT + WALL_BATTER * top0 + .4), top0),
+          point(k + 1, side * (w1 + WALL_FOOT + WALL_BATTER * top1 + .4), top1),
+          [inward[0], 0, inward[2]], .18, !retains(k - 1, side), !retains(k + 1, side), iroha);
+        continue;
+      }
       // The coping: a concrete cap along the wall's head, its face catching the light as a crisp line.
       const capTop0 = point(k, side * (w0 + WALL_FOOT + WALL_BATTER * top0), top0 + .18), capTop1 = point(k + 1, side * (w1 + WALL_FOOT + WALL_BATTER * top1), top1 + .18);
       const capBack0 = point(k, side * (w0 + WALL_FOOT + WALL_BATTER * top0 + .4), top0 + .18), capBack1 = point(k + 1, side * (w1 + WALL_FOOT + WALL_BATTER * top1 + .4), top1 + .18);
@@ -408,22 +631,41 @@ function needsParapet(bank: number | null): boolean {
 function parapets(b: CityMeshBuilder, layout: PeriodCityLayout, from: number, to: number, stations: BankStations): void {
   const ranges = layout.street.litter;
   if (!ranges?.length) return;
+  const real = isRealPicture();
+  const iroha = real && layout.street.mountainWoods === 'irohazaka';
+  const runs = (p: number, side: PeriodSide) => inCourse(layout, p) && inCourse(layout, p + 1)
+    && ranges.some(([start, end]) => p >= start && p < end) && VERGES.has(layout.districtAt(p, side))
+    && !(iroha && onBusApron(p, side))
+    && needsParapet(stations.bank(p, side)) && needsParapet(stations.bank(p + 1, side));
   const point = (p: number, lateral: number, up: number): Vec3 => {
     const pose = stations.pose(p);
     return [pose.x + Math.cos(pose.heading) * lateral - b.originX, pose.y + up, pose.z - Math.sin(pose.heading) * lateral - b.originZ];
   };
   b.frame(b.originX, 0, b.originZ, 0);
   for (let k = Math.ceil(from); k < to; k++) {
-    if (!inCourse(layout, k) || !inCourse(layout, k + 1) || !ranges.some(([start, end]) => k >= start && k < end)) continue;
     for (const side of [-1, 1] as PeriodSide[]) {
-      if (!VERGES.has(layout.districtAt(k, side)) || !needsParapet(stations.bank(k, side)) || !needsParapet(stations.bank(k + 1, side))) continue;
+      if (!runs(k, side)) continue;
       const w0 = stations.pose(k).width, w1 = stations.pose(k + 1).width, heading = stations.pose(k + .5).heading;
       const out: Vec3 = [side * Math.cos(heading), 0, -side * Math.sin(heading)], back: Vec3 = [-out[0], 0, -out[2]];
       const inner0 = side * (w0 + WALL_FOOT), inner1 = side * (w1 + WALL_FOOT), outer0 = side * (w0 + WALL_FOOT + .5), outer1 = side * (w1 + WALL_FOOT + .5);
       // Inner face toward the road, the coping on top, the outer face down past the slope's edge.
-      b.colour.copy(STONE).multiplyScalar(.88 + ((k * 7919) % 13) / 13 * .16);
+      b.colour.copy(iroha ? IROHA_STONE : STONE).multiplyScalar(.88 + ((k * 7919) % 13) / 13 * .16);
       b.face('stone', [point(k, inner0, -.1), point(k + 1, inner1, -.1), point(k + 1, inner1, .95), point(k, inner0, .95)], back);
       b.face('stone', [point(k, outer0, -2.2), point(k + 1, outer1, -2.2), point(k + 1, outer1, .95), point(k, outer0, .95)], out);
+      if (real) {
+        const start = !runs(k - 1, side), end = !runs(k + 1, side);
+        const close = (p: number, inner: number, outer: number, dir: number) => {
+          const angle = stations.pose(p).heading;
+          b.face('stone', [point(p, inner, -.1), point(p, outer, -2.2), point(p, outer, .95), point(p, inner, .95)],
+            [dir * Math.sin(angle), 0, dir * Math.cos(angle)]);
+        };
+        if (start) close(k, inner0, outer0, -1);
+        if (end) close(k + 1, inner1, outer1, 1);
+        if (iroha) irohaParapet(b, k, side, point(k, inner0, 0), point(k + 1, inner1, 0), back);
+        mountainCoping(b, k, side, point(k, inner0 - side * .04, .95), point(k + 1, inner1 - side * .04, .95),
+          point(k, outer0 + side * .04, .95), point(k + 1, outer1 + side * .04, .95), back, .15, start, end, iroha);
+        continue;
+      }
       b.colour.copy(COPING);
       b.face('wall', [point(k, inner0 - side * .04, .95), point(k + 1, inner1 - side * .04, .95), point(k + 1, inner1 - side * .04, 1.1), point(k, inner0 - side * .04, 1.1)], back);
       b.face('wall', [point(k, inner0 - side * .04, 1.1), point(k + 1, inner1 - side * .04, 1.1), point(k + 1, outer1 + side * .04, 1.1), point(k, outer0 + side * .04, 1.1)], [0, 1, 0]);
@@ -433,7 +675,8 @@ function parapets(b: CityMeshBuilder, layout: PeriodCityLayout, from: number, to
 
 /** Curve mirrors (カーブミラー): an orange pole and a round convex mirror at the outside of every hairpin. */
 const MIRROR = { orange: new THREE.Color('#e0601c'), glass: new THREE.Color('#c4ccd4') };
-function curveMirror(b: CityMeshBuilder, x: number, side: PeriodSide): void {
+function curveMirror(b: CityMeshBuilder, x: number, side: PeriodSide, cutaway: boolean): void {
+  if (isRealPicture()) return buildCurveMirror(b, x, side, cutaway);
   b.colour.copy(MIRROR.orange);
   b.box('metal', x - .04, x + .04, 0, 2.95, -.04, .04, 'b');
   // The mirror faces back down the road and a little across it, toward the drivers coming into the bend.
@@ -482,8 +725,10 @@ const BUSH_BANDS = [[.62, 0, 3], [.3, 3.2, 6.5]] as const;
  * a few still green; more orange and gold than the crowns, so the scrub stands out under them. */
 const BUSH_TINTS = [[.9, .06, .04], [.92, .16, .03], [.94, .32, .05], [.9, .5, .1], [.5, .04, .03], [.3, .38, .13]] as const;
 const BUSH_ODDS = [.24, .2, .22, .2, .07, .07];
-function bushTint(random: () => number): readonly [number, number, number] {
+function bushTint(random: () => number, green = 0): readonly [number, number, number] {
   let roll = random();
+  if (roll < green) return BUSH_TINTS[5];
+  roll = (roll - green) / (1 - green);
   for (let i = 0; i < BUSH_ODDS.length; i++) if ((roll -= BUSH_ODDS[i]!) < 0) return BUSH_TINTS[i]!;
   return BUSH_TINTS[0]!;
 }
@@ -506,10 +751,12 @@ function leafLitter(b: CityMeshBuilder, layout: PeriodCityLayout, from: number, 
   for (let k = Math.ceil(from); k < to; k++) {
     if (!inCourse(layout, k) || !within(ranges, k)) continue;
     const random = seeded(hashInts(k, 1031)), at = stations.pose(k), w = at.width, roadY = at.y, sugi = within(cedars, k);
+    const deck = deckOrTaper(layout.crossings, k);
     const rest = (x: number, drift: boolean) => real ? realLitterAcross(x, w, drift) : x;
     b.frame(at.x, at.y, at.z, at.heading);
     const late = !afternoon || k >= (afternoon.until ?? Infinity), gold = late ? 0 : afternoon.gold, extra = late ? 0 : afternoon.drifts;
     for (const side of [-1, 1] as PeriodSide[]) {
+      const stand = layout.street.mountainWoods === 'irohazaka' ? irohazakaStand(k, side) : undefined;
       const district = layout.districtAt(k, side), open = VERGES.has(district), wooded = WOODED.has(district);
       const bank = open ? stations.bank(k, side) : null;
       const reach = open ? Math.min(periodCityReach(layout, k, side, 58), wooded ? 58 : CURBED_VERGE) : 0, wall = wallExtent(bank);
@@ -520,9 +767,12 @@ function leafLitter(b: CityMeshBuilder, layout: PeriodCityLayout, from: number, 
       // On the kerb's walkway (finish pass, November 11): it stands 18 cm above the road from 0.31 to 1.6 m beyond the
       // edge (infrastructure.ts), so leaves strewn there at the road's level lay hidden inside it and no pavement carried
       // a leaf, where every autumn repaint strews them. Their own stream, so the rest lies where it did.
+      // There is no footway or planted verge over a ravine. Keep the drifts
+      // inside the bridge rail, including where the outer bevel draws in.
+      if (deck) continue;
       const walk = seeded(hashInts(k, side, 2026, 61));
       for (let n = 0; n < WALKWAY_LEAVES; n++) leaf(b, walk, side * (w + .38 + walk() * 1.15), WALKWAY_TOP + .012, walk() - .5, gold);
-      if (!open) continue;
+      if (!open || (real && stand && onBusApron(k, side))) continue;
       // Beyond a retaining wall the verge planting starts at its top, on the hillside above.
       const clear = (off: number) => off > wall;
       for (let n = 0; n < 7; n++) {
@@ -531,19 +781,27 @@ function leafLitter(b: CityMeshBuilder, layout: PeriodCityLayout, from: number, 
         if (y !== null && (off < SHOULDER || clear(off))) leaf(b, random, x, y + .03, z, gold);
       }
       if (!wooded) continue;
+      // Low, grazed growth in the opening beside the deer on the Nara drive.
+      const grazing = real && side === 1 && k >= 3731 && k < 3746 && layout.localsAt(k)?.kind === 'deer';
       // Turned shrubs every other metre, beyond the guard rail and short of any other leg of the road.
       if (k % 2 === 0 && reach > 2) for (let n = 0; n < 2; n++) {
         if (random() < .45) continue;
         const off = SHOULDER + .2 + random() * Math.min(5, reach - 1), x = side * (w + off), z = random() * 2 - 1;
         const y = verge(b, layout, roadY, x, z), radius = .35 + random() * .45;
-        if (y !== null && clear(off - radius)) shrub(b, random, x, y, z, radius, radius * (.9 + random() * .6), !real || REAL_VERGE.shrubs > 0);
+        if (y !== null && clear(off - radius)) {
+          // These leaf plates are ground geometry, separate from the batched flora.
+          const centre = !real || REAL_VERGE.shrubs > 0 ? b.world(new THREE.Vector3(x, y, z)) : null;
+          const draw = centre !== null && roadPlantingClear(layout.course, centre.x, centre.z, radius + .3);
+          shrub(b, random, x, y, z, radius, radius * (.9 + random() * .6), draw);
+        }
       }
       // Low grass tufts carpet the bank beyond the shoulder, thickest near the road (the repaints' golden banks). Their own
       // stream, so the planting after them is unchanged.
       const tufts = seeded(hashInts(k, side, 1986, 43));
+      const groundLight = real && stand ? 1 - irohazakaCanopy(k) * .47 : 1;
       if (reach > SHOULDER + 1) for (let n = 0; n < 5; n++) {
         const off = SHOULDER + .3 + tufts() * tufts() * Math.min(12, reach - .5), x = side * (w + off), z = tufts() - .5, y = verge(b, layout, roadY, x, z);
-        const shade = .8 + tufts() * .3;
+        const shade = (.8 + tufts() * .3) * groundLight;
         if (y !== null && clear(off - .3)) b.plant(FLORA_KIND.grass, x, y, z, tufts() * Math.PI * 2, .7 + tufts() * .6, shade, shade * .97, shade * .9, Math.floor(tufts() * 1000));
       }
       // Swards between the tufts (finish pass, round eleven): two to a metre, four tufts each, thickest near the road
@@ -552,7 +810,7 @@ function leafLitter(b: CityMeshBuilder, layout: PeriodCityLayout, from: number, 
       const swards = seeded(hashInts(k, side, 2026, 67));
       if (reach > SHOULDER + 1.6) for (let n = 0; n < SWARDS; n++) {
         const off = SHOULDER + .9 + swards() * swards() * Math.min(11, reach - 1.2), x = side * (w + off), z = swards() - .5, y = verge(b, layout, roadY, x, z);
-        const shade = .8 + swards() * .3;
+        const shade = (.8 + swards() * .3) * groundLight;
         if (y !== null && clear(off - .9)) b.plant(FLORA_KIND.sward, x, y, z, swards() * Math.PI * 2, .8 + swards() * .5, shade, shade * .97, shade * .9, Math.floor(swards() * 1000));
       }
       // Turned bushes crowd the bank behind the rail, most of them within a few metres of it and some further in
@@ -561,14 +819,22 @@ function leafLitter(b: CityMeshBuilder, layout: PeriodCityLayout, from: number, 
       for (const [chance, from, span] of BUSH_BANDS) {
         if (scrub() > chance || reach < edge + from + 1) continue;
         const off = edge + from + scrub() * Math.min(span, reach - edge - from - .6), x = side * (w + off), z = scrub() - .5;
-        const y = verge(b, layout, roadY, x, z), size = .7 + scrub() * .6;
-        if (y !== null && clear(off - .6)) b.plant(FLORA_KIND.bush, x, y, z, scrub() * Math.PI * 2, size, ...bushTint(scrub), Math.floor(scrub() * 1000));
+        const y = verge(b, layout, roadY, x, z), size = (.7 + scrub() * .6) * (grazing ? .29 : 1);
+        if (y !== null && clear(off - .6)) b.plant(FLORA_KIND.bush, x, y, z, scrub() * Math.PI * 2, size, ...bushTint(scrub, stand?.green), Math.floor(scrub() * 1000));
       }
       // Susuki at the wood's edge.
       if (k % 2 === 1 && reach > 3 && random() < .5) {
         const off = SHOULDER + .5 + random() * Math.min(3.5, reach - 2), x = side * (w + off), z = random() * 2 - 1, y = verge(b, layout, roadY, x, z);
-        const shade = .85 + random() * .2;
-        if (y !== null && clear(off - .6)) b.plant(FLORA_KIND.susuki, x, y, z, random() * Math.PI * 2, .75 + random() * .45, shade, shade, shade, Math.floor(random() * 1000));
+        const shade = (.85 + random() * .2) * groundLight;
+        if (y !== null && clear(off - .6)) {
+          const yaw = random() * Math.PI * 2, size = (.75 + random() * .45) * (grazing ? .18 : 1), seed = Math.floor(random() * 1000);
+          // Fold the tall plumes clear of the coping, preserving the draws for the trees that follow.
+          const margin = WALL_FOOT + .54 + .86 * size;
+          const beyond = real && needsParapet(bank) && off < margin ? 2 * margin - off : off;
+          const base = side * (w + beyond);
+          const root = beyond === off ? y : beyond > reach ? null : verge(b, layout, roadY, base, z);
+          if (root !== null) b.plant(FLORA_KIND.susuki, base, root, z, yaw, size, shade, shade, shade, seed);
+        }
       }
       // The autumn wood; on the valley side (a parapet) only a thin near row, so the view over the valley stays open. A
       // forest bank's verge (`street.forestBanks`) keeps to its understory: the race's own forest stands on the bank.
@@ -581,9 +847,26 @@ function leafLitter(b: CityMeshBuilder, layout: PeriodCityLayout, from: number, 
         // tree rows there too closes the open valley views. Keep every existing modelled tree on its original ground.
         const y = verge(b, layout, roadY, x, z, near > 15 ? 30 : 6, layout.groundHeightAt);
         if (y === null || !clear(off - 1)) continue;
+        // The woods sample the original hillside, even under paved sites.
+        // Check the actual root against reservations from every switchback.
+        const root = b.world(new THREE.Vector3(x, y, z));
+        if (!periodCityPlantingClear(layout, root.x, root.z, 1.8)) continue;
         const seed = Math.floor(random() * 10000);
-        if (sugi && random() < (near > 15 ? .5 : .25)) b.plant(FLORA_KIND.cedar, x, y, z, random() * Math.PI * 2, .7 + random() * .45, ...CEDAR_TINT, seed);
-        else b.plant(FLORA_KIND.maple, x, y, z, random() * Math.PI * 2, .7 + random() * .5, ...mapleTint(random), seed);
+        // Preserve the original number of random draws. Even where a crown
+        // changes colour, its neighbours and the opposite verge stay put.
+        const roll = sugi ? random() : 1, deep = near > 15;
+        const yaw = random() * Math.PI * 2, growth = random();
+        const tint = roll < (deep ? .5 : .25) ? CEDAR_TINT : mapleTint(random);
+        const vista = real && stand ? irohazakaVista(k) : 0;
+        if (roll < (stand ? stand.conifer * (deep ? 1.1 : .8) : deep ? .5 : .25)) {
+          b.plant(FLORA_KIND.cedar, x, y, z, yaw, (.7 + growth * .45) * (1 - .61 * vista), ...CEDAR_TINT, seed);
+        } else {
+          const crown = stand && autumnCrown(real && !deep ? irohazakaVerge(k, side) : stand, seed / 10000);
+          const kind = real && crown === 'beech' ? FLORA_KIND.beech : FLORA_KIND.maple;
+          const shade = crown === 'oak' ? MAPLE_TINTS[5] : crown === 'beech' ? MAPLE_TINTS[3]
+            : crown && tint[1] > tint[0] ? MAPLE_TINTS[seed % 5]! : tint;
+          b.plant(kind, x, y, z, yaw, (.7 + growth * .5) * (1 - (deep ? .38 : .23) * vista), ...shade, seed);
+        }
       }
     }
     for (let n = 5 + Math.floor(random() * 3); n > 0; n--) {
@@ -593,42 +876,119 @@ function leafLitter(b: CityMeshBuilder, layout: PeriodCityLayout, from: number, 
   }
 }
 
+/** A few planted cherries on the station approach in the spring picture. These are
+ * separate from the wild groves. Halfway between the 16 m lamps and utility poles,
+ * each tree shares the chunk's one blossom template, with a different turn and stature. */
+function stationCherries(b: CityMeshBuilder, layout: PeriodCityLayout, from: number, to: number): void {
+  if (!isRealPicture() || layout.course.storySummer || from > 344 || to <= -56
+    || !layout.landmarks.some(site => site.kind === 'nikko-station')) return;
+  const crossings = streetCrossings(layout);
+  // Keep the station trees in two small groups. The long cherry avenue lies east of this route.
+  for (const [p, side] of [[-56, 1], [-24, 1], [8, -1], [24, 1], [40, -1], [72, 1], [88, -1],
+    [232, 1], [280, -1], [312, 1], [344, -1]] as const) {
+    if (layout.street.riverside && p < 216) continue; // the gorge has its own avenue
+    if (!layout.street.nikkoStations && side === 1 && p > 0 && p < 216) continue;
+    if (p < from || p >= to || !inCourse(layout, p) || layout.districtAt(p, side) !== 'nikko'
+      || crossings.some(c => Math.abs(c - p) < 5)) continue;
+    const w = routeFrame(b, layout, p), x = side * (w + 1.14), at = b.world(new THREE.Vector3(x, 0, 0));
+    if (!periodCityPlantingClear(layout, at.x, at.z, .93) || !roadPlantingClear(layout.course, at.x, at.z, .93)) continue;
+    const y = verge(b, layout, at.y, x, 0, .45, layout.groundHeightAt);
+    if (y === null) continue;
+    const own = seeded(hashInts(p, side, 1986));
+    b.plant(FLORA_KIND.sakura, x, y, 0, own() * Math.PI * 2, .72 + own() * .11, 1.23, .8, .96, 0);
+    b.colour.set('#82736d');
+    b.box('stone', x - .43, x + .43, y - .09, y + .22, -.6, .6);
+    b.colour.set('#3d302d');
+    b.flat('ground', x - .34, x + .34, -.51, .51, y + .231, 1);
+  }
+}
+
+/** The riverside lots face a pedestrian walk over the bank rather than a
+ * regular pavement. Hang the matching pennants and wires beside their doors. */
+function innWalk(layout: PeriodCityLayout, p: number, side: PeriodSide): boolean {
+  if (side !== -1 || p < 0 || layout.street.hakone1986) return false;
+  return layout.street.riverside === 'hakone' ? p < 196
+    : layout.street.riverside === 'nikko' && (p === 0 || (p >= 58 && p < 212));
+}
+
 /** Build the street furniture whose progress falls in [from, to). */
 export function buildStreet(b: CityMeshBuilder, layout: PeriodCityLayout, from: number, to: number): void {
-  const crossings = streetCrossings(layout).filter(p => p >= from && p < to);
-  for (const p of crossings) { const w = routeFrame(b, layout, p); crossing(b, w); }
+  stationCherries(b, layout, from, to);
+  stationGuide(b, layout, from, to);
+  const crossings = streetCrossings(layout);
+  for (const p of crossings) if (p >= from && p < to) { const w = routeFrame(b, layout, p); crossing(b, w); }
   for (let k = Math.ceil(from / STATION); k * STATION < to; k++) {
     const p = k * STATION;
     if (k % 2 || !inCourse(layout, p) || crossings.some(c => Math.abs(c - p) < 14)) continue;
     for (const side of [-1, 1] as PeriodSide[]) {
-      if (!SHOPPING.has(layout.districtAt(p, side))) continue;
-      const w = routeFrame(b, layout, p);
-      // Every other lamp flies SORA's banner; the rest the street's own.
-      const roll = hashInts(k, side, 7) >>> 0, banner = (k / 2) % 2 === 0 ? SORA_NOBORI[roll % SORA_NOBORI.length]! : roll % NEON_COUNTS.nobori;
-      shoppingLamp(b, side * (w + 1.25), 0, banner, (roll % 997) / 997);
+      if (layout.street.nikkoStations && (daiyaRoadside(p, side) || nikkoFrontage(p, side))) continue;
+      if (layout.street.hakone1986 && (side === 1 && p >= 4430 && p <= 4495 || p >= 5835 && hakoneRoadside(p, side))) continue;
+      if ((layout.street.nikkoStations || layout.street.hakone1986) && approachAt(layout.landmarks, p, side, 1)) continue;
+      if (approachAt(layout.railApproaches, p, side, .75)) continue;
+      if (layout.street.approaches && (onMountainDeck(layout.crossings, p) || approachAt(layout.street.approaches, p, side, 1))) continue;
+      const water = innWalk(layout, p, side);
+      if (!water && !SHOPPING.has(layout.districtAt(p, side))) continue;
+      // The overhead guide's support occupies the same kerb strip. Stagger
+      // the right-hand shopping lamp without moving its opposite number.
+      const besideGuide = side === -1 && layout.street.guides.some(g => apart(layout, g.p, p) < .6);
+      const w = routeFrame(b, layout, besideGuide ? p + 1.2 : p);
+      // Keep random shop adverts away from identified frontages, such as
+      // the former banks on Nanokamachi. Their lamps fly the race banner.
+      const frontage = layout.landmarks.find(l =>
+        l.side === side && l.clearance < 6 && apart(layout, l.p, p) <= l.length / 2);
+      // Keep the corner entrance and the two colonnades clear on Nanokamachi.
+      if (isRealPicture() && (frontage?.kind === 'koriyama-bank' || frontage?.kind === 'takiya-office'
+        || frontage?.kind === 'shirokiya')) continue;
+      const roll = hashInts(k, side, 7) >>> 0;
+      const district = water ? (layout.street.nikkoStations ? 'nikko' : 'onsen') : layout.districtAt(p, side);
+      const banner = isRealPicture()
+        ? noboriDesign(b, district, k / 2, side, !!frontage, roll, layout.street.nikkoStations ? nikkoTown : layout.street.hakone1986 ? hakoneTown : undefined)
+        : water || (k / 2) % 2 === 0 || frontage ? SORA_NOBORI[roll % SORA_NOBORI.length]! : anyNobori(roll);
+      if (water) {
+        // Offset from the utility pole and the row of spectators.
+        const setback = routeFrame(b, layout, p + INN_LAMP_OFFSET);
+        resortLamp(b, side * (setback + 1.03), banner, roll, !!frontage);
+      } else if (isRealPicture() && (district === 'onsen' || district === 'nikko')) {
+        resortLamp(b, side * (w + 1.25), banner, roll, !!frontage);
+      } else shoppingLamp(b, side * (w + 1.25), 0, banner, (roll % 997) / 997, besideGuide ? p + 1.2 : p);
     }
   }
   // Utility poles, and the wires from each to the next pole on its side (and, from some, across the road to the
   // other side's next pole): hung in this chunk even where they reach into the next.
   for (let k = Math.ceil(from / STATION); k * STATION < to; k++) for (const side of [-1, 1] as PeriodSide[]) {
     if (!poleAt(layout, k, side)) continue;
-    const p = k * STATION, roll = (hashInts(k, side, 53) >>> 0) / 4294967296, w = routeFrame(b, layout, p), x = side * (w + POLE_KERB);
-    utilityPole(b, x, side, roll);
+    const { p, at, x } = polePosition(layout, k, side), roll = (hashInts(k, side, 53) >>> 0) / 4294967296;
+    b.frame(at.x, at.y, at.z, at.heading);
     const town = !!layout.street.autumn;
+    if (isRealPicture() && !town && roll >= .75 && b.junctionModel) {
+      // Joint boxes occupy a subset of the four-wire runs. Their offset
+      // follows the cable, so keep the same orientation on both kerbs.
+      b.junctionModel(x);
+    } else if (isRealPicture()) {
+      const transformer = roll < .35 && !!b.transformerModel;
+      if (transformer) b.transformerModel!(x);
+      lineGear(b, x, hashInts(k, side, 71), transformer, town);
+    } else utilityPole(b, x, side, roll);
+    // Use the surveyed pole sites, with their sight-line and approach exclusions.
+    // Skip the lamp pennants at this same station and the low riverside walk.
+    const marker = hashInts(k, side, 1986) >>> 0;
+    if (isRealPicture() && marker % 5 < 3 && !SHOPPING.has(layout.districtAt(p, side)) && !innWalk(layout, p, side)) {
+      clubMarker(b, x, marker >>> 8);
+    }
     if (town) poleExtras(b, x, side, (hashInts(k, side, 59) >>> 0) % 100 < 35);
     const lines: [Vec3, Vec3, number][] = [];
     const next = k + POLE_STATIONS;
     if (poleAt(layout, next, side)) {
-      const wn = poseAt(layout.course, next * STATION).width;
+      const end = polePosition(layout, next, side);
       for (const point of town ? [...WIRE_POINTS, ...LOW_CABLES] : WIRE_POINTS) {
-        const a = wireEnd(b, layout, p, x, point), c = wireEnd(b, layout, next * STATION, side * (wn + POLE_KERB), point);
+        const a = wireEnd(b, layout, p, x, point), c = wireEnd(b, layout, end.p, end.x, point);
         lines.push([a, c, point[1] < 6 ? 1.1 : point[1] < 8 ? .9 : .55]);
       }
     }
     const across = k + POLE_STATIONS / 2;
     if (side > 0 && roll > .45 && poleAt(layout, across, -1)) {
-      const wa = poseAt(layout.course, across * STATION).width;
-      lines.push([wireEnd(b, layout, p, x, WIRE_POINTS[1]!), wireEnd(b, layout, across * STATION, -(wa + POLE_KERB), WIRE_POINTS[1]!), .7]);
+      const end = polePosition(layout, across, -1);
+      lines.push([wireEnd(b, layout, p, x, WIRE_POINTS[1]!), wireEnd(b, layout, end.p, end.x, WIRE_POINTS[1]!), .7]);
     }
     b.frame(b.originX, 0, b.originZ, 0);
     for (const [a, c, sag] of lines) wire(b, a, c, sag);
@@ -636,11 +996,13 @@ export function buildStreet(b: CityMeshBuilder, layout: PeriodCityLayout, from: 
   for (const p of layout.street.footbridges) if (p >= from && p < to && inCourse(layout, p)) {
     // The plate names the nearest place on the guide signs.
     const near = [...layout.street.guides].sort((a, c) => apart(layout, a.p, p) - apart(layout, c.p, p))[0];
-    const w = routeFrame(b, layout, p); footbridge(b, w, near?.sign ?? 0);
+    footbridge(b, layout, p, near?.sign ?? 0);
   }
   for (let k = Math.ceil(from / STATION); k * STATION < to; k++) {
     const p = k * STATION;
     const right = layout.districtAt(p, -1), left = layout.districtAt(p, 1);
+    if (left === 'ravine' || right === 'ravine' || layout.railApproaches.some(a => Math.abs(a.p - p) < 12)) continue;
+    if (layout.street.approaches && (onMountainDeck(layout.crossings, p) || approachAt(layout.street.approaches, p, -1, 1))) continue;
     if (!inCourse(layout, p) || !(BANNERED.has(right) || BANNERED.has(left)) || UNSTRUNG.has(right) || UNSTRUNG.has(left) || !bannerStation(k)) continue;
     if (!openStraight(layout, p) || streetCrossings(layout).some(c => apart(layout, c, p) < 20)
       || layout.street.guides.some(g => apart(layout, g.p, p) < 30)) continue;
@@ -656,7 +1018,8 @@ export function buildStreet(b: CityMeshBuilder, layout: PeriodCityLayout, from: 
   // Rock sheds, tied-arch bridges, railway girders and viaducts follow the road's own line (road-structures.ts).
   buildRoadStructures(b, layout, from, to);
   for (const m of layout.street.markers ?? []) if (m.p >= from && m.p < to && inCourse(layout, m.p)) {
-    const w = routeFrame(b, layout, m.p); curveBoard(b, m.side * (w + .9), IROHA.indexOf(m.text));
+    const w = routeFrame(b, layout, m.p);
+    curveBoard(b, m.side * (w + .9), IROHA.indexOf(m.text), isRealPicture() && layout.street.mountainWoods === 'irohazaka');
   }
   if (layout.street.litter?.length) {
     const stations = bankStations(layout);
@@ -667,7 +1030,7 @@ export function buildStreet(b: CityMeshBuilder, layout: PeriodCityLayout, from: 
       if (Math.abs(turn) < 1.2 || Math.abs(hairpinTurn(layout, k - 5)) > Math.abs(turn) || Math.abs(hairpinTurn(layout, k + 5)) >= Math.abs(turn)) continue;
       const side: PeriodSide = turn > 0 ? -1 : 1, w = routeFrame(b, layout, k);
       // In front of any retaining wall's foot, just behind the guard rail.
-      curveMirror(b, side * (w + 1.3), side);
+      curveMirror(b, side * (w + 1.3), side, layout.street.mountainWoods === 'irohazaka');
     }
     retainingWalls(b, layout, from, to, stations);
     parapets(b, layout, from, to, stations);
@@ -676,8 +1039,22 @@ export function buildStreet(b: CityMeshBuilder, layout: PeriodCityLayout, from: 
 }
 
 /** A curve board on its post at the road edge, facing the approaching traffic. */
-function curveBoard(b: CityMeshBuilder, x: number, kana: number): void {
+function curveBoard(b: CityMeshBuilder, x: number, kana: number, detailed: boolean): void {
   if (kana < 0) return;
+  if (detailed) {
+    // Keep the post and back straps behind the ink, even at a grazing angle.
+    b.tint('#787d7a').cylinder('metal', x, 0, .16, .064, 2.34, 8);
+    for (const y of [.66, 1.05, 1.29]) {
+      b.tint('#473b32').cylinder('metal', x, y, .16, .069, .17, 8);
+      b.tint('#ffb53d').cylinder('metal', x, y + .04, .16, .072, .09, 8);
+    }
+    b.tint('#383734').box('metal', x - .54, x + .54, 1.44, 2.52, -.04, .086);
+    b.tint('#e3dcc5').box('metal', x - .513, x + .513, 1.467, 2.493, -.056, -.031);
+    b.tint('#51483e').box('metal', x - .56, x + .56, 2.51, 2.55, -.117, .12);
+    b.print = signPrint('kana', kana);
+    b.tint('#ffffff').front('sign', x - .5, x + .5, 1.48, 2.48, -.065);
+    return;
+  }
   b.colour.set('#8e9396'); b.box('metal', x - .05, x + .05, 0, 1.75, -.05, .05, 'b');
   b.colour.set('#3a3d42'); b.box('metal', x - .44, x + .44, 1.35, 2.23, .02, .1, 'b');
   b.print = signPrint('kana', kana); b.colour.set('#ffffff'); b.front('sign', x - .4, x + .4, 1.39, 2.19, 0);
@@ -689,14 +1066,42 @@ function curveBoard(b: CityMeshBuilder, x: number, kana: number): void {
  * upswept ends, the nuki tie beam and the central plaque.
  */
 function heianTorii(b: CityMeshBuilder, w: number): void {
-  const vermilion = '#c8402e', black = '#262022', x = w + 4.4, top = 24.4;
+  // Use the smooth painted finish for the gate. The landmark material cuts stone joints into every upright face.
+  const real = isRealPicture(), paint = real ? 'metal' : 'floodlit';
+  const vermilion = real ? '#ff4121' : '#c8402e', black = '#262022', x = w + 4.4, top = 24.4;
+  // Bake the paired uplights into the lacquer, keeping the metal's live specular response.
+  const lacquer = (wash: number) => b.colour.set(vermilion).multiplyScalar(real ? wash : 1);
   for (const side of [-1, 1]) {
     b.colour.set(black); b.cylinder('stone', side * x, 0, 0, 2.3, 2.2, 14);
-    b.colour.set(vermilion); b.cylinder('floodlit', side * x, 2.2, 0, 1.8, top - 4.2, 14);
+    if (real) {
+      // A lacquer collar over the foot and a stepped cap where the lintel rests on the post.
+      b.cylinder('metal', side * x, 2.1, 0, 2.38, .2, 24);
+      b.cylinder('metal', side * x, top - 2.65, 0, 2.05, .36, 24);
+      lacquer(3.6);
+      b.cylinder('metal', side * x, top - 2.95, 0, 1.92, .3, 24);
+      b.box('metal', side * x - 2, side * x + 2, top - 2.3, top - 1.5, -1.65, 1.65, '');
+      // Round pillars, the light strongest on the inner shoulders.
+      for (let i = 0; i < 40; i++) {
+        const a = i * Math.PI / 20, c = (i + 1) * Math.PI / 20, mid = (a + c) / 2;
+        const point = (angle: number, y: number): Vec3 =>
+          [side * x + 1.8 * Math.cos(angle), y, 1.8 * Math.sin(angle)];
+        const wash = Math.max(0, -.44 * side * Math.cos(mid) - .9 * Math.sin(mid));
+        lacquer(1.33 + 4.65 * wash ** 2);
+        b.face('metal', [point(a, 2.2), point(c, 2.2), point(c, top - 2), point(a, top - 2)], [Math.cos(mid), 0, Math.sin(mid)]);
+      }
+    } else {
+      b.colour.set(vermilion); b.cylinder(paint, side * x, 2.2, 0, 1.8, top - 4.2, 14);
+    }
   }
-  b.colour.set(vermilion);
-  b.box('floodlit', -x - 3.4, x + 3.4, 17.2, 18.8, -.9, .9, '');
-  b.box('floodlit', -x - .6, x + .6, top - 2.3, top - 1.2, -1.2, 1.2, '');
+  lacquer(5.5);
+  b.box(paint, -x - 3.4, x + 3.4, 17.2, 18.8, -.9, .9, '');
+  lacquer(4.4);
+  b.box(paint, -x - .6, x + .6, top - 2.3, top - 1.2, -1.2, 1.2, '');
+  if (real) {
+    lacquer(8.5);
+    b.box('metal', -x - 3.43, x + 3.43, 18.69, 18.82, -.965, .965, 'b');
+    b.box('metal', -x - 1, x + 1, top - 1.35, top - 1.21, -1.36, 1.36, 'b');
+  }
   b.colour.set(black);
   b.box('wall', -x - 1, x + 1, top - 1.2, top, -1.5, 1.5, '');
   // The kasagi's ends sweep up past the pillars.
@@ -709,4 +1114,19 @@ function heianTorii(b: CityMeshBuilder, w: number): void {
   }
   b.colour.set('#2e2a30'); b.box('wall', -1.6, 1.6, 18.8, top - 2.3, -.5, .5, '');
   b.colour.set('#d6a646'); b.front('metal', -1.2, 1.2, 19.4, top - 2.9, -.52);
+  if (real) {
+    b.colour.setRGB(.94, .44, .053);
+    b.box('lamp', -1.35, 1.35, 19.08, 21.82, -.6, -.52, 'k');
+    b.tint('#30232e').box('metal', -1.19, 1.19, 19.24, 21.66, -.69, -.61, 'k');
+    // Gilded chrysanthemum in relief against the enamel panel.
+    b.colour.setRGB(1.26, .56, .079);
+    for (let i = 0; i < 16; i++) {
+      const point = (r: number, offset = 0): Vec3 => {
+        const a = (i + offset) * Math.PI / 8;
+        return [Math.cos(a) * r, 20.45 + Math.sin(a) * r, -.71];
+      };
+      b.face('lamp', [point(.16), point(.86, -.44), point(1.05), point(.86, .44)], [0, 0, -1]);
+      b.face('lamp', [[0, 20.45, -.72], point(.21), point(.21, 1)], [0, 0, -1]);
+    }
+  }
 }

@@ -87,7 +87,7 @@ test('places follow the real road in order, each landmark in its own stretch', (
   assert.ok(asahi!.p < shed.from && shed.to < chitose!.p);
   // The station on the right; Tōnosawa's ryokan on the river side (Fukuzumirō, Kansuirō) and Ichinoyu across from them.
   assert.deepEqual(ARCADE_1986_LANDMARKS[0]!.map(l => [l.kind, l.side]),
-    [['yumoto-station', -1], ['fukuzumiro', 1], ['kansuiro', 1], ['ichinoyu', -1], ['fujiya', 1]]);
+    [['yumoto-station', -1], ['fukuzumiro', 1], ['kansuiro', 1], ['ichinoyu', -1], ['kansuiro-annex', 1], ['fujiya', 1]]);
   // Yokohama: the sea on the left the whole way. Coming down from Shinkō-bashi the Customs' tower stands back across
   // the block on the right, then the Prefectural Office on Kaigan-dōri; Ōsanbashi runs out on the left.
   for (let p = 0; p < length(1); p += 25) assert.notEqual(arcadeDistrictAt(1, p, -1), 'quay');

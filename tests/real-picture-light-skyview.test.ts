@@ -54,7 +54,8 @@ test('the street canyon map is written around the car, again only as it moves on
   assert.ok(texel(20, 120)[0]! > 900);
   // The street's + direction, in the map's right half.
   const axis = texel(1 + SKY_VIEW_TEXELS * SKY_VIEW_TEXEL, 120);
-  assert.ok(Math.abs(axis[0]! - 1) < 1e-3 && Math.abs(axis[1]!) < 1e-3 && axis[3] === 1, String(axis));
+  assert.ok(Math.abs(axis[0]! - 1) < 1e-3 && Math.abs(axis[1]!) < 1e-3 , String(axis));
+  assert.ok(Math.abs(axis[2]! - 121) < .1 && axis[3] === 0, 'station at the texel centre and road height');
   view.update(city, 20, 1, .35, .35); assert.equal(view.writes, 1);
   view.update(city, 60, 1, .35, .35); assert.equal(view.writes, 2);
   view.update(city, 60, 0, .35, .35); assert.equal(skyViewUniforms.soraSkyFrame.value.w, 0);

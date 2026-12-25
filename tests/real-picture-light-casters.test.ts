@@ -4,6 +4,7 @@ import * as THREE from 'three';
 import { casterKind, snapKeyFrame, StaticShadowCasters } from '../src/game/three/real/light-casters';
 import { isStaticCaster, isStaticShadowLight, REAL_STATIC_CASTER_LAYER, shadowFrameKey, staticCasterSignature } from '../src/game/three/real/shadows';
 import { TreeBatch } from '../src/game/three/tree-batch';
+import { createCrashEffects } from '../src/game/three/crash-effects';
 import { configureReal, realOptions } from '../src/game/three/real/options';
 import { periodCityAttachments } from '../src/game/three/period-city/attachments';
 
@@ -44,6 +45,38 @@ test('static casters: cars, people, flags and the swaying plants are never cache
   assert.equal(casterKind(mesh('SORA street people (12 sprites)'), cars), 'moving');
   const marked = mesh('anything'); marked.userData.realMoving = true;
   assert.equal(casterKind(marked, cars), 'moving');
+});
+
+test('a sign thrown by a crash casts in the moving pass from its first frame, including nested parts', t => {
+  const scene = new THREE.Scene(), crash = createCrashEffects(scene);
+  const original = new THREE.Group(), board = new THREE.Group();
+  board.add(mesh('front'), mesh('back'));
+  original.add(board, mesh('post'));
+  original.traverse(part => {
+    part.layers.enable(REAL_STATIC_CASTER_LAYER);
+    part.layers.enable(9);
+  });
+  scene.add(original);
+  const flying = original.clone();
+  t.after(() => {
+    crash.dispose();
+    original.traverse(part => {
+      if (part instanceof THREE.Mesh) { part.geometry.dispose(); part.material.dispose(); }
+    });
+  });
+  crash.debris(flying, new THREE.Vector3(3,4,1), new THREE.Vector3(1,2,3), 0, 1, 0);
+  assert.equal(flying.parent, scene);
+  flying.traverse(part => {
+    assert.equal(part.layers.mask, 1 | (1 << 9));
+    if (part instanceof THREE.Mesh) {
+      assert.equal(part.castShadow, true);
+      assert.equal(casterKind(part, new Set()), 'moving');
+    }
+  });
+  original.traverse(part => {
+    assert.ok(isStaticCaster(part));
+    assert.equal(casterKind(part, new Set()), 'static');
+  });
 });
 
 test('the key light steps: its frame holds while the car moves inside a step, and moves a whole step at once', () => {
@@ -199,4 +232,24 @@ test('the trees\' shadow batches: held as a static copy that changes only when t
   casters.release();
   assert.ok(shadowBatches.every(b => b.castShadow && !isStaticCaster(b)));
   assert.equal(casters.heldGroup.parent, null);
+});
+
+test('a diagonal street scrolls within one shared shadow border, on integral texels, in both directions',async () => {
+  const { ShadowAnchor } = await import('../src/game/three/real/light-casters');
+  const anchor = new ShadowAnchor();
+  const step = 8, tx = 125/2048, ty = 96/2048;
+  let changes = 0, old = '';
+  const grid = new Set<string>();
+  for (let i=0; i<=200; i++) {
+    const s = i > 100 ? 200-i : i;
+    const x = .79*s, y = .72*s, z = -.55*s;
+    grid.add([x,y,z].map(n=>Math.round(n/step)).join());
+    const v = anchor.place(x,y,z,step,tx,ty,i===0);
+    assert.ok(Math.max(Math.abs(x-v.x),Math.abs(y-v.y),Math.abs(z-v.z))<=step/2);
+    assert.ok(Number.isInteger(v.x/tx) && Number.isInteger(v.y/ty));
+    if (old!==v.toArray().join()) changes++;
+    old=v.toArray().join();
+  }
+  assert.ok(changes < grid.size*1.3);
+  assert.ok(anchor.place(1000,250,76,step,tx,ty,false).distanceTo(new THREE.Vector3(1000,250,76))<7);
 });

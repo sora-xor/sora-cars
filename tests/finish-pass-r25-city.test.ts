@@ -132,7 +132,7 @@ test('round twenty-five city: the shipped customers strip is what the script bui
 
 test('round twenty-five city: the world hands the city its customers', async () => {
   const world = await source('game/three/world.ts');
-  assert.ok(world.includes("asset('r25/city/shop-people-v1.png'));"));
+  assert.ok(world.includes("asset('r25/city/shop-people-v1.png'), this.flag);"));
   // GFX-CITY-2 (merged-round review): the optional strip loads outside the scene's managed downloads, so a missing file
   // leaves the rooms empty rather than telling the player that loading stopped; the frame's mip bias reaches the back wall.
   const materials = await source('game/three/period-city/materials.ts');

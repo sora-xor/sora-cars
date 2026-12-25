@@ -3,12 +3,13 @@ import { readFile } from 'node:fs/promises';
 import { test } from 'node:test';
 import * as THREE from 'three';
 import { setPicture } from '../src/game/three/graphics';
-import { decorateRealFarAutumn, FAR_CANOPY_ANCHOR, FAR_RIDGE_ANCHOR, farAutumnOptions } from '../src/game/three/real/nature-farland';
+import { decorateRealFarAutumn, FAR_CANOPY_ANCHOR, FAR_RIDGE_ANCHOR, FAR_SLOPE_ANCHOR, farAutumnOptions } from '../src/game/three/real/nature-farland';
 
 test('far land: the real picture\'s autumn ridges take stands of turned broadleaves, and far cedars stay dark (round 27)', async () => {
   // The layer's anchors are far-land.ts's own lines (it adds to that shader, never edits the file).
   const farLand = await readFile(new URL('../src/game/three/period-city/far-land.ts', import.meta.url), 'utf8');
   assert.ok(farLand.includes(FAR_RIDGE_ANCHOR) && farLand.includes(FAR_CANOPY_ANCHOR) && farLand.includes('uniform vec3 landTint;'));
+  assert.ok(farLand.includes(FAR_SLOPE_ANCHOR) && farLand.includes('return mix(shade, leaves, inside);'), 'the slope and crown shading hooks are present');
   assert.ok(/bool conifer = /.test(farLand), 'the canopy names its cedars');
   const fragment = `uniform vec3 landTint;\nvec3 canopy(vec3 base) { bool conifer = true; vec3 tone; float value, own; ${FAR_CANOPY_ANCHOR} 1.; return leaves; }\nvoid main() {\n${FAR_RIDGE_ANCHOR}\n}`;
   const make = () => new THREE.Mesh(new THREE.BufferGeometry(), new THREE.ShaderMaterial({ uniforms: { farRidgeAway: { value: new THREE.Color() } }, fragmentShader: fragment }));

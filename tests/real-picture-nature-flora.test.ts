@@ -1,8 +1,39 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import * as THREE from 'three';
-import { setPicture } from '../src/game/three/graphics';
+import { getPicture, setPicture } from '../src/game/three/graphics';
 import { cullStaticBatch } from '../src/game/three/real/batch-cull';
+
+test('cedar stands keep their needle colour across chunk boundaries, planting order and detail changes', async t => {
+  const { floraTreeMeshes, FLORA_KIND } = await import('../src/game/three/period-city/flora');
+  const picture = getPicture();
+  t.after(() => setPicture(picture));
+  setPicture('real');
+  // Hold the form and individual seed constant so only the stand varies.
+  const positions = Array.from({ length: 65 }, (_, k) => (k - 32) * 2);
+  function stand(xs: number[], originX: number, originZ: number, level: 0 | 1, green = .32) {
+    const rows = xs.flatMap(x => [FLORA_KIND.cedar, x - originX, 4, -12 - originZ, .25, 1, .15, green, .09, 17]);
+    const parts = floraTreeMeshes(rows, level, false, { originX, originZ });
+    t.after(() => { for (const mesh of parts) mesh.dispose(); });
+    assert.equal(parts.length, 2, 'one shared draw each for bark and needles');
+    const crown = parts.find(mesh => mesh.name.endsWith('sugi crown'))!;
+    const bark = parts.find(mesh => mesh.name.endsWith('sugi bark'))!;
+    assert.equal(crown.count, xs.length);
+    assert.equal(bark.instanceColor, null);
+    assert.deepEqual(bark.instanceMatrix.array, crown.instanceMatrix.array);
+    assert.ok((crown.material as THREE.MeshStandardMaterial).vertexColors && crown.instanceColor);
+    return xs.map((_, index) => {
+      const c = new THREE.Color();
+      crown.getColorAt(index, c);
+      return c.r / c.b;
+    });
+  }
+  const hues = stand(positions, 0, 0, 0);
+  assert.deepEqual(stand([...positions].reverse(), -72, 41, 1).reverse(), hues);
+  assert.ok(Math.max(...hues) - Math.min(...hues) > .16, 'the stand changes along the road');
+  assert.ok(hues.every((h, i) => i === 0 || Math.abs(h - hues[i - 1]!) < .11), 'no colour steps');
+  assert.ok(stand([0], 0, 0, 0, .12)[0]! < stand([0], 0, 0, 0, .68)[0]!, 'retain the planted greens');
+});
 
 test('real picture: the period city\'s flora shows the photographed mountain atlas, every card inside one cell', async () => {
   setPicture('real');
@@ -197,6 +228,37 @@ test('static batch culling: nothing done and nothing uploaded while the camera h
   assert.ok(!drawn(batch, camera).some(item => item.startsWith(`${hide}:`)));
 });
 
+test('visibility swaps refresh static spheres in place, even across a wireframe fallback', () => {
+  const count = 256, batch = cullStaticBatch(plantedBatch(count)), reference = plantedBatch(count);
+  const camera = new THREE.PerspectiveCamera(70, 1.5, .1, 600);
+  const Float64 = globalThis.Float64Array;
+  let allocations = 0;
+  try {
+    globalThis.Float64Array = new Proxy(Float64, {
+      construct(target, args) {
+        if (args[0] === count * 4) allocations++;
+        return Reflect.construct(target, args);
+      },
+    });
+    const first = drawn(batch, camera), id = Number(first[0]!.split(':')[0]);
+    assert.deepEqual(first, drawn(reference, camera));
+    for (const visible of [false, true, false, true]) {
+      batch.setVisibleAt(id, visible);
+      reference.setVisibleAt(id, visible);
+      if (!visible) {
+        (batch.material as THREE.MeshBasicMaterial).wireframe = true;
+        drawn(batch, camera);
+        (batch.material as THREE.MeshBasicMaterial).wireframe = false;
+      }
+      assert.deepEqual(drawn(batch, camera), drawn(reference, camera));
+    }
+    batch.setGeometryIdAt(id, 1 - id % 2);
+    reference.setGeometryIdAt(id, 1 - id % 2);
+    assert.deepEqual(drawn(batch, camera), drawn(reference, camera));
+    assert.equal(allocations, 1, 'one sphere array for the lifetime of a fixed-size batch');
+  } finally { globalThis.Float64Array = Float64; }
+});
+
 test('the real picture\'s flora batches cull once per view; the painted pictures\' keep three\'s own culling (sixth pass)', async () => {
   const { floraMeshes, FLORA_KIND, FLORA_STRIDE } = await import('../src/game/three/period-city/flora');
   const data: number[] = [];
@@ -213,4 +275,69 @@ test('the real picture\'s flora batches cull once per view; the painted pictures
       assert.ok(!Object.prototype.hasOwnProperty.call(mesh, 'onBeforeRender'), `${mesh.name}: three's culling`);
     }
   } finally { setPicture('pixel'); }
+});
+
+test('adjacent tufts keep their per-vertex colour and matrix slots through culls, shadow cameras and overrides', async t => {
+  const picture = getPicture();
+  setPicture('real');
+  t.after(() => setPicture(picture));
+  const { floraMeshes, FLORA_KIND, FLORA_STRIDE } = await import('../src/game/three/period-city/flora');
+  const data: number[] = [];
+  for (let i = 0; i < 120; i++) {
+    const row = new Array(FLORA_STRIDE).fill(0);
+    row[0] = FLORA_KIND.grass;
+    row[1] = i % 15 === 7 ? 350 : (i % 8) - 4;
+    row[3] = -10 - i / 3;
+    row[5] = 1;
+    row[6] = i / 120;
+    row[9] = i;
+    data.push(...row);
+  }
+  const [batch] = floraMeshes(data) as [THREE.BatchedMesh];
+  const beauty = batch.material as THREE.Material, depth = batch.customDepthMaterial!;
+  const slots = batch.geometry.getAttribute('soraPlantSlot'), index = batch.geometry.index!;
+  const camera = new THREE.PerspectiveCamera(80, 1, .1, 100);
+  const fields = batch as unknown as { _multiDrawStarts: Int32Array; _multiDrawCounts: Int32Array; _multiDrawCount: number };
+  const read = (m: THREE.Material) => {
+    batch.onBeforeRender(null!, null!, camera, batch.geometry, m, null!);
+    const ids: number[] = [];
+    for (let k = 0; k < fields._multiDrawCount; k++) {
+      const start = fields._multiDrawStarts[k]! / index.array.BYTES_PER_ELEMENT;
+      for (let j = 0; j < fields._multiDrawCounts[k]!; j++) ids.push(slots.getX(index.getX(start + j)) - 1);
+    }
+    return ids;
+  };
+  const visible = Array.from({length:120}, (_,i)=>i).filter(i=>i%15!==7);
+  const standard = new THREE.MeshBasicMaterial();
+  const indirect = (batch as unknown as { _indirectTexture: THREE.DataTexture })._indirectTexture;
+  const first = read(beauty);
+  assert.ok(indirect.version > 0, 'the first joined draw must allocate the active unsigned integer sampler');
+  const uploaded = indirect.version;
+  camera.position.z = .1;
+  camera.updateMatrixWorld();
+  assert.deepEqual(read(depth), first);
+  assert.equal(indirect.version, uploaded, 'a joined shadow draw reuses the same sampler');
+  const original = read(standard);
+  assert.deepEqual(first, original);
+  assert.equal(fields._multiDrawCount, visible.length);
+  assert.deepEqual([...new Set(original)], visible);
+  for (const m of [beauty, depth]) {
+    assert.deepEqual(read(m), original);
+    assert.equal(fields._multiDrawCount, 9);
+    const shader = { uniforms: {}, vertexShader: THREE.ShaderLib.standard.vertexShader, fragmentShader: THREE.ShaderLib.standard.fragmentShader, defines: {} };
+    m.onBeforeCompile(shader as never, null!);
+    assert.match(shader.vertexShader, /return soraPlantSlot - 1\.;/);
+  }
+  batch.setVisibleAt(21,false);
+  const trimmed = original.filter(i => i !== 21);
+  assert.deepEqual(read(depth), trimmed);
+  assert.deepEqual(read(standard), trimmed);
+  assert.equal(fields._multiDrawCount, visible.length - 1);
+  assert.deepEqual(read(beauty), trimmed);
+  const shared = floraMeshes(Array.from({length:40},()=>data).flat())[0]!;
+  assert.equal(shared.geometry.getAttribute('soraPlantSlot').getX(0), 0);
+  assert.ok(shared.geometry.attributes.position.count < slots.count);
+  standard.dispose();
+  batch.dispose();
+  shared.dispose();
 });

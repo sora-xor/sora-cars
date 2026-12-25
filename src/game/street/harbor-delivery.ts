@@ -54,7 +54,7 @@ export class HarborDeliverySession extends DriveStreetSession {
     const track = harborDeliveryTrack();
     // The loaded depot van has a small engine and a 60 km/h road governor.
     const van = { ...vehicleSpec(), power: 38000, topSpeed: 60 / 3.6 };
-    const race = new DriveRace({ course: streetCourse(track), specs: [van], props: [],
+    const race = new DriveRace({ course: streetCourse(track), specs: [van], props: [], steeringSlot: 0,
       grid: [{ s: 0, d: -1.1 }], weather: () => ({ rain: false, wind: 0 }) });
     super(track, [], 1, [0], race);
   }

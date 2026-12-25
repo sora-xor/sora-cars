@@ -43,3 +43,6 @@ __pycache__/
 *.swp
 *.swo
 *~
+
+# Standalone Stock replay validator
+/native/stock/target/

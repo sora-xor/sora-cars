@@ -26,6 +26,26 @@ class FakeRace {
 }
 const asRace = (fake: FakeRace) => fake as unknown as DriveRace;
 
+test('interpolated HUD pictures share the recorded tick, never a different race or a stale slipstream', () => {
+  const course = { laps: 3, lapLength: 1000, finish: 3000 };
+  const race = new FakeRace(course, [0, 20, -30]), second = new FakeRace(course, [0, 20, -30]);
+  const tracker = new RaceFeedTracker(['YOU', 'A', 'B'], 0);
+  let rankings = 0;
+  const rank = race.ranking.bind(race);
+  race.ranking = () => { rankings++; return rank(); };
+  tracker.update(asRace(race));
+  const first = tracker.feed(asRace(race));
+  assert.equal(first, tracker.feed(asRace(race)));
+  assert.equal(tracker.feed(asRace(race), true).slipstream, true);
+  assert.equal(first.slipstream, false);
+  assert.equal(rankings, 1);
+  assert.notEqual(tracker.feed(asRace(second), true), tracker.feed(asRace(race), true));
+  race.advance([20, 20, 20]);
+  tracker.update(asRace(race));
+  assert.notEqual(tracker.feed(asRace(race)), first);
+  assert.equal(rankings, 2);
+});
+
 test('story names shorten to the given name, everyone else stays whole', () => {
   assert.equal(shortName('空城（そらしろ）レイ'), 'レイ');
   assert.equal(shortName('YOU · 空本アキ'), 'アキ');

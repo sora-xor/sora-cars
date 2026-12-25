@@ -4,6 +4,8 @@ import {
   paintInfo, rivalCar, stockBuild, validateCarBuild, type CarBuild,
 } from '../game/car-builds';
 import { CarViewer } from './car-viewer';
+import { GARAGE_VIEWS } from './car-inspection';
+import { isRealPicture } from '../game/three/graphics';
 
 /**
  * カスタム工房 / BUILD YOUR CAR (#/custom): pick a 1986 body and dress it, its paint, stripes, number, wheels, aero,
@@ -65,7 +67,20 @@ export class CarBuilder {
       + `<h1>一台を、組み上げる。<small class="english-subtitle" lang="en">BUILD YOUR CAR.</small></h1></div>`
       + `<button class="small-button" data-action="garage">${both({ ja: '愛車へ戻る', en: 'BACK TO YOUR CAR' })}</button></div>`
       + `<div class="builder-layout"><section class="builder-stage"><canvas class="car-view" data-car-view aria-label="${esc(body.name.en)} — ${esc(paint.name.en)}"></canvas>`
+      + `<div class="car-lighting" role="group" aria-label="撮影設定 / Studio">
+        <button type="button" data-studio="day" aria-label="撮影照明 / Studio lighting" title="撮影照明 / Studio lighting">
+          <svg aria-hidden="true" viewBox="0 0 24 24"><circle cx="12" cy="12" r="4"/><path d="M12 2v3m0 14v3M2 12h3m14 0h3M5 5l2 2m10 10 2 2M5 19l2-2M17 7l2-2"/></svg></button>
+        <button type="button" data-studio="night" aria-label="夜間照明 / Night lighting" title="夜間照明 / Night lighting">
+          <svg aria-hidden="true" viewBox="0 0 24 24"><path d="M20.8 14A9 9 0 0 1 10 3.2 9 9 0 1 0 20.8 14Z"/><path d="M17 3v5m-2.5-2.5h5"/></svg></button>
+        ${isRealPicture() ? `<button type="button" data-studio-wet aria-label="雨上がり / Wet finish" title="雨上がり / Wet finish">
+          <svg aria-hidden="true" viewBox="0 0 24 24"><path d="M12 2C10 6 5 10 5 15a7 7 0 0 0 14 0c0-5-5-9-7-13Z"/><path d="M8.5 15a3.5 3.5 0 0 0 3.5 3.5"/></svg></button>
+        <button type="button" data-studio-brake aria-label="ブレーキランプ / Brake lights" title="ブレーキランプ / Brake lights">
+          <svg aria-hidden="true" viewBox="0 0 24 24"><circle cx="12" cy="12" r="7"/><path d="M4.3 4.6a10.7 10.7 0 0 0 0 14.8m15.4 0a10.7 10.7 0 0 0 0-14.8M12 8v5m0 2.8v.1"/></svg></button>` : ''}
+        </div>`
       + `<p class="car-view-loading" hidden>${both({ ja: '組み立て中…', en: 'BUILDING…' })}</p>`
+      + `<span class="car-steer-hint" aria-hidden="true"><svg viewBox="0 0 28 16"><path d="M2 8h24M7 3 2 8l5 5M21 3l5 5-5 5"/></svg>${both({ ja: 'ハンドル', en: 'STEER' })}</span>`
+      + `<div class="car-angles" role="group" aria-label="車両の視点 / Camera view">${GARAGE_VIEWS.filter(view => isRealPicture() || !('real' in view)).map(view =>
+        `<button type="button" data-inspect="${view.id}">${both(view)}</button>`).join('')}</div>`
       + `<div class="builder-plate"><h2>${both(body.name)}</h2><p class="builder-kind">${both(body.kind)}</p><p class="builder-blurb">${esc(body.blurb.ja)}<span lang="en">${esc(body.blurb.en)}</span></p>`
       + `<p class="fine-print">${both({ ja: '見た目だけの改造です。性能は整備ノートで。XOR対戦でも見た目は相手に届き、性能はみんな同じです。', en: 'Looks only: performance comes from the tech tree. Live XOR races show your build and stay equal.' })}</p></div></section>`
       + `<section class="builder-options"><nav class="builder-tabs" aria-label="Build sections">${TABS.map(tab => `<button data-build="tab:${tab.id}" aria-pressed="${tab.id === this.#tab}" class="${tab.id === this.#tab ? 'active' : ''}">${both(tab.name)}</button>`).join('')}</nav>`

@@ -104,7 +104,8 @@ test('real picture: blossom petals are nearly white, glow beside a lamp and take
   assert.match(street.fragmentShader, /#if NUM_DIR_LIGHTS > 0 && !defined\(NATURE_PETALS\)[\s\S]*reflectedLight\.directDiffuse \*= natureShade/);
   // Leaves are less saturated than the photographed clusters; petals keep their own lift toward white. (Round 27: the
   // share kept is natureKeep, the autumn maples' own under NATURE_MAPLES; then the street trees' autumn turn.)
-  assert.match(street.fragmentShader, /#else\s*\/\/ Leaves in the light[^#]*(#ifdef NATURE_MAPLES[^#]*#endif\s*)?diffuseColor\.rgb = mix\(vec3\(dot\(diffuseColor\.rgb, vec3\(\.2126, \.7152, \.0722\)\)\), diffuseColor\.rgb, natureKeep\);\s*(#ifdef NATURE_STREET[\s\S]*?#endif\s*)?#endif/);
+  assert.match(street.fragmentShader, /float natureKeep = natureLeafColour;\s*#ifdef NATURE_MAPLES[^#]*natureKeep = natureMapleColour;\s*#endif\s*diffuseColor\.rgb = mix\(vec3\(dot\(diffuseColor\.rgb, vec3\(\.2126, \.7152, \.0722\)\)\), diffuseColor\.rgb, natureKeep\);\s*(#ifdef NATURE_STREET[\s\S]*?#endif\s*)?#endif/);
+  assert.match(blossom.fragmentShader, /diffuseColor\.rgb = mix\(diffuseColor\.rgb, vec3\(pale\), \.33\) \* \(\.48 \+ \.31 \* shell\)/);
   // A cut-out leaf's fragments are discarded only after the normal map's derivative tangent frame (Codex review2).
   for (const s of [blossom, street]) {
     const decide = s.fragmentShader.indexOf('natureDrop = natureAlpha < natureCut;'), normal = s.fragmentShader.indexOf('natureNormalTexel.xyz * 2.0 - 1.0');

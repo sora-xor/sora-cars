@@ -1,5 +1,9 @@
 # Native public proof job supervision
 
+> For first-release Stock settlement, see [public replay](stock-replay.md).
+> This page describes a separate experimental or archival workflow. Its
+> outputs cannot be used as Stock settlement envelopes.
+
 The native supervised job now passes production compilation, 34 focused tests,
 16 actual CLI outcomes and an independent evidence audit in the isolated Iroha
 worktree. This qualifies the operator-run job on macOS. The subsequent

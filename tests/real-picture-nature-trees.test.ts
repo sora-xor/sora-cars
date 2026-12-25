@@ -6,6 +6,8 @@ import { buildStreetTree, CONIFER, createRealStreetTree, forestTintShift, nature
 import { setPicture } from '../src/game/three/graphics';
 import { realLeafCarpet } from '../src/game/three/real/nature-terrain';
 import { decorateRealFarAutumn } from '../src/game/three/real/nature-farland';
+import { realFrame } from '../src/game/three/real/frame';
+import { realLight } from '../src/game/three/real/light-state';
 
 const triangles = (g: THREE.BufferGeometry) => g.index!.count / 3;
 const finite = (g: THREE.BufferGeometry) => Object.values(g.attributes).every(a => Array.from(a.array as Float32Array).every(Number.isFinite));
@@ -34,6 +36,28 @@ test('street trees: every species and level builds finite, bounded geometry far 
 test('street trees: deterministic per seed', () => {
   const a = buildStreetTree('keyaki', 3, 0), b = buildStreetTree('keyaki', 3, 0);
   assert.deepEqual(Array.from(a.leaves.getAttribute('position').array), Array.from(b.leaves.getAttribute('position').array));
+});
+
+test('moat trees have fluted roots and continuous bark through the taper at every distance', () => {
+  for (const species of ['maple', 'oak'] as const) for (const level of [0, 1, 2] as const) {
+    const { bark } = buildStreetTree(species, 11, level), indices = bark.index!;
+    const p = bark.getAttribute('position'), uv = bark.getAttribute('uv'), radii = bark.getAttribute('natureBarkRadius');
+    const foot: number[] = [], forks: number[] = [];
+    for (let i = 0; i < p.count; i++) if (p.getY(i) < .25) {
+      foot.push(radii.getX(i));
+      assert.ok(Math.hypot(p.getX(i), p.getZ(i)) < .78, 'roots fit inside the planting strip');
+    }
+    assert.ok(Math.max(...foot) - Math.min(...foot) > .05, 'distinct ridges rise from the soil');
+    let last = -1;
+    for (let i = 0; i < indices.count; i += 6) {
+      const a = indices.getX(i), b = indices.getX(i + 2);
+      assert.ok(Math.abs(uv.getX(a) - uv.getX(b)) < 1e-5, 'grain follows the same column from ring to ring');
+      // The first quad of a new tube begins beyond all its predecessors.
+      if (a > last && a !== 0 && radii.getX(a) > .16) forks.push(p.getY(a));
+      last = b + 1;
+    }
+    if (species === 'oak') assert.ok(Math.max(...forks) - Math.min(...forks) > 1, 'primary limbs leave the trunk at distinct heights');
+  }
 });
 
 test('street trees: a group shows one species, each a three-level LOD sharing one bark and one foliage material', () => {
@@ -184,6 +208,20 @@ test('trees: a maple is mostly its own colour, its variants differ, darker insid
     if (top < 3) assert.ok(share(bright) > share(dark), `variant ${variant}: shell ${share(bright).toFixed(2)} against inside ${share(dark).toFixed(2)}`);
   }
   assert.deepEqual(dominant, [0, 1, 2, 3], 'crimson, scarlet, orange and gold trees');
+});
+
+test('every maple spray has one unambiguous atlas cell for the vertex lighting and forest tint', () => {
+  for (const level of [0, 1, 2] as const) {
+    const { leaves } = buildStreetTree('maple', 7, level);
+    const uv = leaves.getAttribute('uv');
+    for (let i = 0; i < uv.count; i += 4) {
+      const column = Math.floor(uv.getX(i) * 4);
+      for (let n = i; n < i + 4; n++) {
+        assert.ok(uv.getY(n) > .5 && uv.getY(n) < .75, 'vertex belongs to the maple row');
+        assert.equal(Math.floor(uv.getX(n) * 4), column, 'whole spray shifts to the same colour');
+      }
+    }
+  }
 });
 
 test('trees: a sugi is a full cone of drooping tufts round a dense core, solid against the sky at every level (round 27)', () => {
@@ -367,6 +405,42 @@ test('trees: the street zelkova, ginkgo and plane carry real crown mass, lit fro
   natureMaterials('street').foliage.onBeforeCompile(shader, null as unknown as THREE.WebGLRenderer);
   assert.match(shader.vertexShader, /#ifdef NATURE_STREET[\s\S]*natureUnder \* natureLampLevel[\s\S]*#endif/);
   assert.ok('natureUnder' in shader.uniforms);
+});
+
+test('wet street foliage and bark read the current night drive even when the route changes after tree placement', t => {
+  const frame = { route: realFrame.route, courseStyle: realFrame.courseStyle };
+  const light = { wet: realLight.wet, rain: realLight.rain, night: realLight.night };
+  t.after(() => { Object.assign(realFrame, frame); Object.assign(realLight, light); });
+  const { foliage, bark } = natureMaterials('street');
+  const compile = (material: THREE.MeshStandardMaterial) => {
+    const shader = {
+      uniforms: THREE.UniformsUtils.clone(THREE.ShaderLib.standard.uniforms), defines: {},
+      vertexShader: THREE.ShaderLib.standard.vertexShader, fragmentShader: THREE.ShaderLib.standard.fragmentShader,
+    } as unknown as THREE.WebGLProgramParametersWithUniforms;
+    material.onBeforeCompile(shader, null as unknown as THREE.WebGLRenderer);
+    assert.equal(shader.uniforms.natureWetAvenue, natureUniforms.natureWetAvenue);
+    return shader;
+  };
+  const leaf = compile(foliage), trunk = compile(bark);
+  const wet = () => leaf.uniforms.natureWetAvenue!.value;
+  Object.assign(realFrame, { route: undefined, courseStyle: 1 });
+  Object.assign(realLight, { wet: 1, rain: 0, night: 1 });
+  assert.equal(wet(), 1);
+  realLight.wet = 0;
+  assert.equal(wet(), 0);
+  realLight.rain = .5;
+  assert.ok(wet() > 0 && wet() < 1);
+  realLight.night = .3;
+  assert.equal(wet(), 0);
+  Object.assign(realLight, { rain: 1, night: 1 });
+  realFrame.courseStyle = 0;
+  assert.equal(wet(), 0);
+  Object.assign(realFrame, { route: 'tokyo-1986', courseStyle: undefined });
+  assert.equal(wet(), 1);
+  assert.equal(trunk.uniforms.natureWetAvenue!.value, 1);
+  realFrame.route = 'kyoto-1986';
+  assert.equal(wet(), 0);
+  assert.equal(trunk.uniforms.natureWetAvenue!.value, 0);
 });
 
 test('trees: the sugi pays its way (round 27 pass 2): a lighter middle level, and its core thins away close to the eye', () => {

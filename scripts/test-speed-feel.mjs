@@ -98,7 +98,7 @@ try {
   // canvas read blocks the page instead, and the game clamps each frame to 0.1 s, so a capture costs at most 0.1 s of race.
   const captureRaceCanvas = async name => {
     const capture = await page.evaluate(() => {
-      const before = performance.now(), dataUrl = document.querySelector('#race-canvas').toDataURL('image/png');
+      const before = performance.now(), dataUrl = window.soraCars.captureFrame();
       return { dataUrl, ms: performance.now() - before, tick: JSON.parse(window.render_game_to_text()).tick };
     });
     await writeFile(`${out}/${name}.png`, Buffer.from(capture.dataUrl.slice(capture.dataUrl.indexOf(',') + 1), 'base64'));

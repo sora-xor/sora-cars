@@ -12,6 +12,7 @@
 //
 //   node scripts/real-picture-perf.mjs --url http://127.0.0.1:5201 --scene tokyo:0:0.95 --toggles null,ssr,bloom
 //     [--frames 160] [--out dir] [--tag name] [--step 0.25] [--span 12] [--size 1920x1080] [--file my-toggles.mjs]
+//     [--block 24 (hold each state for 24 frames, for options that reallocate render targets: cars.supersample)]
 //     [--query picture=real] [--rain 0..1 (street scenes' rain; the hero is night rain: --rain 1)]
 //     [--drive <to lap>:<km/h>] (after the toggles: a moving replay from the scene's lap to <to lap> at that speed, one
 //     drawn frame per animation frame, every frame timed; reports median and p95 of GPU time and of the frame interval,
@@ -26,7 +27,7 @@
 //     a descendant's local matrix changed, it gained descendants, or the child itself moved: the rigid-subtree census)
 //
 // Built-in toggles (see TOGGLES below; --file adds or overrides): null (a = b: the noise floor), post (every pipeline
-// stage after the world off), ssr, bloom, aa, cars, scale90, scale75, scale50, steps16. (The real -> clean and real ->
+// stage after the world off), volumetric, ssr, bloom, aa, cars, scale90, scale75, scale50, steps16. (The real -> clean and real ->
 // pixel toggles are gone: a picture change across real / not real builds a fresh world, so it cannot alternate per frame
 // in one page; each picture's cost comes from its own page load.) Any lead can test its own feature with a file exporting
 // { name: { a: 'js', b: 'js', note } }: each string runs in the page with (world, T) before every frame of its state;
@@ -40,7 +41,7 @@ import { launchChromium } from './lib/browser-launch.mjs';
 
 const here = dirname(fileURLToPath(import.meta.url));
 const cfg = { url: 'http://127.0.0.1:5201', out: resolve(here, '../output/r26/perf'), scene: 'tokyo:0:0.95', size: '1920x1080', toggles: 'null',
-  frames: '160', step: '0.25', span: '12', query: 'picture=real', file: '', tag: '', warm: '8', census: '0', pre: '', profile: '0', uploads: '0', rain: '0', drive: '', driveFrames: '1500', cpu: '', matrices: '', cpuBefore: '', cpuAfter: '' };
+  frames: '160', block: '1', step: '0.25', span: '12', query: 'picture=real', file: '', tag: '', warm: '8', census: '0', pre: '', profile: '0', uploads: '0', rain: '0', drive: '', driveFrames: '1500', cpu: '', matrices: '', cpuBefore: '', cpuAfter: '' };
 const P = values => `T.real('pipeline', ${JSON.stringify(values)});`;
 // Every frame first returns EVERY area's options to the values they had when the toggle started (the registered
 // defaults, or what --pre set), then runs its state's code; so BASE needs no values of its own, and a variant's change
@@ -50,7 +51,8 @@ const BASE = '';
 /** Built-in toggles of the real picture (a = its default frame unless noted). */
 const TOGGLES = {
   null: { a: BASE, b: BASE, note: 'a = b: the measurement floor' },
-  post: { a: BASE, b: P({ aa: 0, ssr: 0, bloom: 0, grain: 0, vignette: 0 }), note: 'every pipeline stage after the world pass and car layer' },
+  post: { a: BASE, b: P({ aa: 0, ssr: 0, volumetric: 0, bloom: 0, grain: 0, vignette: 0 }), note: 'every pipeline stage after the world pass and car layer' },
+  volumetric: { a: BASE, b: P({ volumetric: 0 }), note: 'scattered sunlight and headlight beams' },
   ssr: { a: BASE, b: P({ ssr: 0 }), note: 'reflections: trace buffer, march, stretch pyramid' },
   steps16: { a: BASE, b: P({ ssrSteps: 16 }), note: 'reflection march 28 -> 16 steps' },
   bloom: { a: BASE, b: P({ bloom: 0 }), note: 'bloom chain' },
@@ -65,7 +67,7 @@ for (let i = 2; i < process.argv.length; i += 2) {
   if (!(key in cfg) || process.argv[i + 1] === undefined) throw new Error(`Unknown or incomplete option ${process.argv[i]}`);
   cfg[key] = process.argv[i + 1];
 }
-const [width, height] = cfg.size.split('x').map(Number);
+const [width, height] = cfg.size.split('x').map(Number), block = Math.max(1, Math.round(Number(cfg.block)) || 1);
 const all = { ...TOGGLES, ...(cfg.file ? (await import(pathToFileURL(resolve(cfg.file)).href)).default : {}) };
 const names = cfg.toggles ? cfg.toggles.split(',') : [];
 for (const name of names) if (!all[name] || name.startsWith('__')) throw new Error(`Unknown toggle ${name}; known: ${Object.keys(all).join(', ')}`);
@@ -188,11 +190,12 @@ try {
     for (let i = 0; i < 150; i++) window.advanceTime(1000 / 60);
   }, !!scene.route);
   const pictures = cfg.cpu ? cfg.cpu.split(',') : [];
+  // The replay drive below also profiles Arcade, which skips the StreetPractice warm-up.
+  if (pictures.length) await page.evaluate(installProfiler);
   if (pictures.length && scene.route) {
     // The game's own frame (--cpu): window.advanceTime(1/60 s) = the street game step (StreetPractice.update) and its
     // draw (presentation, the world, the handoff, speed lines, HUD), with the player holding the throttle; one block of
     // frames per picture, after it reaches ready. The live loop stops here (the frames below use the native rAF).
-    await page.evaluate(installProfiler);
     const game = await page.evaluate(async ({ pictures, frames }) => {
       window.requestAnimationFrame = () => 0;
       const entry = path => performance.getEntriesByType('resource').filter(e => new URL(e.name).pathname === path).at(-1)?.name ?? path;
@@ -256,8 +259,8 @@ try {
     } else {
       state = structuredClone(window.soraCars.state());
       if (scene.lap !== null) {
-        const lapLength = window.soraCars.trackLength?.() ?? state.cars.reduce((m, c) => Math.max(m, c.progress), 0);
-        const shift = Math.round(scene.lap * lapLength) - state.cars[text.playerSlot].progress;
+        const courseMm = world.course.length * 1000;
+        const shift = Math.round(scene.lap * courseMm) - state.cars[text.playerSlot].progress;
         for (const car of state.cars) car.progress += shift;
       }
       options = { playerSlot: text.playerSlot, names: text.names, controls: 1, hud: false, skins: state.cars.map(c => c.slot === text.playerSlot ? 0 : (c.slot + 1) % 6) };
@@ -310,7 +313,7 @@ try {
       }
     };
     renderer.info.autoReset = false;
-    const run = async (toggle, frames, warm) => {
+    const run = async (toggle, frames, warm, block = 1) => {
       const fn = code => code ? new Function('world', 'T', code) : () => {};
       const a = fn(toggle.a), b = fn(toggle.b);
       const baseline = window.__soraReal?.options?.() ?? {};
@@ -321,7 +324,9 @@ try {
         // a b b a a b b a ...: every adjacent pair still differs, and each state lands on even and odd frames alike (the
         // reflection probe runs a 10-frame cycle, so plain alternation tied a state to the same cube faces: the null
         // toggle then read 1.15 ms [0.25, 2.61]).
-        const variant = ((i + 4000) & 3) === 1 || ((i + 4000) & 3) === 2;
+        // --block N holds each state for N frames, for options that reallocate targets; the first four settle unrecorded.
+        const turn = Math.floor((i + 4000 * block) / block) & 3, settling = block > 1 && (i + 4000 * block) % block < 4;
+        const variant = turn === 1 || turn === 2;
         T.pre.length = 0; T.everyRender.length = 0; T.skipRender = null;
         restore();
         (variant ? b : a)(world, T);
@@ -335,7 +340,8 @@ try {
         const cpu = performance.now() - t0;
         if (q) gl.endQuery(ext.TIME_ELAPSED_EXT);
         const frame = { state: variant ? 'b' : 'a', cpu, gpu: null, calls: renderer.info.render.calls, tris: renderer.info.render.triangles, ready: ready() };
-        if (q) pending.push({ q, frame });
+        if (q && !settling) pending.push({ q, frame }); else if (q) gl.deleteQuery(q);
+        if (settling) frame.cpu = null;
         if (i >= 0) records.push(frame);
         await raf();
         // A variant that needs new programs: wait out the world's (and three's) compilation without recording.
@@ -348,8 +354,9 @@ try {
     window.__perfRun = run;
     // The moving replay: the field drives from the scene's lap to `toLap` at `metresPerFrame` (60 Hz frames).
     window.__perfDrive = async (toLap, metresPerFrame, maxFrames) => {
-      if (!track) throw new Error('--drive needs a street scene');
-      const distance = (toLap - scene.lap) * track.lengthMm / 1000;
+      const lapLength = track ? track.lengthMm / 1000 : world.course.length;
+      const startLap = scene.lap ?? state.cars[text.playerSlot][progress] / (lapLength * 1000);
+      const distance = (toLap - startLap) * lapLength;
       // At most maxFrames: a longer drive goes faster (reported).
       metresPerFrame = Math.max(metresPerFrame, Math.abs(distance) / maxFrames);
       const frames = Math.max(1, Math.round(Math.abs(distance) / metresPerFrame));
@@ -364,14 +371,15 @@ try {
         const P = window.__perfProfiler;
         P?.frameStart();
         const t0 = performance.now();
-        const source = world.renderStreet(track, moved, options, time + i / 60);
+        const source = track ? world.renderStreet(track, moved, options, time + i / 60)
+          : world.renderArcade(moved, options, time + i / 60);
         out2d.drawImage(source, 0, 0, canvas.width, canvas.height);
         const cpu = performance.now() - t0;
-        P?.add('frame: renderStreet + handoff', cpu);
+        P?.add(track ? 'frame: renderStreet + handoff' : 'frame: renderArcade + handoff', cpu);
         P?.frameEnd();
         window.__perfAfterFrame?.();
         if (q) gl.endQuery(ext.TIME_ELAPSED_EXT);
-        const frame = { i, lap: scene.lap + (toLap - scene.lap) * i / frames, cpu, gpu: null, interval: 0, scale: canvas.dataset.realScale ?? null };
+        const frame = { i, lap: startLap + shift / (lapLength * 1000), cpu, gpu: null, interval: 0, scale: canvas.dataset.realScale ?? null };
         if (q) pending.push({ q, frame });
         records.push(frame);
         await raf();
@@ -399,10 +407,15 @@ try {
   if (pre) say(`# condition before each toggle: ${pre}`);
   for (const name of names) {
     if (pre) await page.evaluate(code => new Function('world', 'T', code)(window.__perfT.world, window.__perfT), pre);
-    const frames = await page.evaluate(([toggle, frames, warm]) => window.__perfRun(toggle, frames, warm), [all[name], Number(cfg.frames), Number(cfg.warm)]);
+    const frames = await page.evaluate(([toggle, frames, warm, block]) => window.__perfRun(toggle, frames, warm, block), [all[name], Number(cfg.frames), Number(cfg.warm), block]);
     const paired = key => {
       const diffs = [];
-      for (let i = 1; i < frames.length; i++) {
+      // Blocks pair frame for frame: the k-th of one state with the k-th of the next.
+      if (block > 1) for (let i = 0; i + block < frames.length; i++) {
+        const p = frames[i], c = frames[i + block];
+        if (Math.floor(i / block) % 2 || p.state === c.state || !Number.isFinite(p[key]) || !Number.isFinite(c[key])) continue;
+        diffs.push(c.state === 'b' ? p[key] - c[key] : c[key] - p[key]);
+      } else for (let i = 1; i < frames.length; i++) {
         const p = frames[i - 1], c = frames[i];
         if (p.state === c.state || !Number.isFinite(p[key]) || !Number.isFinite(c[key])) continue;
         diffs.push(c.state === 'b' ? p[key] - c[key] : c[key] - p[key]);
@@ -413,7 +426,7 @@ try {
       boot.sort((x, y) => x - y);
       return { n: diffs.length, median: median(diffs), lo: boot[49], hi: boot[1949] };
     };
-    const of = (state, key) => median(frames.filter(f => f.state === state).map(f => f[key]));
+    const of = (state, key) => median(frames.filter(f => f.state === state).map(f => f[key]).filter(Number.isFinite));
     const gpu = paired('gpu'), cpu = paired('cpu'), baseGpu = of('a', 'gpu'), variantGpu = of('b', 'gpu');
     results[name] = { gpu, cpu, baseGpu, variantGpu, baseCpu: of('a', 'cpu'), variantCpu: of('b', 'cpu'), calls: [of('a', 'calls'), of('b', 'calls')], tris: [of('a', 'tris'), of('b', 'tris')], note: all[name].note ?? '' };
     say(`${name.padEnd(22)} ${baseGpu.toFixed(2).padStart(11)} ${variantGpu.toFixed(2).padStart(16)}   ${gpu.median.toFixed(2).padStart(7)} [${gpu.lo?.toFixed(2)}, ${gpu.hi?.toFixed(2)}]`.padEnd(88)
@@ -454,7 +467,7 @@ try {
       say(`${label.padEnd(26)} frames ${String(list.length).padStart(5)}  GPU median ${pct(gpu, .5).toFixed(2)} p95 ${pct(gpu, .95).toFixed(2)} max ${pct(gpu, 1).toFixed(2)} ms`
         + ` (${(100 * over).toFixed(1)}% over 16.7)  interval median ${pct(interval, .5).toFixed(1)} p95 ${pct(interval, .95).toFixed(1)} ms  CPU median ${pct(cpu, .5).toFixed(2)} p95 ${pct(cpu, .95).toFixed(2)} ms`);
     };
-    say(`# moving replay ${scene.lap} -> ${toLap}${label ? ` (${label})` : ''}: ${drive.metres.toFixed(0)} m at ${drive.kmh.toFixed(0)} km/h (${frames.length} frames at 60 Hz steps; at most ${cfg.driveFrames})`);
+    say(`# moving replay ${frames[0].lap} -> ${toLap}${label ? ` (${label})` : ''}: ${drive.metres.toFixed(0)} m at ${drive.kmh.toFixed(0)} km/h (${frames.length} frames at 60 Hz steps; at most ${cfg.driveFrames})`);
     line('whole drive', frames);
     for (let k = 0; k < 3; k++) {
       const part = frames.slice(Math.floor(k * frames.length / 3), Math.floor((k + 1) * frames.length / 3));

@@ -64,6 +64,14 @@ export function installSpotlightEarlyOut(renderer: THREE.WebGLRenderer): void {
   installed.add(renderer);
   const renderBufferDirect = renderer.renderBufferDirect;
   renderer.renderBufferDirect = function (camera, scene, geometry, material, object, group) {
+    // Some batches select their final range in onBeforeRender or
+    // onBeforeShadow, after frustum culling. Three binds uniforms and a
+    // vertex array even for an empty range. The matching after-hook is
+    // outside renderBufferDirect, so it still restores the batch.
+    const instances = object as THREE.InstancedMesh;
+    const batch = object as THREE.BatchedMesh & { _multiDrawCount?: number };
+    if (geometry.drawRange.count === 0 || (instances.isInstancedMesh && instances.count === 0) ||
+        (batch.isBatchedMesh && batch._multiDrawCount === 0)) return;
     // This public entry point precedes Three's program selection. Decorating
     // once here also covers asynchronously loaded and newly created materials,
     // without traversing the scene again or editing global ShaderChunk state.

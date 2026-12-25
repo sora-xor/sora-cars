@@ -48,8 +48,10 @@ stock tune gives exactly the stock car.
   tyres had no grip left for cornering under power, and AI cars slid out of
   Hakone's bends: more traction made them slower.) Holding
   the brake at a standstill selects reverse, so a spun car can back out.
-- **Steering.** The held key asks for a path curvature: at speed, the tyres'
-  cornering limit, so full lock corners as hard as the car can. Keys are all
+- **Steering.** A held key asks for a path curvature. The local player gets
+  [a faster initial response and help settling the car](#the-player-drives).
+  The base response below still applies to the AI and earlier replays.
+  At speed, full lock uses the tyres' cornering limit. Keys are all
   or nothing, so how fast the wheel winds on is the keyboard's sensitivity: a
   third of a second to full lock at town speeds, about 0.6 s at 100 km/h and
   1.1 s at 250 km/h. Released, it is straight again in a twentieth of a second,
@@ -144,23 +146,56 @@ curvature, split for drawing wherever it turns more than 2°. RaceV1, whose
 rules Iroha's native reference and proofs mirror, now runs the same roads: a
 bend coefficient every 5 m of the unrolled road, pushing cars outward by the
 bend's centripetal effect, rails at ±6.52 m and an 8,100-tick limit
-(`docs/live-races-real-roads.md`). The world draws every Arcade race, local or
-RaceV1, on this one course. Nothing has launched, so earlier Arcade replays
-were not kept compatible: every Arcade race and replay runs the real road.
+(`docs/live-races-real-roads.md`).
+
+**Road widths.** All five Street routes and all three Arcade roads in local practice and story use
+[reconstructed 1986 cross-sections](../world/research/road-widths-1986.md).
+The kerbs taper between sections. Cars, AI, rails and roadside objects use the
+same widths as the road mesh. Lane markings follow the running lanes inside
+the shoulders, leaving space for central strips and the Keishin tracks. These
+strips remain driveable during a race. New grids start in the innermost lanes
+where marked. The course stays the same for stock cars, upgraded cars and
+story opponents. Live and native physics keep their original widths.
 
 ## The player drives
 
-The keys reach the car as they are: nothing steers, brakes or picks a line for
-the player. On 2026-11-13 a co-driver briefly sat between the keys and the car,
-braking for the bends, holding the car on a lane and turning the steering keys
-into moves across the road; the user rejected it ("it should be the user
-driving") and it was removed the same day. What makes the car manageable is the
-car itself: the pedals above leave the tyres their cornering grip, and the
-steering winds on gently at speed and quickly into a bend as far as the road
-turns.
+In local practice and story, the first 16% of steering travel responds quickly
+even on a straight. The left stick scales the steering response and maximum
+travel over the range outside its 20% dead zone. Keyboard, touch and D-pad
+steering take precedence over the stick and request full travel.
 
-Why it is still hard work: keys are all or nothing, and a held key turns the
-car until the driver steers it back by the same amount. On 2026-11-12 the user
+Full steering on a straight requests about 3.5 m/s across the road. The wheel
+looks a quarter second ahead at the bend and allows for acceleration while it
+unwinds. If the car is already moving across the road faster than requested,
+the wheel countersteers just enough to slow that motion. Easing the stick back
+reduces the requested speed. A light nudge on its own produces only a small
+correction. A held press can still reach full lock in a hairpin.
+
+On release, the wheel briefly countersteers based on the direction the car
+is moving. Pressing the opposite way can correct the slide sooner. This
+assistance fades in bends and at walking speed. The 1.25 seconds of
+correction count down at full rate above 10 m/s, more slowly below that,
+and pause below 2 m/s. This preserves the correction across a stop.
+
+A lighter stick input leaves the previous turn's recovery on its original
+timer. While the two overlap, the wheel uses the stronger correction.
+The bend allowance scales with stick travel, and a nudge towards the
+outside of a bend cannot restart an inward correction when the car is
+already moving out faster than requested. Selecting reverse clears recovery.
+Holding drift or driving over oil suspends the correction. It resumes as the
+rear tyres regain grip or the car clears the patch.
+The driver still chooses the line and when to brake.
+
+On a dry straight under full throttle from 30 km/h, a one-second press
+left the car moving across the road at 0.04 m/s one second after release,
+down from 2.31 m/s with the first digital assist. From 120 km/h, a 0.3 s
+press moved the car 0.64 m by one second after release. A 0.2 s tap in
+the opposite direction cut that to 0.41 m.
+
+### Earlier steering changes
+
+Originally, a held key turned the car until the driver steered it back by the
+same amount. On 2026-11-12 the user
 said the handling was "too hard… the car just feels out of control and crashing
 everywhere". In eight-car races at Hakone the garage's reference keyboard
 drivers, who brake for every bend to within 5%, then touched the rails 170–190
@@ -377,28 +412,43 @@ BRAKE, on nine chapters, four seeds each:
 Controllers rumble (`rumble.ts`, Settings › RUMBLE) with hits scaled by their
 delta-v, a wreck, rail scrapes, the front tyres washing out or the tail letting
 go when the player did not ask for a drift, the verge and a boost, read from the
-race after each tick; the D-pad steers like the stick. Two seconds after the
+race after each tick. Two seconds after the
 player's flag the rest of the field races on to the line at once, as it already
 did after a wreck, and the pause menu's restart keeps the story chapter.
 
 ## Contact
 
-Walls are the guard rails' faces. Each corner and the middle of each side is
-tested against both rails; cars are separating-axis boxes; breakaway signs
-and potted saplings are light bodies on mountings that snap. Every contact
-resolves an impulse at the actual contact point with restitution and Coulomb
-friction:
+A crash is worked out from the shape of the cars, the speed they close at and
+the energy the hit takes out of them (`impact.ts`, contact version 2, December
+2026). Walls are the guard rails' faces, and breakaway signs and potted
+saplings are light bodies on mountings that snap.
 
-| Contact | Restitution | Friction | Notes |
-| --- | --- | --- | --- |
-| Rail | 0.22 | 0.26 | Scraping wears the side panels in proportion to how hard the car leans on the rail |
-| Car | 0.28 | 0.38 | Both cars exchange momentum and spin |
-| Sign / sapling | 0.15 | — | 45 / 180 kg; the mounting absorbs 300 / 2,200 N·s and the prop flies off |
+- **Shape.** A car is a box with rounded corners, less whatever has been crushed
+  so far, so a car with a stove-in nose is shorter. Cars meet on the face they
+  closed on during the step, not the one that overlaps least, so two that meet
+  at 60 m/s each meet nose to nose.
+- **Width.** A square hit is shared across the metal that meets, as two contact
+  points solved together. It stops the car straight. An offset or angled hit
+  meets less of the car and turns it.
+- **Bounce.** Bodywork springs back from a nudge and folds in a crash, so the
+  bounce falls as the closing speed `v` rises: `e / (1 + v / f)`, and none below
+  1.5 m/s. Coulomb friction acts along the surfaces.
+- **Energy.** A contact can turn or slow the cars but never add energy: a
+  result that would is solved again without bounce, then without friction.
+
+| Contact | Bounce `e` | `f` (m/s) | Friction | Notes |
+| --- | --- | --- | --- | --- |
+| Rail | 0.28 | 10 | 0.26 | Scraping wears the side panels in proportion to how hard the car leans on the rail |
+| Car | 0.36 | 10 | 0.38 | Both cars exchange momentum and spin |
+| Sign / sapling | 0.18 | 12 | 0.3 | 45 / 180 kg; the mounting absorbs 300 / 2,200 N·s and the prop flies off |
 
 A rear-end shunt shoves the car ahead and slows the one behind; a glancing
 rail hit deflects the car and costs a little speed; a square hit at speed is a
 crash. Oil zones and breakaway props come from each route's catalog; Arcade
 trees stand behind the rails.
+
+The model is flat. Cars turn and slide but do not roll over, climb each other
+or leave the ground, and wheels bend but do not come off.
 
 ## Damage
 
@@ -408,24 +458,52 @@ nothing below 6 m/s (22 km/h), then `0.5 x + 0.16 x²` points for the excess
 crash 38 and a 30 m/s one more than the car can take. A guardrail counts only
 from 8 m/s (29 km/h, `RAIL_DAMAGE_FROM`): it steers a glancing car, and on the
 Arcade courses' real roads a keyboard rookie brushes it some thirty times a
-race, which at 6 m/s wrecked half the reference rookies' tuned cars at Hakone. Points are shared between
-the front, rear, left and right zones by where the contact landed. A crushed
-nose costs engine power, side damage costs grip, rear damage costs traction,
-torn bodywork adds drag, and uneven side damage pulls the steering.
+race, which at 6 m/s wrecked half the reference rookies' tuned cars at Hakone. A
+rail also bends, and takes 40% of the folding (`RAIL_CRUSH_SHARE`), so a rail hit
+counts as the slower hit on a rigid wall that would fold the car as far. Points
+are shared between the front, rear, left and right zones by where the contact
+landed.
+
+### What a crash does to the car
+
+Every hit above the damage threshold also works on the car itself (`parts.ts`):
+
+- **Crush.** The energy lost in the hit folds metal at twelve stations, three to
+  a side, by the linear law crash reconstruction uses: force per metre of width
+  = yield + stiffness × depth. The same energy goes deeper through a post than
+  through a wall, and further hits push the same place in further, each needing
+  more energy than the last. A 56 km/h square hit on a rigid wall folds the nose
+  by about half a metre. The ends stop at 0.62 m and the doors at 0.32 m; energy
+  past that reaches the cabin and adds damage, one point for each 6 kJ.
+- **Panels.** Each of the twelve panels (`CAR_PARTS` in `damage.ts`: number
+  plates, bumpers, pop-up headlights, bonnet, boot lid, mirrors and doors) hangs
+  on its own mounts. A hit wears the mounts near it, most in the direction they
+  are weakest. At 55% a panel hangs loose; then the air, the verge and the rail
+  work on it until it tears off. A loose bonnet lasts a second or two at
+  150 km/h and stays put on a parked car. Grinding along a rail wears the mounts
+  on that side too.
+- **Suspension.** A hit beside a wheel bends it, most when it is pushed
+  sideways. Bent wheels cost grip and the car pulls toward the worse front one.
+- **Radiator.** A nose pushed back more than 0.12 m lets the coolant out, and the
+  engine weakens as it drains: in 16 seconds at the deepest crush, half a minute
+  at 0.4 m.
+
+Crushed intakes still cost power at once, and missing or hanging panels add
+drag. No effect costs more than it did in version 1, where each came straight
+from the damage to one side of the car.
 
 Brushing a wall is free because keyboard players brush them all the time. The
 garage's keyboard reference drivers, braking for the street routes' bends but
 misreading them by 7–15%, touch a wall 40–300 times a race. With the earlier
 3 m/s threshold and `0.9 x + 0.12 x²` those touches wrecked the regular driver
 in 7 street races of 10 and the rookie in 9. Now, over 15 races each (three on
-every route), the regular driver finishes them all with about a fifth of the
-limit used and two panels gone, and the rookie finishes all 15 (95 of 100 over
-twenty seeds) with about half used and six panels gone (`scripts/drive-check.ts`
-with `PLAYER`).
+every route, `scripts/drive-check.ts` with `PLAYER`), both drivers finish them
+all. The rookie ends with 4.4 of 100 points on average and the regular with 2.0,
+and neither loses a panel. The same races on contact version 1 left 8.1 and 4.9
+points and a panel gone about every other race: its single contact point jolted
+a car sliding along a rail harder than the rail does now.
 
-Twelve panels break away at fixed zone thresholds (`CAR_PARTS` in
-`damage.ts`): number plates, bumpers, pop-up headlights, bonnet, boot lid,
-mirrors and doors. At 100 points (`DAMAGE_LIMIT`) the car is **wrecked**: the
+At 100 points (`DAMAGE_LIMIT`) the car is **wrecked**: the
 engine dies, the car slides to a stop, smokes and burns, stays solid for three
 seconds and is then towed. A wrecked car is out of the race (大破 / WRECKED).
 When the player is wrecked, the rest of the field races on and the results
@@ -446,13 +524,28 @@ marshals.
 
 ## Presentation
 
-`crash-effects.ts` draws sparks at rail and car contacts, smoke from damaged
-engines, fire on wrecks and the broken panels and props tumbling down the
-road. The detailed AE86 template sorts each body surface's triangles by panel
+`car-damage.ts` draws the state above on any car body, in every picture. It
+dents a copy of the car's own meshes to the crush depths, creases and dulls the
+paint there, hangs loose panels from their hinges so they flap with speed, sets
+bent wheels crooked and rocks the body on its springs when it is hit. An
+undamaged car keeps its shared meshes. Dents are worked out over a few frames
+so a crash does not stall the picture: all crashed cars share up to 4 ms a
+frame, and each gets at least 512 vertices done. When the frames around it already
+take more than 9 ms of main-thread time the share shrinks, down to 2 ms. In a
+head-on crash the paint is then dented 2 or 3 frames after contact and the rest
+after about 36, against 1 and 20 at the full share. The paint and the decals on it come first
+on every car, then the loose and thrown panels, then the trim, and the cabin
+last. A replay seek draws them all at once.
+
+`crash-effects.ts` draws sparks at rail and car contacts, broken glass, smoke
+from damaged engines, fire on wrecks and the broken panels and props. A torn-off
+panel keeps its dents and falls as a rigid body: it tumbles, scrapes to a stop
+and is knocked on by cars that run into it. Debris and glass are drawn only and
+never touch the simulation. The detailed AE86 template sorts each body surface's triangles by panel
 at load time, so a car with missing panels draws the remaining runs of the
 same shared index as geometry groups, with no per-car GPU buffers. The HUD
 shows a top-down damage diagram and a bar to the wreck limit. A hit above
-9 m/s of delta-v (or a planter) plays the heavy crash sound, lighter knocks the
+9 m/s of delta-v (or a planter in an older recording) plays the heavy crash sound, lighter knocks the
 metallic one. Both are existing voices: the released soundtrack pins the bytes
 of `audio.ts`, so a change there needs the re-qualification recorded in
 `soundtrack-verification.md`.
@@ -463,14 +556,41 @@ Fixed steps, fixed order and only exact IEEE operations: `dmath.ts` provides
 polynomial sine, cosine and arctangent instead of the engine-dependent
 `Math` functions, so a replay re-executes bit-identically on any browser.
 Arcade replays carry `rules: 'SoraDriveV1'` with every car's tune and every
-tick's controls; they always run the real road. Street replays are version 2
-(`sora-cars.local-street-drive.v2`) and are verified by full re-execution
-against their recorded outcome; seeking restores one-second snapshots.
+tick's controls. The optional `periodWidths: true` selects reconstructed Arcade
+widths independently of Harbor Run’s alignment revision. An absent flag keeps
+the original 12 m width. The optional `steeringSlot` identifies the player's
+car. Arcade records `steeringVersion: 4` for the current response. Version 3
+keeps the earlier recovery that faded faster under light steering. Version 2
+keeps the original analog handling. A slot alone uses the first digital
+assist. Earlier recordings omit both fields. `contactVersion: 2` selects the
+contacts above; a recording without it replays version 1, which keeps the single
+contact point, fixed bounce and zone damage it was driven with.
+
+New Street recordings use version 9 (`sora-cars.local-street-drive.v9`): the
+version 4 road, steering version 4 and contact version 2. Street versions 5
+through 8 use the same road and apply steering versions 1 through 4 respectively
+to `playerSlot`; versions 1 through 8 all use contact version 1. In Arcade and Street,
+all analog versions keep the six button bits. Partial stick travel
+occupies the next eight bits in steps of 1/255, with values 1–254 allowed
+only with a single steering direction. Full travel uses the ordinary button
+alone. Other cars, earlier recordings and native races use six bits.
+
+From version 4, local Street races
+omit in-lane planters from the prop list before assigning bits in
+the broken-object mask. Physics, contact feedback and both renderers use that
+same ordered list. Scenery trees have their own [placement rules](../world/research/streetscape-1986.md).
+
+Playback uses the original widths and grid for versions 1 and 2. Version 3
+uses the reconstructed widths with the original obstacle order. Native play
+and versions 1–3 keep their planter collisions, shown as small race markers.
+Street verification re-executes the controls against the recorded outcome and
+seeking restores one-second snapshots.
 
 ## Pace and limits
 
 `npm run check:drive [-- route…]` races eight AI drivers on every
-course. It prints finishing times, contacts, wrecks, marshal recoveries and
+course using the same road profiles as local races.
+It prints finishing times, contacts, wrecks, marshal recoveries and
 stalls. `PLAYER=rookie` or `PLAYER=regular` (with `SEED=n`) puts one of the
 garage's keyboard reference drivers in slot 3 instead and prints its place,
 damage, lost panels and wall touches. It brakes for the bends it sees,

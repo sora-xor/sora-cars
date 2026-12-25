@@ -19,8 +19,9 @@ scale**: course progress `p` metres is `startM + p` metres along the traced road
 
 What follows the real road: its plan (every bend and hairpin), the height at every metre, the order and spacing of
 places, which side each landmark stands on, where the land rises and where it falls away, and the bearings of the
-far mountains, placed from their real summits. The course's road is wider than the real ones (12 m against
-Kanrei-dōmon's 5.8 m carriageway).
+far mountains, placed from their real summits. [Local practice and story races](../road-widths-1986.md)
+also reconstruct the road edges, including the 5.8 m stretch through Kanrei-dōmon.
+RaceV1 and recordings made on the 12 m courses keep their original widths.
 
 Local practice and story races use the reconstructed Shinkō Pier road on Harbor Run. New driving-model recordings carry its revision. Older recordings and live RaceV1 races use the 7.2 km course on which their inputs and results were established. [Pier reconstruction and station distances](yokohama-waterfront.md)
 
@@ -96,8 +97,10 @@ Local practice and story races use the reconstructed Shinkō Pier road on Harbor
   Kansuirō, Ichinoyu); the Silk Center and Ōsanbashi with its 1964 terminal; Yamashita Park's sea wall with Hikawa
   Maru alongside in her 1986 marine blue; the Bund Hotel and its blue neon; the Tarō-sugi; the Tamozawa villa's wall
   and gate.
-- Not modelled: Tamanoo-bashi; the Tenkai and Itagaki bronzes at Shinkyō; the Kanaya Hotel
-  on its bluff; Kiyotaki's works; the Bay Bridge's foundation works and floating cranes off Honmoku A pier.
+- Modelled since: Tamanoo-bashi; the Kanaya Hotel on its bluff, with the Itagaki memorial at the foot of its drive; and
+  on 2026-12-24 the Tenkai bronze before Nikkō-bashi, Yokohama's Star Hotel and its Doll Museum.
+- Not modelled: Kiyotaki's works; Nikkō's Kyōdo Center (opened April 1986: no source shows how it looked); the Bay
+  Bridge's foundation works and floating cranes off Honmoku A pier.
 - Unconfirmed for 1986 (see each note): guard rails, lamps and signs on Route 1; the Deyama bridge's colour; the
   Symbol Tower's height (48.2 m or 58.5 m) and night lighting; Hikawa Maru's night lighting; whether any Kannai
   building was floodlit by August; Honmoku's cleared base land; Tōbu Nikkō station's colours; Kiyotaki's street.

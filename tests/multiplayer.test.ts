@@ -1,3 +1,4 @@
+import { fixturePqKey, fixturePqSeed } from './helpers/peer-pq';
 import { formatGameCommitmentLiteralV1 } from '@iroha/iroha-js/game-certificates';
 import { checkpointSigningFrame, frontierSigningFrame } from '../src/chain/certificates';
 import { RACE_PROFILE_ID, environmentAt, environmentContacts } from '../src/game/environment';
@@ -6,11 +7,14 @@ import assert from 'node:assert/strict';
 import { ed25519 } from '@noble/curves/ed25519';
 import { NetworkId } from '@iroha/iroha-js/connect-browser';
 import { raceHashLiteralV1 } from '@iroha/iroha-js/race';
-import { MultiplayerRaceController, simulateNativeReplay, simulateNativeReplayWithCheckpoints } from '../src/network/controller';
+import { MultiplayerRaceController, replayConsensusFrontier, simulateNativeReplay, simulateNativeReplayWithCheckpoints } from '../src/network/controller';
 import type { PeerTransport, NativeDisputeEvidence } from '../src/network/controller';
 import { RacePeerSession, hex } from '../src/network/session';
 import type { RaceScope, PeerMessage } from '../src/network/session';
-import { nativeState, stateRoot, checkpointTranscriptRoot, mergeRaceReveals } from '../src/chain/races';
+import { nativeState, stateRoot, checkpointTranscriptRoot, mergeRaceReveals, raceRoster, raceContext } from '../src/chain/races';
+import { collectAcceptedHistory } from '../src/chain/history';
+import { buildStockProof, parseRaceProofBundle } from '../src/chain/proof';
+import { stockFixture } from './helpers/stock-proof';
 import { createRace, stepRace, stepRaceBatch } from '../src/game/engine';
 import type { MeshEvent } from '../src/network/mesh';
 
@@ -18,7 +22,7 @@ const commitment = (n: number) => formatGameCommitmentLiteralV1(new Uint8Array(4
 const hash = (n: number) => raceHashLiteralV1(new Uint8Array(32).fill(n | 1));
 const setup = (count: number) => {
   const keys = Array.from({ length: count }, (_, i) => new Uint8Array(32).fill(i + 1));
-  const scope: RaceScope = { networkId: NetworkId.fromBytes(new Uint8Array(32).fill(3)).toString(), raceId: hash(1), profileId: RACE_PROFILE_ID, activeScope: { manifest: commitment(5), admission: commitment(7) }, track: { kind: 'neon_tokyo', value: null }, epoch: 0, participants: keys.map((key, slot) => ({ slot, account: `test-account-${slot}`, inputKeyHex: hex(ed25519.getPublicKey(key)) })) };
+  const scope: RaceScope = { networkId: NetworkId.fromBytes(new Uint8Array(32).fill(3)).toString(), raceId: hash(1), profileId: RACE_PROFILE_ID, activeScope: { manifest: commitment(5), admission: commitment(7) }, track: { kind: 'neon_tokyo', value: null }, epoch: 0, participants: keys.map((key, slot) => ({ slot, account: `test-account-${slot}`, pqKeyHex: fixturePqKey(slot), inputKeyHex: hex(ed25519.getPublicKey(key)) })) };
   const queue: { slot: number; packet: PeerMessage }[] = [];
   class Transport implements PeerTransport {
     onMessage = (_packet: PeerMessage) => {}; onEvent = (_event: MeshEvent) => {}; onReplayChunk = (_slot: number, _value: unknown) => {};
@@ -38,7 +42,7 @@ const setup = (count: number) => {
 
 for (const count of [2, 8]) test(`${count} controllers reconcile real integer physics and export the certified replay`, () => {
   const { keys, scope, transports, flush } = setup(count);
-  const controllers = keys.map((key, slot) => new MultiplayerRaceController({ scope, slot, privateKey: key, input: () => 1, transport: transports[slot] }));
+  const controllers = keys.map((key, slot) => new MultiplayerRaceController({ scope, slot, privateKey: key, pqSeed: fixturePqSeed(slot), input: () => 1, transport: transports[slot] }));
   try {
     controllers.forEach(c => { c.onDispute = e => assert.fail(e.reason); c.start(); }); flush();
     assert.ok(controllers.every(c => c.checkpoint?.checkpoint.tick === 0));
@@ -63,7 +67,7 @@ for (const count of [2, 8]) test(`${count} controllers reconcile real integer ph
     const original = controllers[0]!, retained = original.session.retainedRevealedInputs, replay = original.exportNativeReplay();
     original.stop();
     assert.deepEqual(original.session.retainedRevealedInputs, retained, 'closing transport preserves already-public openings');
-    const replacement = new MultiplayerRaceController({ scope, slot: 0, privateKey: keys[0]!, input: () => 1, transport: transports[0], resume: { replay, activeSlots: scope.participants.map(p => p.slot), expectedTranscriptRoot: checkpointTranscriptRoot(scope, replay) } });
+    const replacement = new MultiplayerRaceController({ scope, slot: 0, privateKey: keys[0]!, pqSeed: fixturePqSeed(0), input: () => 1, transport: transports[0], resume: { replay, activeSlots: scope.participants.map(p => p.slot), expectedTranscriptRoot: checkpointTranscriptRoot(scope, replay) } });
     try { assert.deepEqual(mergeRaceReveals(retained, replacement.session.retainedRevealedInputs), retained.map(reveal => ({ ...reveal, epoch: String(reveal.epoch) })), 'the public recovery archive survives controller replacement'); }
     finally { replacement.stop(); }
   } finally { controllers.forEach(c => c.stop()); }
@@ -71,8 +75,8 @@ for (const count of [2, 8]) test(`${count} controllers reconcile real integer ph
 
 test('initial-batch disagreement preserves genesis and native reveal evidence without local DNF', () => {
   const { keys, scope, transports, flush } = setup(2);
-  const controller = new MultiplayerRaceController({ scope, slot: 0, privateKey: keys[0]!, input: () => 1, transport: transports[0] });
-  const other = new RacePeerSession(scope, 1, keys[1]!);
+  const controller = new MultiplayerRaceController({ scope, slot: 0, privateKey: keys[0]!, pqSeed: fixturePqSeed(0), input: () => 1, transport: transports[0] });
+  const other = new RacePeerSession(scope, 1, keys[1]!, fixturePqSeed(1));
   other.send = packet => transports[1]!.broadcast(packet);
   transports[1]!.onMessage = packet => other.receive(packet);
   other.onEvent = event => { if (event.type === 'inputs') other.checkpoint(commitment(19)); };
@@ -85,6 +89,7 @@ test('initial-batch disagreement preserves genesis and native reveal evidence wi
     assert.equal(controller.status.phase, 'disputed');
     const result = evidence as unknown as NativeDisputeEvidence;
     assert.ok(result); assert.equal(result.checkpoint!.checkpoint.tick, 0);
+    assert.deepEqual(result.pqSignatures, controller.pqSignaturesFor(result.checkpoint!.checkpoint));
     assert.ok(result.frontier); assert.ok(result.revealedInput); assert.equal(result.instructions.length, 1);
     assert.deepEqual(nativeState(controller.state), nativeState(createRace(0, 2)));
     assert.ok(controller.state.cars.every(car => !car.dnf));
@@ -93,8 +98,8 @@ test('initial-batch disagreement preserves genesis and native reveal evidence wi
 
 test('a conflicting frontier retains the checkpoint for publication after a fresh ledger read', () => {
   const { keys, scope, transports, flush } = setup(2);
-  const controller = new MultiplayerRaceController({ scope, slot: 0, privateKey: keys[0]!, input: () => 1, transport: transports[0] });
-  const other = new RacePeerSession(scope, 1, keys[1]!);
+  const controller = new MultiplayerRaceController({ scope, slot: 0, privateKey: keys[0]!, pqSeed: fixturePqSeed(0), input: () => 1, transport: transports[0] });
+  const other = new RacePeerSession(scope, 1, keys[1]!, fixturePqSeed(1));
   other.send = packet => {
     if (packet.kind === 'frontier') {
       const body = { ...(packet.body[0] as Record<string, unknown>), parent_transcript_root: commitment(29) };
@@ -130,7 +135,7 @@ test('a spectator verifies the same native state without receiving any gameplay 
   const spectator = new RaceSpectator(scope);
   const feeds: PeerMessage[] = [];
   for (const transport of transports) { const send = transport.broadcast.bind(transport); transport.broadcast = packet => { feeds.push(packet); send(packet); }; }
-  const controllers = keys.map((key, slot) => new MultiplayerRaceController({ scope, slot, privateKey: key, input: () => 1, transport: transports[slot] }));
+  const controllers = keys.map((key, slot) => new MultiplayerRaceController({ scope, slot, privateKey: key, pqSeed: fixturePqSeed(slot), input: () => 1, transport: transports[slot] }));
   try {
     controllers.forEach(c => c.start()); flush();
     for (let tick = 0; tick < 24; tick++) { controllers.forEach(c => c.tick(1)); flush(); }
@@ -151,7 +156,7 @@ test('a spectator follows racers whose feed packets reach the relay rounds apart
   spectator.onStatus = message => statuses.push(message);
   const feeds: PeerMessage[] = [];
   for (const transport of transports) { const send = transport.broadcast.bind(transport); transport.broadcast = packet => { feeds.push(packet); send(packet); }; }
-  const controllers = keys.map((key, slot) => new MultiplayerRaceController({ scope, slot, privateKey: key, input: () => 1, transport: transports[slot] }));
+  const controllers = keys.map((key, slot) => new MultiplayerRaceController({ scope, slot, privateKey: key, pqSeed: fixturePqSeed(slot), input: () => 1, transport: transports[slot] }));
   try {
     controllers.forEach(c => c.start()); flush();
     for (let tick = 0; tick < 48; tick++) { controllers.forEach(c => c.tick(1)); flush(); }
@@ -164,6 +169,43 @@ test('a spectator follows racers whose feed packets reach the relay rounds apart
   } finally { spectator.close(); controllers.forEach(c => c.stop()); }
 });
 
+test('an observer can settle a forced suffix after every racer closes and loses eligibility to send inputs', async () => {
+  const { RaceSpectator } = await import('../src/network/spectator');
+  const { record, replay: reference, outcome } = stockFixture({ ticks: 6, lateRemoval: true });
+  const { keys, transports, flush } = setup(record.participants.length);
+  const checkpoint = record.checkpoint!.checkpoint;
+  const scope: RaceScope = {
+    ...raceContext(record), profileId: record.profile_id, epoch: Number(checkpoint.epoch),
+    participants: raceRoster(record), track: record.rules.track,
+  };
+  const feed: PeerMessage[] = [];
+  for (const transport of transports) {
+    const send = transport.broadcast.bind(transport);
+    transport.broadcast = packet => { feed.push(packet); send(packet); };
+  }
+  const drivers = keys.map((privateKey, slot) => new MultiplayerRaceController({
+    scope, slot, privateKey, pqSeed: fixturePqSeed(slot), input: () => 0, transport: transports[slot],
+  }));
+  try {
+    drivers.forEach(c => c.start()); flush();
+    for (const frame of reference.frames) { drivers.forEach((c, slot) => c.tick(frame.controls[slot]!)); flush(); }
+    assert.deepEqual(drivers[0]!.checkpoint!.signatures, record.checkpoint!.signatures);
+  } finally { drivers.forEach(c => c.stop()); }
+
+  // The observer has only a public recording and the selected ledger record.
+  const spectator = new RaceSpectator(scope);
+  for (const packet of JSON.parse(JSON.stringify(feed))) spectator.receive(packet);
+  spectator.close();
+  const signatures = spectator.pqSignaturesFor(checkpoint);
+  const replay = replayConsensusFrontier(scope.networkId, record, spectator.exportNativeReplay());
+  assert.deepEqual(replay, reference);
+  const evidence = collectAcceptedHistory(record, replay, { commitments: [], reveals: [] });
+  assert.deepEqual(evidence.transcript.dnf_events, [{ tick: 6, slots: [1] }, { tick: 12, slots: [0] }]);
+  const bundle = buildStockProof(record.source_record, replay, evidence, signatures);
+  assert.deepEqual(parseRaceProofBundle(bundle, record).outcome, outcome);
+  assert.deepEqual(outcome.winner_slots, [0]);
+});
+
 test('a spectator rejects a unanimously signed false terminal claim against its own simulation', async () => {
   const { RaceSpectator } = await import('../src/network/spectator');
   const { keys, scope, transports, flush } = setup(2);
@@ -171,7 +213,7 @@ test('a spectator rejects a unanimously signed false terminal claim against its 
   const statuses: string[] = [], certifiedTicks: number[] = [];
   spectator.onStatus = message => statuses.push(message);
   spectator.onCheckpoint = certificate => certifiedTicks.push(certificate.checkpoint.tick);
-  const drivers = keys.map((key, slot) => new RacePeerSession(scope, slot, key));
+  const drivers = keys.map((key, slot) => new RacePeerSession(scope, slot, key, fixturePqSeed(slot)));
   const states = drivers.map(() => createRace(0, 2));
   drivers.forEach((driver, slot) => {
     driver.send = packet => { feed.push(packet); transports[slot]!.broadcast(packet); };
@@ -201,7 +243,7 @@ test('a spectator rejects a unanimously signed false terminal claim against its 
     }
     assert.equal(spectator.state.tick, 0, 'valid signatures cannot replace deterministic completion checking');
     assert.equal(spectator.exportNativeReplay().frames.length, 0);
-    assert.deepEqual(certifiedTicks, []);
+    assert.deepEqual(certifiedTicks, [0], 'only the joint genesis certificate survives');
     assert.match(statuses.at(-1)!, /cannot advance.*checkpoint/i);
   } finally { spectator.close(); drivers.forEach(driver => driver.close()); }
 });
@@ -212,7 +254,7 @@ test('drivers and spectators receive a real mid-batch sign impact after checkpoi
   const { keys, scope, transports, flush } = setup(2), observer = new RaceSpectator(scope);
   const packets: PeerMessage[] = [], observed: number[] = [], delivered: number[][] = [[], []];
   for (const transport of transports) { const send = transport.broadcast.bind(transport); transport.broadcast = packet => { packets.push(packet); send(packet); }; }
-  const controllers = keys.map((key, slot) => new MultiplayerRaceController({ scope, slot, privateKey: key, input: () => 1, transport: transports[slot] }));
+  const controllers = keys.map((key, slot) => new MultiplayerRaceController({ scope, slot, privateKey: key, pqSeed: fixturePqSeed(slot), input: () => 1, transport: transports[slot] }));
   observer.onState = state => observed.push(...environmentContacts(state).filter(e => e.kind === 'sign').map(e => e.tick));
   const reference = createRace(0, 2), sign = environmentAt(0, 0).objects.find(object => object.kind === 'sign')!, expected: number[] = [];
   const drain = () => { flush(); for (const packet of packets.splice(0)) observer.receive(packet); };
@@ -246,16 +288,24 @@ test('a late spectator resumes from a fully signed replay snapshot and follows l
   const { keys, scope, transports, flush } = setup(2);
   const feed: PeerMessage[] = [];
   for (const transport of transports) { const send = transport.broadcast.bind(transport); transport.broadcast = packet => { feed.push(packet); send(packet); }; }
-  const controllers = keys.map((key, slot) => new MultiplayerRaceController({ scope, slot, privateKey: key, input: () => 1, transport: transports[slot] }));
+  const controllers = keys.map((key, slot) => new MultiplayerRaceController({ scope, slot, privateKey: key, pqSeed: fixturePqSeed(slot), input: () => 1, transport: transports[slot] }));
   let spectator: InstanceType<typeof RaceSpectator> | undefined;
   try {
     controllers.forEach(c => c.start()); flush();
     for (let tick = 0; tick < 12; tick++) { controllers.forEach(c => c.tick(1)); flush(); }
-    spectator = new RaceSpectator(scope, { replay: controllers[0]!.exportNativeReplay(), checkpoint: controllers[0]!.checkpoint!, activeSlots: [0, 1] });
+    const checkpoint = controllers[0]!.checkpoint!, pqSignatures = controllers[0]!.pqSignaturesFor(checkpoint.checkpoint);
+    const snapshot = { replay: controllers[0]!.exportNativeReplay(), checkpoint, activeSlots: [0, 1], pqSignatures };
+    assert.throws(() => new RaceSpectator(scope, { ...snapshot, pqSignatures: [] }), /ML-DSA-65/);
+    assert.throws(() => new RaceSpectator(scope, { ...snapshot, pqSignatures: [...pqSignatures].reverse() }), /ML-DSA-65/);
+    spectator = new RaceSpectator(scope, snapshot);
+    assert.deepEqual(spectator.pqSignaturesFor(checkpoint.checkpoint), pqSignatures);
     feed.length = 0;
     for (let tick = 0; tick < 12; tick++) { controllers.forEach(c => c.tick(1)); flush(); }
     for (const packet of feed) spectator.receive(packet);
     assert.equal(spectator.state.tick, 24); assert.deepEqual(spectator.state, controllers[0]!.state);
+    const current = controllers[0]!.checkpoint!.checkpoint;
+    assert.deepEqual(spectator.pqSignaturesFor(current), controllers[0]!.pqSignaturesFor(current));
+    assert.deepEqual(spectator.pqSignaturesFor(checkpoint.checkpoint), pqSignatures);
   } finally { spectator?.close(); controllers.forEach(c => c.stop()); }
 });
 

@@ -12,7 +12,15 @@ export interface RealFrame {
   /** Increments every published frame. */
   serial: number;
   camera: THREE.PerspectiveCamera | null;
-  view: 'chase' | 'bumper' | 'aerial';
+  view: import('../../renderer').ReplayCamera;
+  cockpit?: import('./cockpit').CockpitCamera;
+  /** Arcade course artwork index. Street scenes use their own lighting. */
+  courseStyle?: number;
+  /** Street's authored light curve runs from night through twilight to day. */
+  route?: string;
+  daylight?: number;
+  /** Blend from town to open road, including later groups of shops. */
+  openRoad?: number;
   /** Seconds of presentation time. */
   time: number;
   /** The visible car groups (index = slot) and the player's slot. */
@@ -44,6 +52,11 @@ const lamps: RealEmitter[] = [];
  */
 export function publishRealFrame(values: Omit<RealFrame, 'serial' | 'lamps'>, lampSources: Iterable<{ readonly lens: THREE.Vector3 }>,
   lampColor: THREE.Color, lampIntensity: number): void {
+  realFrame.courseStyle = undefined;
+  realFrame.route = undefined;
+  realFrame.daylight = undefined;
+  realFrame.openRoad = 0;
+  realFrame.cockpit = undefined;
   Object.assign(realFrame, values);
   // Written by index and trimmed once (round 27, second pass): emptying with length = 0 dropped the list's store.
   let count = 0;
@@ -63,7 +76,7 @@ export function publishRealFrame(values: Omit<RealFrame, 'serial' | 'lamps'>, la
  */
 export function releaseRealFrame(camera: THREE.Camera): void {
   if (realFrame.camera !== camera) return;
-  Object.assign(realFrame, { camera: null, cars: [], reset: true });
+  Object.assign(realFrame, { camera: null, cockpit: undefined, cars: [], reset: true });
   lamps.length = 0;
 }
 

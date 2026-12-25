@@ -125,18 +125,22 @@ test('rain at a night photograph\'s 1/40 s: a near drop draws a long thin line, 
   assert.ok(RAIN_PEAK > 0 && RAIN_PEAK < 0.8);
 });
 
-test('the road\'s wetness is the photograph\'s: a clear moonlit night\'s road is dry, rain soaks any road, day and dusk keep world.ts\'s', () => {
+test('Arcade night starts retain water after rain while the dry sunrise and street moods keep their own weather', () => {
   const input = (night: RealLightInput['night'], daylight: number, weather = 0) =>
     ({ daylight, sunElevation: 0.6, night, weather, golden: 0, dawn: 0, lampsOn: 1 } as RealLightInput);
-  // Arcade 0, the moonlit mountain: world.ts's damp .6 is the pixel art's painted sheen; no rain has fallen.
+  // Hakone keeps the clear sky over a soaked road.
   const moonlit = realLightFrame(input('mountain', 0));
-  assert.equal(realRoadWetness(0.6, 0, moonlit), 0);
+  assert.equal(moonlit.rain, 0);
+  assert.equal(realRoadWetness(0.6, 0, moonlit), 1);
+  assert.equal(realRoadWetness(0.6, 0, moonlit, 'nara-1986'), 0);
+  const mist = realRoadWetness(0.6, 0, moonlit, 'irohazaka-1986');
+  assert.ok(mist > .89 && mist < .92, 'the damp pass reflects less than soaked Hakone');
   // The race's rain wets it all the same (world.ts's wetness then rises with the weather).
   assert.ok(realRoadWetness(1, 1, realLightFrame(input('mountain', 0, 1))) >= 0.99);
   assert.ok(realRoadWetness(0.8, 0.5, realLightFrame(input('mountain', 0, 0.5))) >= 0.5);
-  // Tokyo's rainy night is soaked whatever world.ts says; the damp harbour keeps its own; day and dusk are unchanged.
+  // Tokyo and the port are soaked. Day and dusk keep their own moisture.
   assert.ok(realRoadWetness(0.3, 0, realLightFrame(input('city', 0))) >= 0.99);
-  assert.equal(realRoadWetness(0.85, 0, realLightFrame(input('harbor', 0))), 0.85);
+  assert.equal(realRoadWetness(0.85, 0, realLightFrame(input('harbor', 0))), 1);
   assert.equal(realRoadWetness(0.45, 0, realLightFrame(input('mountain', 1))), 0.45);
   assert.equal(realRoadWetness(0.45, 0, realLightFrame(input('mountain', 0.45))), 0.45);
 });
@@ -180,4 +184,18 @@ test('night blossom: the petals take the lamps\' and the fill\'s light at their 
   const day = realLightFrame({ daylight: 1, sunElevation: 0.6, night: 'city', weather: 0, golden: 0, dawn: 0, lampsOn: 1 });
   assert.equal(day.giFillShare, 0);
   assert.equal(day.lampIntensity, 0);
+});
+
+test('Kyoto and Aizu retain a wet film under a clearing sky without adding rain', () => {
+  const sky = { damp: 1, rain: 0 };
+  for (const route of ['kyoto-1986', 'aizu-wakamatsu-1986']) {
+    assert.ok(realRoadWetness(.45, 0, sky, route) > .95);
+    assert.equal(realRoadWetness(1, 1, sky, route), 1);
+  }
+  assert.equal(realRoadWetness(.45, 0, sky, 'nara-1986'), .45);
+  const pass = (moisture: number) => realRoadWetness(moisture, 0, sky, 'irohazaka-1986');
+  assert.equal(pass(.25), .25, 'dry afternoon on the pass');
+  assert.ok(pass(.65) > .95, 'lantern reflections in mountain mist');
+  assert.equal(pass(1), 1);
+  assert.equal(sky.rain, 0);
 });

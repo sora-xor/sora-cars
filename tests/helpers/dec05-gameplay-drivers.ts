@@ -173,14 +173,16 @@ export function chapterRace(index: number, playerTune: CarTune = STOCK_TUNE, see
   const chapter = CHAPTERS[index]!, makeAI = options.makeAI ?? ((skills: DriverSkill[]) => new DriveAI(skills, seed));
   if (chapter.trackId !== undefined) {
     const rivals = storyRivals(chapter.id, 8, ARCADE_PLAYER), names = storyGrid(index);
-    const race = arcadeDriveRace(chapter.trackId, rivals.map((rival, slot) => slot === ARCADE_PLAYER ? playerTune : rival?.tune ?? STOCK_TUNE));
+    const tunes = rivals.map((rival, slot) => slot === ARCADE_PLAYER ? playerTune : rival?.tune ?? STOCK_TUNE);
+    const race = arcadeDriveRace(chapter.trackId, tunes, undefined, ARCADE_PLAYER);
     const skills = rivals.map((rival, slot) => ({ ...DRIVER_SKILLS[rival?.skill ?? 'club'], lane: ARCADE_LANES[slot]!, style: driverStyle(names[slot]!) }));
     return { race, playerSlot: ARCADE_PLAYER, names, ai: makeAI(skills, names), kind: 'arcade' };
   }
   const bundle = streetBundle(chapter.route!) as unknown as { track: Parameters<typeof streetDriveRace>[0]; objects: Parameters<typeof streetDriveRace>[1] };
   const names = storyStreetGrid(index);
   const skills = options.field === 'practice' ? streetField().map((skill, slot) => ({ ...skill, style: driverStyle(names[slot]!) })) : streetStoryField(chapter.act, names);
-  return { race: streetDriveRace(bundle.track, bundle.objects, 8), playerSlot: 0, names, ai: makeAI(skills, names), kind: 'street' };
+  const race = streetDriveRace(bundle.track, bundle.objects, 8, undefined, undefined, 0);
+  return { race, playerSlot: 0, names, ai: makeAI(skills, names), kind: 'street' };
 }
 
 // ---- What a race was like -----------------------------------------------------------------------------------------

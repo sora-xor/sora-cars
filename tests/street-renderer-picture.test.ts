@@ -7,7 +7,11 @@ import { test } from 'node:test';
 registerHooks({
   resolve(specifier, context, next) {
     if (specifier === '../three/world' && context.parentURL?.endsWith('/src/game/street/renderer.ts')) {
-      return { url: `data:text/javascript,${encodeURIComponent('export function getRaceWorld() { return null; }')}`, shortCircuit: true };
+      const world = `
+        export function getRaceWorld() { return null; }
+        export function streetBackdrop() { throw new Error('An empty frame should not build scenery'); }
+      `;
+      return { url: `data:text/javascript,${encodeURIComponent(world)}`, shortCircuit: true };
     }
     return next(specifier, context);
   },

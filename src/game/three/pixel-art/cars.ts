@@ -1,6 +1,8 @@
 import * as THREE from 'three';
 import { CLUB_ITEMS } from '../../catalog';
 import { LIVERIES } from '../../rules';
+import { EMBLEM_MARK } from '../sora-emblem';
+export { EMBLEM_MARK, emblemMarkAt } from '../sora-emblem';
 import { PLATE_SERIALS } from '../car-plates';
 import { CAR_DETAIL, originalIndexCount } from '../detail-levels';
 import { EMBLEM_COVER_SIZE, EMBLEM_COVER_WORDS } from './emblem-mask.generated';
@@ -321,45 +323,6 @@ export const CAR_COLOURS = {
 } as const;
 
 /**
- * Round 21: SORA's emblem mark inside the master's circle (branding/sora-emblem-source.png, sora-emblem.ts
- * EMBLEM_CIRCLE), as fractions of the circle's square with y down: two equal bars, the connector between them (never
- * above the top bar), and two straight legs from under the lower bar through the rim. tests/finish-pass-r21-cars.test.ts
- * holds emblemMarkAt against the artwork's own pixels.
- */
-export const EMBLEM_MARK = {
-  barLeft: 0.194, barRight: 0.8055, topBar: [0.25, 0.332], bottomBar: [0.417, 0.4995],
-  connectorHalf: 0.04125,
-  /** A leg covers |x - 0.5| from legSlope (y - legInnerFrom) to legOuterAt + legSlope (y - bottomBar[1]). */
-  legSlope: 0.67, legOuterAt: 0.0415, legInnerFrom: 0.5836,
-} as const;
-
-/**
- * Whether a point of the master circle's square lies on the white mark. `hx`, `hy` are half an art cell in the same
- * units: where a bar, the gap between the bars, the connector or a leg is thinner than a cell it is widened to exactly
- * one cell (the bars move apart about their own midpoint, which moves down until a cell of disc shows above the top
- * bar, and the legs start under the moved lower bar), so the drawn emblem keeps every stroke. With 0, 0 this is the
- * artwork's own geometry.
- */
-export function emblemMarkAt(x: number, y: number, hx = 0, hy = 0): boolean {
-  const m = EMBLEM_MARK;
-  const c1 = (m.topBar[0] + m.topBar[1]) / 2, c2 = (m.bottomBar[0] + m.bottomBar[1]) / 2, mid = (c1 + c2) / 2;
-  const barHalf = Math.max((m.topBar[1] - m.topBar[0]) / 2, hy), halfSep = Math.max((c2 - c1) / 2, 2 * hy);
-  // A cell of red disc stays above the top bar (else the bar joins the roundel's white ring).
-  const centre = Math.min(Math.max(mid, 2 * hy + halfSep + barHalf), 0.52);
-  const top = centre - halfSep - barHalf, bottom = centre + halfSep + barHalf, a = Math.abs(x - 0.5);
-  if (y < top) return false;
-  if (y < bottom) {
-    // Half-open bars: a row centre on a bar's lower edge belongs to the gap, so a one-cell bar is one row at any phase.
-    const upper = y - (centre - halfSep), lower = y - (centre + halfSep);
-    if (x >= m.barLeft && x <= m.barRight && ((upper >= -barHalf && upper < barHalf) || (lower >= -barHalf && lower < barHalf))) return true;
-    return a <= Math.max(m.connectorHalf, hx);
-  }
-  const v = m.bottomBar[1] + (y - bottom) * (1 - m.bottomBar[1]) / Math.max(1 - bottom, 1e-3);
-  const inner = m.legSlope * (v - m.legInnerFrom), outer = Math.max(m.legOuterAt + m.legSlope * (v - m.bottomBar[1]), inner + 2 * hx);
-  return a >= inner && a <= outer;
-}
-
-/**
  * Round 22 review: the share of the master artwork that is white over a rectangle of the master circle's square
  * (centre and half size; y down): the box integral of the coverage table scripts/build-emblem-mask.mjs builds from
  * branding/sora-emblem-source.png (the mark, and the white round the circle; beyond the square it is white). A far
@@ -438,12 +401,22 @@ export const EMBLEM_TALLEST = 1.35;
 /** Lamp heads mirrored in the rear glass (the nearest of the ground stage's). */
 export const CAR_STREET_LAMPS = 8;
 
+// Use the exact oriented-box tests for unusually large cell footprints.
+const MASK_PAD = 0.2;
 const CAR_BOXES = /* glsl */ `
 const int MAX_CARS = ${MAX_MOVERS};
 uniform vec4 moverMin[MAX_CARS];   // local box min (w: last transform known)
 uniform vec4 moverMax[MAX_CARS];   // local box max (w: 1 active)
 uniform mat4 moverToLocal[MAX_CARS];
 uniform vec2 carPad;               // x: metres; y: fraction of the cell footprint
+#ifdef CAR_MASK_BOUNDS
+uniform vec4 carMaskBounds[MAX_CARS];
+bool outsideCar(int i, ivec2 cell) {
+  vec4 box = carMaskBounds[i];
+  vec2 p = vec2(cell) + .5;
+  return any(lessThan(p, box.xy)) || any(greaterThan(p, box.zw));
+}
+#endif
 `;
 
 /** Lamp and plate boxes of each car in its own frame (from the model's named meshes; w: 1 known). */
@@ -462,11 +435,29 @@ bool inFeature(vec3 p, vec4 lo, vec4 hi, vec3 grow) {
 const MASK_DIRECT_FRAGMENT = /* glsl */ `
 ${CAR_BOXES}
 layout(location = 0) out vec4 outDirect;
+#ifdef CAR_DEPTH_OUTPUT
+uniform bool carSingleSample;
+layout(location = 1) out vec4 outData;
+#endif
 /** The car whose inflated box holds the owning layer's world position (deepest inside wins). */
 void main() {
   ivec2 cell = artCell();
   outDirect = vec4(0.);
+#ifdef CAR_DEPTH_OUTPUT
+  // With one sample the sole depth owns the cell. Preserve the resolve's
+  // full precision, including its far-plane value on sky cells.
+  vec4 data;
+  if (carSingleSample) {
+    float raw = texelFetch(sceneDepth, cell, 0).r;
+    float z = artLinearDepth(raw);
+    data = vec4(z, 1., z, step(1., raw));
+  } else {
+    data = texelFetch(resolvedData, cell, 0);
+  }
+  outData = vec4(data.w >= .5 ? -data.x : data.x, 0., 0., 1.);
+#else
   vec4 data = texelFetch(resolvedData, cell, 0);
+#endif
   if (data.w >= .5) return;
   vec3 world = artWorldPosition(vec2(cell) + .5, data.x);
   float pad = max(carPad.x, carPad.y * artCellWorldSize(data.x));
@@ -474,8 +465,11 @@ void main() {
   float deepest = 0.;
   for (int i = 0; i < MAX_CARS; i++) {
     if (moverMax[i].w < .5) continue;
+#ifdef CAR_MASK_BOUNDS
+    if (pad <= ${MASK_PAD} && outsideCar(i, cell)) continue;
+#endif
     vec3 local = (moverToLocal[i] * vec4(world, 1.)).xyz;
-    // The box bottom stays at the mover's lifted floor: the road under the car is never car.
+    // Respect the mover's floor. Only a pass that also draws the road needs a raised floor.
     vec3 inside3 = min(local - (moverMin[i].xyz - vec3(pad, 0., pad)), moverMax[i].xyz + pad - local);
     float inside = min(inside3.x, min(inside3.y, inside3.z));
     if (inside >= 0. && (best == 0 || inside > deepest)) { deepest = inside; best = i + 1; }
@@ -518,9 +512,14 @@ int glassCar(ivec2 cell, vec4 data, int own) {
   float nearest = 1e9;
   for (int i = 0; i < MAX_CARS; i++) {
     if (moverMax[i].w < .5 || i + 1 == own) continue;
+#ifdef CAR_MASK_BOUNDS
+    if (outsideCar(i, cell)) continue;
+#endif
     vec3 o = (moverToLocal[i] * vec4(origin, 1.)).xyz, d = mat3(moverToLocal[i]) * ray;
     float enter = boxEntry(o, d, moverMin[i].xyz - vec3(carPad.x, 0., carPad.x), moverMax[i].xyz + carPad.x);
-    if (enter >= 0. && enter < distance - .05 && enter < nearest) { nearest = enter; candidate = i + 1; }
+    // Entry is zero when the eye is inside the car. The gap between its
+    // mirror and A-pillar looks enclosed but must still show the road.
+    if (enter > 0. && enter < distance - .05 && enter < nearest) { nearest = enter; candidate = i + 1; }
   }
   if (candidate == 0) return 0;
   bool left = false, right = false, below = false, above = false;
@@ -540,7 +539,7 @@ int glassCar(ivec2 cell, vec4 data, int own) {
 void main() {
   ivec2 cell = artCell();
   int id = directAt(cell);
-  vec4 data = texelFetch(resolvedData, cell, 0);
+  vec4 data = artCarDepthData(cell);
   // Alpha: 1 as it always was, or (carGlassOver) the car whose glazing lies in front of this cell's owner.
   if (id > 0) {
     // Features in the car's own frame: 2 the rear plate, 1 the taillight
@@ -1743,6 +1742,8 @@ void carBloomOutside() {
 export interface Cars {
   /** carMask (after normals), carPaint (after grade), carLines (after lines). */
   readonly stages: { readonly mask: PixelArtStage; readonly paint: PixelArtStage; readonly lines: PixelArtStage };
+  /** The direct HDR layer reads only the mask's ID, kind and feature. */
+  renderLinearMask(frame: PixelArtFrame, singleSample: boolean): void;
   /** Draws car lines and street glints together if the car mask is ready. */
   renderLinesWithGlints(frame: PixelArtFrame): boolean;
   /** Car options plus the linework emitter threshold (lamps are never inked or smoothed). */
@@ -1756,6 +1757,8 @@ export interface Cars {
 }
 
 export interface CarDependencies {
+  /** The private HDR layer can resolve single-sample depth alongside the IDs. */
+  directDepth?: boolean;
   /** Mover slots of the surface stage (boxes and transforms). */
   movers: MoverSlots;
   /** Grade exposure (shared by reference), for lamp thresholds. */
@@ -1777,7 +1780,14 @@ export interface CarDependencies {
 
 export function createCars(shared: PixelArtSharedUniforms, palette: PixelPalette, deps: CarDependencies): Cars {
   const entry = (hex: string) => nearestPaletteIndex(palette, hex);
-  const directTarget = artTarget(THREE.UnsignedByteType, 'SORA pixel-art car ids (direct)');
+  const directTarget = artTarget(THREE.UnsignedByteType, 'SORA pixel-art car ids (direct)', deps.directDepth ? 2 : 1);
+  if (deps.directDepth) {
+    // The enclosure scan reads only one byte per tap. Keep depth separate
+    // and update both on the same tile mesh, even across changes of mode.
+    directTarget.texture.format = THREE.RedFormat;
+    directTarget.textures[1]!.type = THREE.FloatType;
+    directTarget.textures[1]!.format = THREE.RedFormat;
+  }
   const maskTarget = artTarget(THREE.UnsignedByteType, 'SORA pixel-art car mask');
   const paintTarget = artTarget(THREE.HalfFloatType, 'SORA pixel-art car paint');
   const linesTarget = artTarget(THREE.UnsignedByteType, 'SORA pixel-art car lines', 2);
@@ -1791,6 +1801,7 @@ export function createCars(shared: PixelArtSharedUniforms, palette: PixelPalette
   const boxes = {
     moverMin: { value: movers.min }, moverMax: { value: movers.max }, moverToLocal: { value: movers.toLocal },
     carPad: { value: new THREE.Vector2() },
+    carMaskBounds: { value: Array.from({ length: MAX_MOVERS }, () => new THREE.Vector4()) },
   };
   const features = createCarFeatures(movers);
   const maskUniforms = {
@@ -1822,23 +1833,33 @@ export function createCars(shared: PixelArtSharedUniforms, palette: PixelPalette
   };
   const boxCorner = new THREE.Vector3(), boxClip = new THREE.Vector4(), boxViewProjection = new THREE.Matrix4();
   /** Each car's local box on screen, in art cells (allocation-free). */
-  const projectCarBoxes = (frame: PixelArtFrame) => {
+  const projectCarBoxes = (frame: PixelArtFrame, mask = false) => {
     const size = frame.uniforms.artSize.value;
+    // Bound both the glass ray and the direct ID tests, including their
+    // local-space inflation. Never reject a camera-straddling box or an
+    // orthographic ray (it has no common eye at the projection centre).
+    const pad = mask ? Math.max(MASK_PAD, boxes.carPad.value.x) + .02 : 0;
+    const screens = mask ? boxes.carMaskBounds.value : toneUniforms.carScreen.value;
     boxViewProjection.multiplyMatrices(frame.camera.projectionMatrix, frame.camera.matrixWorldInverse);
     for (let i = 0; i < MAX_MOVERS; i++) {
-      const out = toneUniforms.carScreen.value[i]!, object = movers.objects[i];
-      out.set(1, 1, 0, 0);
+      const out = screens[i]!, object = movers.objects[i];
+      if (mask) {
+        out.set(0, 0, size.x, size.y);
+        if (!frame.uniforms.artCameraPerspective.value) continue;
+      } else out.set(1, 1, 0, 0);
       if (!object || movers.max[i]!.w < 0.5) continue;
       const lo = movers.min[i]!, hi = movers.max[i]!;
       let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity, ok = true;
       for (let c = 0; c < 8 && ok; c++) {
-        boxCorner.set(c & 1 ? hi.x : lo.x, c & 2 ? hi.y : lo.y, c & 4 ? hi.z : lo.z).applyMatrix4(object.matrixWorld);
+        boxCorner.set(c & 1 ? hi.x + pad : lo.x - pad, c & 2 ? hi.y + pad : lo.y - pad,
+          c & 4 ? hi.z + pad : lo.z - pad).applyMatrix4(object.matrixWorld);
         boxClip.set(boxCorner.x, boxCorner.y, boxCorner.z, 1).applyMatrix4(boxViewProjection);
         if (boxClip.w <= 0.2) { ok = false; break; }
         const x = (boxClip.x / boxClip.w * 0.5 + 0.5) * size.x, y = (boxClip.y / boxClip.w * 0.5 + 0.5) * size.y;
         x0 = Math.min(x0, x); x1 = Math.max(x1, x); y0 = Math.min(y0, y); y1 = Math.max(y1, y);
       }
-      if (ok && x1 > -4 && x0 < size.x + 4 && y1 > -4 && y0 < size.y + 4) out.set(x0, y0, x1, y1);
+      if (mask && ok) out.set(x0 - 2, y0 - 2, x1 + 2, y1 + 2);
+      else if (ok && x1 > -4 && x0 < size.x + 4 && y1 > -4 && y0 < size.y + 4) out.set(x0, y0, x1, y1);
     }
   };
   const liveryHex: (string | null)[] = new Array(MAX_MOVERS).fill(null);
@@ -2076,8 +2097,13 @@ export function createCars(shared: PixelArtSharedUniforms, palette: PixelPalette
       state.set(depth, 1, 0, 0);
     }
   };
-  const directMaterial = stageMaterial('SORA pixel-art car ids', shared, MASK_DIRECT_FRAGMENT, boxes);
+  const carSingleSample = { value: false };
+  const directMaterial = stageMaterial('SORA pixel-art car ids', shared, MASK_DIRECT_FRAGMENT, { ...boxes, carSingleSample });
   const maskMaterial = stageMaterial('SORA pixel-art car mask', shared, MASK_FRAGMENT, maskUniforms);
+  if (deps.directDepth) {
+    directMaterial.defines.CAR_DEPTH_OUTPUT = 1;
+    directMaterial.defines.CAR_MASK_BOUNDS = maskMaterial.defines.CAR_MASK_BOUNDS = 1;
+  }
   const paintMaterial = stageMaterial('SORA pixel-art car paint', shared, PAINT_FRAGMENT, paintUniforms);
   const toneMaterial = stageMaterial('SORA pixel-art car tone', shared, TONE_FRAGMENT, toneUniforms);
   /*
@@ -2085,8 +2111,14 @@ export function createCars(shared: PixelArtSharedUniforms, palette: PixelPalette
    * car lines' programs only when the option asks for it, so the pixel picture compiles its programs' text unchanged
    * (an inactive branch still moved the pixel picture's pixels once, with the street people's).
    */
-  const smallPlates = (text: string) => text.replace(PLATE_SMALL_ANCHOR, PLATE_SMALL_ANCHOR.split('\n')[0] + '\n' + PLATE_SMALL_GLSL
-    + PLATE_SMALL_ANCHOR.slice(PLATE_SMALL_ANCHOR.indexOf('\n') + 1));
+  // At the distance where the layer resolves the registration in car space,
+  // the held screen rectangle can include the bumper or part of a lamp.
+  // Only the physical plate mask may borrow its ink. Keep the whole rectangle
+  // for distant plates whose projected corners fall between cells.
+  const smallPlates = (text: string) => text
+    .replace('if (onPlate == 1) {', 'if (onPlate == 1 && (feature == 2 || carPlateRect[id - 1].z - carPlateRect[id - 1].x <= 14.)) {')
+    .replace(PLATE_SMALL_ANCHOR, PLATE_SMALL_ANCHOR.split('\n')[0] + '\n' + PLATE_SMALL_GLSL
+      + PLATE_SMALL_ANCHOR.slice(PLATE_SMALL_ANCHOR.indexOf('\n') + 1));
   const linesMaterial = stageMaterial('SORA pixel-art car lines', shared,
     `${LINES_FRAGMENT}
 void main() { drawCarLines(); if (artCarId(artCell()) == 0) carBloomOutside(); }`, linesUniforms);
@@ -2102,6 +2134,23 @@ void main() {
   let glassReach = CAR_DEFAULTS.carGlassReach;
   let paintRan = false;
 
+  function renderMask(frame: PixelArtFrame, linework = true) {
+    // Both paths need the feature boxes and continuous plate tracking.
+    // Only the illustrated lines read the fitted lenses, glass and emblem.
+    features.update(rearPlate, linework);
+    projectPlates(frame);
+    if (linework) projectParts(frame);
+    if (deps.directDepth) projectCarBoxes(frame, true);
+    frame.draw(directMaterial, directTarget);
+    if (carSingleSample.value) {
+      shared.resolvedData.value = directTarget.textures[1]!;
+      shared.artSignedDepth.value = true;
+    }
+    frame.draw(maskMaterial, maskTarget);
+    shared.cars.value = maskTarget.texture;
+    shared.artCarsReady.value = 1;
+  }
+
   const mask: PixelArtStage = {
     name: 'carMask', enabled: true,
     setSize(grid: PixelArtGrid) {
@@ -2110,15 +2159,7 @@ void main() {
       maskUniforms.carReach.value.set(Math.max(4, Math.round(glassReach * scale)), Math.max(2, Math.round(glassReach * 0.5 * scale)));
     },
     beginFrame() { shared.artCarsReady.value = 0; paintRan = false; },
-    render(frame: PixelArtFrame) {
-      features.update(rearPlate);
-      projectPlates(frame);
-      projectParts(frame);
-      frame.draw(directMaterial, directTarget);
-      frame.draw(maskMaterial, maskTarget);
-      shared.cars.value = maskTarget.texture;
-      shared.artCarsReady.value = 1;
-    },
+    render: renderMask,
     dispose() {
       directMaterial.dispose(); maskMaterial.dispose();
       for (const target of [directTarget, maskTarget, paintTarget, linesTarget]) target.dispose();
@@ -2171,6 +2212,15 @@ void main() {
 
   return {
     stages: { mask, paint, lines },
+    renderLinearMask(frame, singleSample) {
+      // Only carPaint and carLines need glass over another car's opaque
+      // cells. Keep the enclosure search on unowned cells for window depth.
+      const over = maskUniforms.carGlassOver;
+      const saved = over.value;
+      over.value = 0;
+      carSingleSample.value = singleSample && !!deps.directDepth;
+      try { renderMask(frame, false); } finally { over.value = saved; carSingleSample.value = false; }
+    },
     renderLinesWithGlints(frame) {
       if (!combinedMaterial || shared.artCarsReady.value < 0.5 || deps.key.lineSkipCars.value <= 0.5) return false;
       renderLines(frame, combinedMaterial);
@@ -2429,7 +2479,7 @@ export function createCarFeatures(movers: MoverSlots) {
     /** Round 21: each slot's lens, rear glass and roof emblem in the car's own frame (null: inactive slot). */
     parts: parts as readonly (CarPartShapes | null)[],
     /** After the mover slots updated this frame (matrixWorld current); `rear`: the rear plate's box alone (carRearPlate). */
-    update(rear = false) {
+    update(rear = false, linework = true) {
       const detail = CAR_DETAIL.value > 0 ? 1 : 0;
       for (let i = 0; i < MAX_MOVERS; i++) {
         const object = movers.objects[i];
@@ -2437,7 +2487,7 @@ export function createCarFeatures(movers: MoverSlots) {
         write(plateMin[i]!, plateMax[i]!, (rear ? entry?.rearPlate : entry?.plate) ?? null);
         write(tailMin[i]!, tailMax[i]!, entry?.tail ?? null);
         write(cabinMin[i]!, cabinMax[i]!, entry?.cabin ?? null);
-        if (entry && object && !entry.parts[detail]) entry.parts[detail] = measureCarParts(object, entry.tail, entry.cabin);
+        if (linework && entry && object && !entry.parts[detail]) entry.parts[detail] = measureCarParts(object, entry.tail, entry.cabin);
         parts[i] = entry?.parts[detail] ?? null;
       }
     },

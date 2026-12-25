@@ -76,11 +76,12 @@ export function songOf(index: number): MusicScore {
 }
 
 /** The song's notes in [from, to), moved to `at`; drums never transpose. */
-export function placePiece(song: MusicScore, piece: Piece): ScoreNote[] {
+export function placePiece(song: MusicScore, piece: Piece, sourceBeats?: number[]): ScoreNote[] {
   const notes: ScoreNote[] = [];
   for (const note of song.notes) {
     if (note.beat < piece.from - 1e-9 || note.beat >= piece.to - 1e-9) continue;
     if (piece.channels && !piece.channels.includes(note.channel)) continue;
+    sourceBeats?.push(note.beat);
     notes.push({ ...note, beat: piece.at + note.beat - piece.from, duration: Math.min(note.duration, piece.to - note.beat),
       pitch: note.pitch + (note.channel === 9 ? 0 : piece.transpose ?? 0), velocity: clampVelocity(note.velocity * (piece.velocity ?? 1)) });
   }
@@ -125,6 +126,20 @@ function finalePieces(index: number): { pieces: Piece[]; end: number; music: num
   const music = at, total = at + beatsFor(song, AHEAD_SECONDS);
   while (at < total) { pieces.push(...finaleCycle(index, at)); at += FINALE_CYCLE; }
   return { pieces, end: at, music };
+}
+
+/** Prepare the last lap's ten minutes of music with the opening grid. Only the
+ * short crossfade and the exact beat of the join depend on the audio clock.
+ * The composer sorts by beat, channel and pitch. Each piece keeps that order
+ * (one transposition per channel), and these sections never overlap. */
+function prepareFinale(index: number) {
+  const song = songOf(index), { pieces, end, music } = finalePieces(index);
+  const sections = pieces.map(piece => {
+    const original: number[] = [];
+    const notes = placePiece(song, piece, original);
+    return { piece, original, notes };
+  });
+  return { sections, end, music };
 }
 
 /** Tonic and quality of a library song. */
@@ -255,7 +270,10 @@ export interface RaceMusicView {
   race: RaceState; player: number; lapMm: () => number; laps: number;
 }
 type Phase = 'waiting' | 'racing' | 'finale' | 'coda';
-interface RaceRecord { track: number; phase: Phase; edit: DerivedScore; playing: DerivedScore | null; start: number; landing: RaceLanding | null; }
+interface RaceRecord {
+  track: number; phase: Phase; edit?: DerivedScore; finale?: ReturnType<typeof prepareFinale>;
+  playing: DerivedScore | null; start: number; landing: RaceLanding | null;
+}
 
 export class RaceMusic {
   #audio: GameAudio;
@@ -283,11 +301,12 @@ export class RaceMusic {
   /** The course song for a new local race; it begins when the countdown does. */
   startRace(trackId: number, chapterId: number | null): void {
     const track = chapterId === SHOWDOWN_CHAPTER && SHOWDOWN_TRACK >= 0 ? SHOWDOWN_TRACK : trackId;
-    this.#race = { track, phase: 'waiting', edit: raceEdit(track), playing: null, start: 0, landing: null };
+    this.#race = { track, phase: 'waiting', playing: null, start: 0, landing: null };
     this.#radio = null; this.#codaEnds = null; this.#heldCue = null;
     this.#note('race', MUSIC_LIBRARY[track]!.file);
     // Without a running clock nothing can be timed to GO: play the course song as before.
     if (!this.#audio.context) { this.#audio.setTrack(track); this.#race.phase = 'racing'; }
+    else { this.#race.edit = raceEdit(track); this.#race.finale = prepareFinale(track); }
   }
   /** A story scene's music cue. Straight after a race the scene opens under the race song's ending (its own last
    * eight bars and the placing's landing): the cue waits for the coda's last note, and the latest one asked for
@@ -370,10 +389,11 @@ export class RaceMusic {
     if (race.phase === 'waiting') {
       if (host.view !== 'race' || host.preparing) return;
       // The band's first full bar on GO: the intro's last bars play under the countdown.
-      const song = race.edit.score, seconds = host.replay ? 0 : Math.max(0, host.countdown);
+      const edit = race.edit!, song = edit.score, seconds = host.replay ? 0 : Math.max(0, host.countdown);
       const p = Math.max(0, FORM.verse - Math.max(0, seconds - SCORE_LEAD_SECONDS) * song.bpm / 60);
       this.#audio.setTrack(race.track);
-      this.#select(race, raceEntry(race.track, race.edit, p));
+      this.#select(race, raceEntry(race.track, edit, p));
+      race.edit = undefined;
       race.phase = 'racing'; this.#note('go', p.toFixed(2));
       return;
     }
@@ -404,16 +424,26 @@ export class RaceMusic {
     return place === 1 ? 'win' : place === 2 ? 'podium-2' : place === 3 ? 'podium-3' : 'finish';
   }
   #finale(race: RaceRecord): void {
-    const lift = MUSIC_LIBRARY[race.track]!.lift ?? 0, { pieces, end, music } = finalePieces(race.track);
+    const lift = MUSIC_LIBRARY[race.track]!.lift ?? 0, { sections, end, music } = race.finale!;
     const switched = this.#switch(race, x => {
       const playing = race.playing!, b = nextBoundary(playing, x, PHRASE, 2);
       if (b - x > WRAP_GUARD || b > playing.score.beats) return null;
-      return { derived: continuation(race.track, playing, x, b, pieces, [], end, [{ from: 0, shift: lift }], music), b };
+      const derived = continuation(race.track, playing, x, b, [], [], end, [{ from: 0, shift: lift }], music);
+      // Each race owns these notes. Recompute from the original beats, using
+      // placePiece's arithmetic even if #switch retries after a clock advance.
+      for (const { piece, original, notes } of sections) {
+        const at = piece.at + (b - x);
+        for (let i = 0; i < notes.length; i++) notes[i]!.beat = at + original[i]! - piece.from;
+        derived.score.notes.push(...notes);
+      }
+      return { derived, b };
     });
     if (!switched) return;
+    race.finale = undefined;
     race.phase = 'finale'; this.#note('finale', `${switched.x.toFixed(2)}->${switched.b.toFixed(2)}`);
   }
   #coda(race: RaceRecord, landing: RaceLanding): void {
+    race.finale = undefined;
     const landed = landingNotes(race.track, landing, landing === 'wreck' ? BAR + SECTION : SECTION);
     const switched = this.#switch(race, x => {
       const playing = race.playing!;

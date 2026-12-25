@@ -156,8 +156,7 @@ try {
     assert.equal(frame.followedAmbientOpacity, 1, `${mode}/${camera} keeps the physical player's ambient field, including the hidden bumper body`);
     assert.ok(frame.colors > 16 && frame.drawCalls > 2 && frame.triangles > 1000, `${mode}/${camera} renders actual 3D detail`);
     assert.deepEqual(frame.canvas, frame.webglCanvas, 'WebGL output follows the shared display resolution');
-    // Pixel finish is on by default, so the default route draws the pixel-art renderer (docs/pixel-art-renderer.md).
-    assert.equal(frame.renderStyle, 'pixel-art', `${mode}/${camera} default Pixel finish uses the pixel-art renderer`);
+    assert.equal(frame.renderStyle, 'real', `${mode}/${camera} starts in the detailed illustrated world`);
     assert.ok(frame.labels.includes('KM/H'), `${mode}/${camera} retains HUD`);
     if (mode === 'arcade') assert.ok(frame.labels.includes('2'), 'countdown survives all arcade cameras');
     // Preserve the rendered canvas exactly; a DOM intro panel must not obscure
@@ -179,7 +178,9 @@ try {
     f.draw('street', 'chase');
     const before = ctx.getImageData(0, 0, canvas.width, canvas.height).data.slice();
     const beforeReady = canvas.dataset.localReflectionReady;
-    for (let i = 0; i < 7; i++) f.draw('street', 'chase');
+    // Real captures alternate frames. A completed sky rebuild or the end of its crossfade restarts
+    // a partial capture, so wait for publication with a bound that includes those two transitions.
+    for (let i = 0; i < 48 && canvas.dataset.localReflectionReady !== 'true'; i++) f.draw('street', 'chase');
     const after = ctx.getImageData(0, 0, canvas.width, canvas.height).data;
     let changedPixels = 0, totalDifference = 0;
     for (let i = 0; i < after.length; i += 4) {

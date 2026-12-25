@@ -10,8 +10,9 @@
     "gitSource": "624478f226c3d67469c06c81794a77280b829d8a:src/game/music-cues.ts"
   },
   "reviewedCurrentSources": {
-    "src/game/audio.ts": "2af35017dc0f82f16ce8d8c86a8ed75161bff542d897e3d20fa2208d5d66dbfc",
+    "src/game/audio.ts": "982cb32b2e4ff5a8ac582ca81df723d9d1fa3d94d960f4f404ded50356f3953b",
     "src/game/music-cues.ts": "a23fb6694d989a85d615c0495ddd16ac449ca560dc03117467772599135e06d1",
+    "src/game/music-synth.ts": "a432ee4876773c13557daaf6f91408d962daae5829a8b9d164d34d5556d3019e",
     "src/game/story-place-themes.ts": "065159cd71bf3dd904d42f2cabaa608540137394461831f3fbdd50511378dbc9"
   },
   "reviewedChanges": [
@@ -25,6 +26,12 @@
     "The SR-031 catalog and its Node manifest builder read the Yokohama theme from the shared score definition. The explicit .ts import resolves to the same music-score module and the revised module comment describes its release.",
     "The revised harbor scenes change cue timing and let Aki turn the radio down during dialogue. These levels apply through setCutsceneCue. The exporter calls setTrack, which selects the full mix. A bundle check confirmed that the renderer imports only types from music-cues.ts. All 25 complete Web Audio schedules matched the October 28 renderer, including note counts, operations and generated buffers.",
     "December 2026 (OST lead): story-place-themes.ts adds two arranged themes (In Her Own Hand at cue 106, Request Line, 1:00 A.M. at 107) built by the new music-arranger.ts over composeSong, and the written retry cue Take a Breath at 108; storySong now returns name/japanese/file/bpm. music-cues.ts moves Rei's five own beats to cue 106, the retry phase to cue 108, imports those two constants from story-place-themes.ts and adds menuMusicCue for the story menu. The renderer's import graph is unchanged (audio.ts imports storyScore/storySong and only types from music-cues.ts). Released indices 0-24 still resolve through MUSIC_LIBRARY and makeScore; the soundtrack exporter still calls setTrack. The 25 complete Web Audio schedules are compared against the October 28 renderer by the parity test.",
-    "December 2026 OST, with STORY's chapter 12 aftermath: the 'Press record' cue moves from line 9 to line 10, where Aki presses record in STORY's revised lines (claude/dec05-story); track, mood and entrance unchanged, and the cue now holds through STORY's new final line 11."
-  ]
+    "December 2026 OST, with STORY's chapter 12 aftermath: the 'Press record' cue moves from line 9 to line 10, where Aki presses record in STORY's revised lines (claude/dec05-story); track, mood and entrance unchanged, and the cue now holds through STORY's new final line 11.",
+    "The live synthesizer reuses disconnected gain, pan and drive controls after their notes end. Only an AudioContext creates this pool. Offline rendering keeps the original node creation, scheduling and routing. The original music-synth.ts is preserved byte for byte alongside the historical audio renderer. Both historical fixtures are checked against the release manifest before comparing all 25 complete score schedules.",
+    "Live lowpass filters become available for reuse after disconnection, clearing their automation and settling on a muted bus for at least 100 ms of audio time. Formant filters and one-shot sources stay private to each note. Offline voices still use fresh nodes."
+  ],
+  "historicalSynth": {
+    "file": "tests/fixtures/soundtrack-export-2026-10-28/music-synth.ts.txt",
+    "sha256": "cc19adeaeaef2f02ee9945ec332e05b58b6778ae81f56e081953ccc76485405e"
+  }
 }

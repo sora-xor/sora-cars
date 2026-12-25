@@ -1,10 +1,9 @@
 import { spawn } from 'node:child_process';
-import { createHash } from 'node:crypto';
-import { createReadStream } from 'node:fs';
 import { access, readFile, readdir, mkdir, mkdtemp, rename, rm, stat, writeFile } from 'node:fs/promises';
 import { isAbsolute, resolve, join, dirname, basename, relative, sep } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { blake3 } from '@noble/hashes/blake3';
+import { digestFile, mapParallel } from './lib/release-files.mjs';
 
 export function selectNativePacker(env) {
   const standalone = env.SORA_CARS_SORAFS_CLI, toolkit = env.SORA_CARS_IROHA_BIN;
@@ -26,23 +25,19 @@ export function selectNativeRetentionEpoch(env) {
   }
   return validateRetentionEpoch(Number(value));
 }
-async function digestFile(path, algorithm = 'sha256') {
-  const hash = algorithm === 'blake3' ? blake3.create() : createHash('sha256');
-  for await (const bytes of createReadStream(path)) hash.update(bytes);
-  return Buffer.from(hash.digest()).toString('hex');
-}
-async function inventory(directory, prefix = '') {
+async function listFiles(directory, prefix = '') {
   const files = [];
   const entries = (await readdir(directory, { withFileTypes: true })).sort((a, b) => a.name < b.name ? -1 : a.name > b.name ? 1 : 0);
   for (const entry of entries) {
     if (entry.isSymbolicLink()) throw new Error('SoraFS release input must contain regular files, not symlinks.');
     const path = `${prefix}${entry.name}`, absolute = join(directory, entry.name);
-    if (entry.isDirectory()) files.push(...await inventory(absolute, `${path}/`));
-    else if (entry.isFile()) files.push({ path, bytes: (await stat(absolute)).size, sha256: await digestFile(absolute) });
+    if (entry.isDirectory()) files.push(...await listFiles(absolute, `${path}/`));
+    else if (entry.isFile()) files.push({ path, bytes: (await stat(absolute)).size });
     else throw new Error('Unsupported static release input.');
   }
   return files;
 }
+const inventory = async root => mapParallel(await listFiles(root), async file => ({ ...file, sha256: await digestFile(join(root, file.path)) }));
 /** Keep native work bounded while allowing complete multi-gigabyte media releases. */
 export function nativePackTimeoutMs(payloadBytes) {
   if (!Number.isSafeInteger(payloadBytes) || payloadBytes < 0) throw new RangeError('Payload size must be a non-negative safe integer.');
@@ -121,7 +116,9 @@ export async function packSoraFs({ binary, mode, retentionEpoch, root = resolve(
   await access(binary); await access(join(root, 'index.html'));
   try { await access(out); throw new Error('Package output already exists. Select a new SORA_CARS_SORAFS_OUTPUT directory to preserve existing evidence.'); }
   catch (error) { if (error.code !== 'ENOENT') throw error; }
-  const files = await inventory(root), binarySha256 = await digestFile(binary);
+  // Wall time of each stage, kept in the receipt so a slow package shows where it went.
+  const stageMs = {}, timed = async (stage, work) => { const start = performance.now(); try { return await work(); } finally { stageMs[stage] = Math.round(performance.now() - start); } };
+  const [files, binarySha256] = await timed('inventory', () => Promise.all([inventory(root), digestFile(binary)]));
   const sourcePayloadBytes = files.reduce((sum, file) => sum + file.bytes, 0);
   const nativeTimeoutMs = nativePackTimeoutMs(sourcePayloadBytes);
   await mkdir(dirname(out), { recursive: true });
@@ -136,22 +133,26 @@ export async function packSoraFs({ binary, mode, retentionEpoch, root = resolve(
   ];
   try {
     for (const [index, args] of commands.entries()) {
-      const result = await run(binary, args, root, nativeTimeoutMs);
+      const result = await timed(`native_${index}`, () => run(binary, args, root, nativeTimeoutMs));
       await writeFile(path(`native-${index}.stdout.log`), result.stdout);
       await writeFile(path(`native-${index}.stderr.log`), result.stderr);
     }
-    let native = null;
-    if (mode === 'iroha-toolkit') native = await validateToolkitReport(staging, retentionEpoch);
-    else {
+    const validateNative = async () => {
+      if (mode === 'iroha-toolkit') return validateToolkitReport(staging, retentionEpoch);
       for (const name of ['sora-cars.car', 'sora-cars.plan.json', 'sora-cars.manifest.to', 'sora-cars.payload.bin', 'sora-cars.files.json', 'sora-cars.storage.json']) {
         if ((await stat(path(name))).size === 0) throw new Error(`Native packer emitted empty ${name}.`);
       }
       await validateStandaloneManifestPolicy(staging, retentionEpoch);
-    }
-    if (JSON.stringify(await inventory(root)) !== JSON.stringify(files)) throw new Error('Static build changed during native packing. Rebuild and repack before publication.');
-    if (await digestFile(binary) !== binarySha256) throw new Error('Native packer binary changed during packaging.');
+      return null;
+    };
+    // The native work is over, so these three checks only read and can share the time.
+    const [native] = await mapParallel([
+      () => timed('native_report_check', validateNative),
+      () => timed('unchanged_input_check', async () => { if (JSON.stringify(await inventory(root)) !== JSON.stringify(files)) throw new Error('Static build changed during native packing. Rebuild and repack before publication.'); }),
+      async () => { if (await digestFile(binary) !== binarySha256) throw new Error('Native packer binary changed during packaging.'); },
+    ], check => check(), 3);
     await writeFile(path('files.json'), JSON.stringify({ version: 1, kind: 'sora-cars-static-inventory', published: false, files }, null, 2));
-    const receipt = { version: 1, kind: 'sora-cars-local-native-pack', mode, binary, binary_sha256: binarySha256, source_commit_authenticated: false, source_payload_bytes: sourcePayloadBytes, native_timeout_ms: nativeTimeoutMs, requested_replicas: 3, retention_epoch: retentionEpoch, commands, native, published: false, provider_availability_verified: false, provider_payload_prepared: mode === 'standalone' };
+    const receipt = { version: 1, kind: 'sora-cars-local-native-pack', mode, binary, binary_sha256: binarySha256, source_commit_authenticated: false, source_payload_bytes: sourcePayloadBytes, native_timeout_ms: nativeTimeoutMs, stage_ms: stageMs, requested_replicas: 3, retention_epoch: retentionEpoch, commands, native, published: false, provider_availability_verified: false, provider_payload_prepared: mode === 'standalone' };
     await writeFile(path('local-pack.json'), JSON.stringify(receipt, null, 2));
     validateRetentionEpoch(retentionEpoch);
     await rename(staging, out);
@@ -162,5 +163,6 @@ export async function packSoraFs({ binary, mode, retentionEpoch, root = resolve(
 if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1])).href) {
   const out = resolve(process.env.SORA_CARS_SORAFS_OUTPUT || 'output/sorafs');
   const result = await packSoraFs({ ...selectNativePacker(process.env), retentionEpoch: selectNativeRetentionEpoch(process.env), out });
+  console.log(`Stage times: ${Object.entries(result.stage_ms).map(([stage, ms]) => `${stage} ${(ms / 1000).toFixed(1)}s`).join(', ')}.`);
   console.log(`Native ${result.mode} CAR and Norito manifest prepared in ${out}. No upload, publication or provider availability is claimed.${result.provider_payload_prepared ? ' Separate provider payload included.' : ' Provider ingestion payload remains a separate native step.'}`);
 }

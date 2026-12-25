@@ -5,7 +5,7 @@ import * as THREE from 'three';
 import { setPicture, type Picture } from '../src/game/three/graphics';
 import { buildLot, realPaint, realShojiMood, type CityFixture } from '../src/game/three/period-city/buildings';
 import { CityMeshBuilder, REAL_CLOTH_PATTERN, REAL_FLUSH_PANE, REAL_HOUSE_MOOD, REAL_SHOJI_PANE, WINDOW_KIND, type CityMaterialKey } from '../src/game/three/period-city/geometry';
-import { createPeriodCityLayout, TOKYO_1986_STREET, type PeriodLot, type PeriodStreetPlan } from '../src/game/three/period-city/layout';
+import { createPeriodCityLayout, tokyoDistrictAt, TOKYO_1986_LANDMARKS, TOKYO_1986_STREET, type PeriodLot, type PeriodStreetPlan } from '../src/game/three/period-city/layout';
 import { REAL_CROWD_SHARE, realCrowdShare, thinCrowd } from '../src/game/three/period-city/people';
 import { shopTileIndex, shopTilePrint } from '../src/game/three/period-city/shop-tiles';
 import { realCityTowers } from '../src/game/three/period-city/skyline';
@@ -14,6 +14,7 @@ import { realGroundUniforms } from '../src/game/three/real/road-glsl';
 import { ladderRow } from '../src/game/three/period-city/street-sprites';
 import { REAL_PINK_SIGN, realCity, realGlassShader, realNeonOn, realNeonShader, realShopShader, realSignShader, realSkyline, realWallShader, type CityUniformSet, type RealShader } from '../src/game/three/real/city';
 import { realLight } from '../src/game/three/real/light-state';
+import { realFrame } from '../src/game/three/real/frame';
 import { RC_ROOM_GLSL } from '../src/game/three/real/city-glsl';
 import { configureReal, realOptionDefaults } from '../src/game/three/real/options';
 
@@ -256,6 +257,46 @@ const glassUniforms = (): CityUniformSet => ({
 const physical = (): RealShader => ({ uniforms: {}, vertexShader: THREE.ShaderLib.physical.vertexShader, fragmentShader: THREE.ShaderLib.physical.fragmentShader });
 const vec4 = (shader: RealShader, name: string) => (shader.uniforms[name] as { value: THREE.Vector4 }).value.toArray();
 
+test('shop and upper panes share live plate glass and protect frames, shutters and paper', () => {
+  const shop = physical(), upper = physical();
+  realShopShader(shop, glassUniforms(), null, { value: 0 });
+  realGlassShader(upper, glassUniforms(), { texture: null, ready: { value: 0 } });
+  assert.match(shop.fragmentShader, /rsGlass = .*1\. - rsFlat.*1\. - rsFrame.*1\. - rsWall/);
+  assert.match(upper.fragmentShader, /paneShare = .*1\. - rcShoji.*1\. - rcReveal/);
+  const previous = realCity.plateGlass;
+  try {
+    for (const strength of [0, .45, 1]) {
+      configureReal('city', { plateGlass: strength });
+      for (const shader of [shop, upper]) {
+        assert.equal(vec4(shader, 'rcOpt10')[3], strength);
+        assert.match(shader.fragmentShader, /RcPlate rcPlate\(/);
+        assert.match(shader.fragmentShader, /roughnessFactor = mix\(roughnessFactor, (rsPlate|sheet)\.rough/);
+      }
+    }
+  } finally { configureReal('city', { plateGlass: previous }); }
+});
+
+test('shared city materials follow Tokyo’s office lighting and clear it on each route change', () => {
+  const glass = physical(), wall = physical();
+  realGlassShader(glass, glassUniforms(), { texture: null, ready: { value: 0 } });
+  realWallShader(wall, glassUniforms(), null);
+  const previous = realFrame.route, exposure = realLight.exposure;
+  try {
+    for (const route of ['tokyo-1986', 'nara-1986', 'tokyo-1986', undefined]) {
+      realFrame.route = route;
+      realLight.exposure = route ? 1.8 : 1;
+      for (const shader of [wall, glass]) {
+        const [,, light, active] = vec4(shader, 'rcOpt13');
+        assert.equal(light, realLight.exposure);
+        assert.equal(active, route === 'tokyo-1986' ? 1 : 0);
+      }
+    }
+  } finally {
+    realFrame.route = previous;
+    realLight.exposure = exposure;
+  }
+});
+
 test('a shop\'s light fixture carries its trade\'s light colour (hue) for the street\'s spots; the colour keeps the light\'s strength', () => {
   const lots = layout(true).lots.filter(lot => lot.row === 1 && lot.p > 300 && lot.p < 1000);
   const fixtures: CityFixture[] = [];
@@ -432,6 +473,7 @@ test('the dusk towns glow: timber washed warm by the eaves\' lamps, every shop o
   const wall = physical();
   realWallShader(wall, glassUniforms(), null);
   assert.ok(wall.fragmentShader.includes('totalEmissiveRadiance += sqrt(diffuseColor.rgb * .1) * vec3(1., .58, .3) * (rcOpt12.x * rcWood * rcBand * cityGroundLights'));
+  assert.ok(wall.fragmentShader.includes('if (rcPhoto < .5) totalEmissiveRadiance += sqrt(') && 'rcPhoto' in wall.uniforms, 'only the photographed courses take the weathered wash');
   assert.ok(wall.fragmentShader.includes('bool rcCloth = vRcPattern - rcPat < -.12;') && wall.fragmentShader.includes('if (rcCloth && rcOpt12.x > 0.) {'), 'a noren glows');
   const shop = physical();
   realShopShader(shop, glassUniforms(), null, { value: 0 });
@@ -577,17 +619,25 @@ test('the real picture clutters the shop fronts (bicycles, mopeds, cases, plants
   assert.ok(more >= lots.length * .6, `${more} of ${lots.length} fronts cluttered`);
 });
 
-test('Tokyo\'s dawn frontage: the real picture builds shop-houses and tenant buildings on a set-back stretch\'s open ground; every other lot as before', () => {
-  const street: PeriodStreetPlan = { footbridges: [], guides: [], realFrontage: [{ from: 300, to: 420, side: -1 }] };
-  const make = (real: boolean) => createPeriodCityLayout(course, { groundHeightAt: () => 0, districtAt: p => p > 280 && p < 440 ? 'park' : 'kanda', street, real });
+test('Hayabusachō keeps both forecourts open in every picture and leaves the opposite frontage alone', () => {
+  const poses = [1800, 2400].map(p => ({ p, x: 0, y: 0, z: p, heading: 0, width: 12 }));
+  const landmarks = TOKYO_1986_LANDMARKS.filter(l => l.kind === 'national-theatre' || l.kind === 'supreme-court');
+  assert.deepEqual(landmarks.map(l => [l.p, l.side, l.clearance]), [[2045, -1, 40], [2160, -1, 40]]);
+  const make = (real: boolean, planned = true) => createPeriodCityLayout({ poses, length: 2400, circuit: false }, {
+    districtAt: (p, side) => side === 1 ? 'kanda' : tokyoDistrictAt(3, p, side),
+    groundHeightAt: () => 0, street: planned ? TOKYO_1986_STREET : undefined, landmarks, real,
+  });
   const pixel = make(false), real = make(true);
-  const added = real.lots.filter(lot => !pixel.lots.some(other => other.id === lot.id));
-  assert.ok(added.length >= 8, `${added.length} lots on the stretch`);
-  assert.ok(added.every(lot => lot.row === 1 && lot.side === -1 && lot.p >= 300 && lot.p < 420 && ['shophouse', 'zakkyo'].includes(lot.typology) && lot.district === 'town'));
-  assert.deepEqual(real.lots.filter(lot => !added.includes(lot)).map(key), pixel.lots.map(key), 'the other lots as they stood');
-  assert.deepEqual(pixel.lots.map(key), createPeriodCityLayout(course, { groundHeightAt: () => 0, districtAt: p => p > 280 && p < 440 ? 'park' : 'kanda', street: { footbridges: [], guides: [] } }).lots.map(key), 'the other pictures never read it');
-  const plan = TOKYO_1986_STREET.realFrontage ?? [];
-  assert.ok(plan.some(run => run.side === -1 && run.from <= 2045 && run.to >= 2160), 'in front of the National Theatre and the Supreme Court');
+  for (const layout of [pixel, real]) {
+    assert.ok(layout.open.some(run => run.side === -1 && run.district === 'park' && run.start < 2045 && run.end > 2160));
+    const outer = layout.lots.filter(l => l.side === -1);
+    assert.ok(outer.some(l => l.p < 1990) && outer.some(l => l.p > 2215), 'buildings flank the gardens');
+    assert.ok(outer.every(l => l.p + l.width / 2 <= 1990 || l.p - l.width / 2 >= 2215), 'no shops or offices spill onto the lawns');
+  }
+  assert.deepEqual(pixel.lots.map(key), make(false, false).lots.map(key), 'the real plan leaves the other pictures unchanged');
+  const front = (l: typeof real) => l.lots.filter(lot => lot.side === 1 && lot.row === 1).map(key);
+  assert.ok(front(real).length > 30);
+  assert.deepEqual(front(real), front(pixel), 'the opposite street keeps its own shops');
 });
 
 test('at dusk the paper screens glow amber over the dusk frame\'s exposure, house by house (dark, lit, a figure), and more rooms are lit before the sky is dark', () => {
@@ -758,4 +808,22 @@ test('a magenta lightbox recolours its print (the hotel sign); every other sign 
   const fs = shader.fragmentShader;
   assert.ok(fs.includes(`bool pink = vColor.b > .99 && vColor.r < .01 && abs(vColor.g - ${REAL_PINK_SIGN[1]}) < .02;`));
   assert.ok(fs.includes('vec3 acrylic = mix(vec3(.82, .05, .36), vec3(1., .86, .94), ink);'));
+});
+
+test('end windows have frames in narrow alleys and projecting fittings only where they clear the neighbour', () => {
+  let frames = 0, hoods = 0, condensers = 0;
+  for (const lot of streetLots('mansion', 10, { depth: 12 })) {
+    const fittings = (gap: number) => {
+      const points = kitBuild({ ...lot, realFlankGap: [gap, gap] }).points;
+      return points.filter(([key, , y, z]) => key === 'metal' && y > 3 && y < 15 && z > 1)
+        .map(([, x]) => lot.side * x - lot.width / 2).filter(depth => depth > .04);
+    };
+    assert.equal(fittings(0).length, 0);
+    const narrow = fittings(.2), open = fittings(.5);
+    assert.ok(narrow.every(d => d < .2) && open.every(d => d < .5));
+    frames += narrow.filter(d => Math.abs(d - .055) < 1e-4).length;
+    hoods += open.filter(d => Math.abs(d - .28) < 1e-4).length;
+    condensers += open.filter(d => Math.abs(d - .33) < 1e-4).length;
+  }
+  assert.ok(frames && hoods && condensers, `frames ${frames}, hoods ${hoods}, condensers ${condensers}`);
 });

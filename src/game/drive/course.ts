@@ -1,4 +1,6 @@
 import { arcadePlan, arcadeRoadHeight, type ArcadeRoadRevision } from '../arcade-geography';
+import { CURRENT_STREET_REVISION, periodStreetTrack, type StreetDriveRevision } from '../street/period-road';
+import { arcadeHalfWidth } from '../road-sections';
 import { TRACKS } from '../rules';
 import type { CompiledStreetTrack } from '../street/track';
 import { TAU, clamp } from './dmath';
@@ -13,6 +15,9 @@ import { TAU, clamp } from './dmath';
 export interface DriveCourse {
   readonly id: string;
   readonly roadRevision?: ArcadeRoadRevision;
+  /** Earlier recordings retain the road widths they were driven on. */
+  readonly periodWidths?: true;
+  readonly streetRevision?: StreetDriveRevision;
   readonly topology: 'circuit' | 'sprint';
   /** Street circuits loop back on themselves, so cars a lap apart can touch.
    * Arcade courses are drawn unrolled: each lap is a new stretch of road. */
@@ -51,17 +56,20 @@ export const ARCADE_REAL_MAX_TICKS = 9000;
 /** An Arcade course for the driving model: one stretch of its real road from 100 m before the start line to the end of
  * the run-off beyond the finish, with the road's own plan and heights every 5 m (arcade-geography.ts). Its three laps
  * are distances along it. The 3D world draws the course the race runs on. */
-export function arcadeDriveCourse(trackId: number, roadRevision?: ArcadeRoadRevision): DriveCourse {
+export function arcadeDriveCourse(trackId: number, roadRevision?: ArcadeRoadRevision, periodWidths?: true): DriveCourse {
   const track = TRACKS[trackId], plan = arcadePlan(trackId, roadRevision);
-  if (!track || !plan || (roadRevision && trackId !== 1)) throw new RangeError('Unknown arcade track or road revision');
+  if (!track || !plan || (roadRevision && trackId !== 1) || (periodWidths && trackId === 1 && !roadRevision)) throw new RangeError('Unknown arcade track or road revision');
   const count = plan.headings.length, stations = Float64Array.from({ length: count }, (_, i) => plan.first + i * plan.step);
-  return Object.freeze({ id: `arcade-${trackId}`, roadRevision, topology: 'sprint', wraps: false, lapLength: plan.length / 3, laps: 3, finish: plan.length,
-    maxTicks: ARCADE_REAL_MAX_TICKS, stations, heading: plan.headings, halfWidth: new Float64Array(count).fill(6),
+  const halfWidth = periodWidths ? Float64Array.from(stations, s => arcadeHalfWidth(trackId, s)) : new Float64Array(count).fill(6);
+  return Object.freeze({ id: `arcade-${trackId}`, roadRevision, periodWidths, topology: 'sprint', wraps: false, lapLength: plan.length / 3, laps: 3, finish: plan.length,
+    maxTicks: ARCADE_REAL_MAX_TICKS, stations, heading: plan.headings, halfWidth,
     elevation: Float64Array.from(stations, s => arcadeRoadHeight(trackId, s, roadRevision)), winding: plan.headings[count - 1]! - plan.headings[0]!,
     railOffset: RAIL_OFFSET });
 }
 
-export function streetDriveCourse(track: CompiledStreetTrack): DriveCourse {
+export function streetDriveCourse(track: CompiledStreetTrack, streetRevision: StreetDriveRevision = CURRENT_STREET_REVISION): DriveCourse {
+  const periodWidths = streetRevision >= 3;
+  if (periodWidths) track = periodStreetTrack(track);
   const count = track.samples.length;
   const stations = new Float64Array(count), heading = new Float64Array(count);
   const halfWidth = new Float64Array(count), elevation = new Float64Array(count);
@@ -72,7 +80,7 @@ export function streetDriveCourse(track: CompiledStreetTrack): DriveCourse {
     elevation[i] = sample.elevationMm / 1000;
   });
   const lap = track.lengthMm / 1000;
-  return Object.freeze({ id: track.id, topology: track.topology, wraps: track.topology === 'circuit', lapLength: lap,
+  return Object.freeze({ id: track.id, streetRevision, periodWidths: periodWidths || undefined, topology: track.topology, wraps: track.topology === 'circuit', lapLength: lap,
     // A third more time than the native draft allows: the driving model brakes and accelerates like a car,
     // so a mountain pass takes longer than its song.
     laps: track.laps, finish: lap * track.laps, maxTicks: Math.round(track.maxTicks * 4 / 3), stations, heading, halfWidth, elevation,

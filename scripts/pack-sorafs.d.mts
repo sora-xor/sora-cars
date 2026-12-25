@@ -9,6 +9,7 @@ export interface LocalPackReceipt {
   source_commit_authenticated: false;
   source_payload_bytes: number;
   native_timeout_ms: number;
+  stage_ms: Record<string, number>;
   requested_replicas: 3;
   retention_epoch: number;
   commands: string[][];

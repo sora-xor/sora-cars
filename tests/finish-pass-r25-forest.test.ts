@@ -173,7 +173,9 @@ test('round twenty-five forest: the world plants it on its wooded stretches and 
   assert.ok(world.includes('this.scene.add(this.forestMass.group);'));
   assert.ok(world.includes("wooded: (p, side) => wooded(p, side) === 'forest', lamps: this.giLampHeads,"));
   // Every other leg of the road kept as far off as the tree's own (FOREST_MIN_BEYOND), the city's lots by the trunk's radius.
-  assert.ok(world.includes('clear: (x, z, radius, p, road) => slope.clearOfOtherLegs(x, z, p, road) && this.periodCity.plantingClear(x, z, radius),'));
+  // Keep both the stops and Nara’s Kasuga clearing clear of the forest.
+  assert.ok(world.includes("clear: (x, z, radius, p, road) => stopPlantingClear(stops, x, z, radius)\n        && !(realMomiji && route === 'nara-1986' && kasugaGlade(x, z))"));
+  assert.ok(world.includes('&& slope.clearOfOtherLegs(x, z, p, road) && this.periodCity.plantingClear(x, z, radius),'));
   assert.ok(world.includes('this.sceneryCell = cell;\n    this.forestMass.place(progress);'));
   // Not on the city routes (their own lead's streets), Nikkō's cherry avenue (style 2) or a course without the period city.
   // Round 26: in the real picture only, the old capitals' momiji hills too (Nara), past their own maple rows (no verge

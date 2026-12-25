@@ -1,3 +1,4 @@
+import { fixturePqKey, fixturePqSeed } from '../helpers/peer-pq';
 import test, { mock } from 'node:test';
 import assert from 'node:assert/strict';
 import { ed25519 } from '@noble/curves/ed25519';
@@ -26,8 +27,8 @@ function fixture(count: number) {
   const keys = Array.from({ length: count }, (_, slot) => new Uint8Array(32).fill(slot + 1));
   const scope: RaceScope = { networkId: NetworkId.fromBytes(new Uint8Array(32).fill(3)).toString(),
     raceId: hash(1), profileId: RACE_PROFILE_ID, activeScope: { manifest: commitment(5), admission: commitment(7) }, track: { kind: 'neon_tokyo', value: null }, epoch: 0,
-    participants: keys.map((key, slot) => ({ slot, account: `frontier-cache-fixture-${slot}`, inputKeyHex: hex(ed25519.getPublicKey(key)) })) };
-  const sessions = keys.map((key, slot) => new RacePeerSession(scope, slot, key));
+    participants: keys.map((key, slot) => ({ slot, account: `frontier-cache-fixture-${slot}`, pqKeyHex: fixturePqKey(slot), inputKeyHex: hex(ed25519.getPublicKey(key)) })) };
+  const sessions = keys.map((key, slot) => new RacePeerSession(scope, slot, key, fixturePqSeed(slot)));
   const pending: { target: number; message: PeerMessage }[] = [];
   const sent: { sender: number; message: PeerMessage }[] = [];
   const inputs = Array<number>(count).fill(0), maxDepth = Array<number>(count).fill(0), depth = Array<number>(count).fill(0);

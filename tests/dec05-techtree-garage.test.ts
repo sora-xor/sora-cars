@@ -52,8 +52,8 @@ test('a project lists every part still to buy, in an order the tree allows, chea
     steps.forEach((id, index) => assert.ok(purchasable(steps.slice(0, index)).some(node => node.id === id), `${target.id}: ${id} can be bought in order`));
     assert.equal(new Set(steps).size, steps.length, `${target.id}: no part twice`);
   }
-  // From an empty garage the mechanical LSD is a ¥169,900 project behind its ¥95,000 sticker (one ¥34k setup option).
-  assert.equal(buildValue(projectParts(newGarage(), 'chassis-lsd').map(node => node.id)), 169900);
+  // From an empty garage the mechanical LSD is a ¥158,900 project behind its ¥84,000 sticker (one ¥34k setup option).
+  assert.equal(buildValue(projectParts(newGarage(), 'chassis-lsd').map(node => node.id)), 158900);
   // Where either option will do, the cheaper one is on the bill: the ¥18k high-rev spec, not the ¥30k torque spec.
   const fulltune = projectParts(newGarage(), 'engine-fulltune').map(node => node.id);
   assert.ok(fulltune.includes('engine-highrev') && !fulltune.includes('engine-torque'), fulltune.join());

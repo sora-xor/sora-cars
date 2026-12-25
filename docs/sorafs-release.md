@@ -64,8 +64,8 @@ providers each reserve 3 GiB for the original archive and 1 GiB for the November
 10 publication, filling their 4 GiB declarations. Completed allocations cannot
 be retired before retention ends. No existing account or role at height 12592
 holds `CanIssueSorafsReplicationOrder`, which would permit expiry of the old
-pending order while retaining its approved pin. Existing publications and BPNG
-accounts must remain intact; staged files are not evidence of a registered pin.
+pending order while retaining its approved pin. Preserve existing publications
+and accounts. Staged files alone do not establish that a pin was registered.
 
 `scripts/test-public-release.mjs` checks the final HTTPS CID origin in native
 Chrome without request interception or a TLS bypass, with a 45-second cold
@@ -126,8 +126,8 @@ because:
   `AliasBindingV1` proof;
 - a gateway serves only with a promoted compliance catalog.
 
-The user ruled out resetting Taira, because BPNG accounts and data must be kept,
-and declined a separately operated storage network. SoraFS should work like IPFS,
+Keep the existing Taira chain and use its storage network.
+SoraFS should work like IPFS,
 with anyone able to publish without permissions. The remaining work is therefore
 a chain-preserving SoraFS bootstrap in Iroha, followed by activation on Taira.
 The site will then publish under the `soracars` alias. Its origin also has to be
@@ -226,6 +226,15 @@ SORA_CARS_IROHA_BIN=/absolute/path/to/reviewed/iroha \
 SORA_CARS_SORAFS_RETENTION_EPOCH=<reviewed-future-Unix-seconds> \
 node scripts/pack-sorafs.mjs
 ```
+
+`npm run build` checks types while Vite bundles; a type error fails the build and
+leaves the previous `dist` as it was. The `public` files (3.3 GB) are cloned into the
+output by the system `cp -c`, because Node's own copy never clones on macOS:
+`COPYFILE_FICLONE` silently copies every byte and `COPYFILE_FICLONE_FORCE` fails with
+`ENOSYS`. The release-directory scripts use the same helper
+(`scripts/lib/release-files.mjs`), hash each input once and still verify every copy.
+`test-static.mjs` and `pack-sorafs.mjs` only read the build, so on a quiet machine they
+can run at the same time. The pack receipt's `stage_ms` records how long each stage took.
 
 Select exactly one native binary. `SORA_CARS_IROHA_BIN` uses the current
 credential-free `iroha --machine app sorafs toolkit pack` command and emits

@@ -1,25 +1,74 @@
+import { streetAtlas, StreetTransport } from '../real/street-light';
 import * as THREE from 'three';
-import type { SignPools } from './signs';
+import { Komichi } from './komichi';
+import { BlockSurfaces, blockSurface } from './block-surfaces';
+import { prepareStreetMetal } from './street-metal';
+import { CityBlock } from './city-block';
+import { TreeLens } from './tree-prefix';
+import { CityBuffers } from './city-buffers';
+import { StreetInstances, streetInstanceSources } from './street-instances';
+import { warmBlockVertices } from '../shader-warmup';
+import { paSites } from './pa-sites';
+import { prepareBannerCloth } from '../real/banner-cloth';
+import { neonAtlasTexture, signAtlas, type SignPools } from './signs';
 import { CityMeshBuilder, WALL_LAMP_STRIDE, type CityMaterialKey } from './geometry';
 import { buildLot, wallSpillReach, type CityFixture } from './buildings';
 import { farLights } from './far-lights';
 import { cityWires } from './wires';
-import { createPeriodCityLayout, periodCityChunksNear, periodCityOpenAt, periodCityPlantingClear,
+import { buildRopeway } from './akechidaira-ropeway';
+import { irohaKiosk } from './iroha-kiosk';
+import { buildDeyama } from './deyama';
+import { TOKIWA } from './tokiwa-plan';
+import { irohaSpray } from './iroha-falls';
+import { CASCADE } from './iroha-sites';
+import { kawazuSpray } from './kawazu';
+import { HIBIYA, fountainSpray } from './hibiya';
+import { terrainGroundMaterial } from '../terrain';
+import { realCanopyTile } from '../real/nature-terrain';
+import { TOKYO_1986_STREET, createPeriodCityLayout, periodCityChunksNear, periodCityOpenAt, periodCityPlantingClear,
   type PeriodCityCourse, type PeriodCityLayout, type PeriodCityOptions, type PeriodOpenRun, type PeriodSide } from './layout';
-import { cityNight, enamelSignGlow, periodCityMaterials, setPeriodCityTime, shopHallDay, shopTileDay, shopTileLight, shopTilesFailed, shopWallLight, wallGi, windowLook } from './materials';
+import { cityNight, enamelSignGlow, periodCityClock, periodCityMaterials, setPeriodCityTime, shopHallDay, shopTileDay, shopTileLight, shopTilesFailed, shopWallLight, wallGi, windowLook } from './materials';
 import { shedSignAbove, shopArt } from './shop-tiles';
 import { shopRoom, shopRoomDay, shopRoomFit } from './shop-rooms';
 import { kerbSigns, tenantWords } from './kerb-signs';
 import { poolBays, shopPoolLight, shopPools } from './shop-light';
 import { windowSuites } from './window-suites';
+import { SikaHerd } from './shika';
+import { KASUGA_BEND } from './kasuga-hollow';
 import { PeriodPeople, type PeopleLook } from './people';
-import { buildOpenGround } from './open-ground';
+import type { PassingCar } from './pedestrian-wind';
+import type { KerbBed } from '../real/nature-trees';
+import { buildOpenGroundSlices } from './open-ground';
 import { PeriodSky } from './sky';
 import { PeriodSkyline, realCityTowers, snowLineCut, type PeriodDistant } from './skyline';
 import { buildStreet, streetCrossings } from './street';
+import { avenueTrees } from './cherry-walk';
+import { riversideSlices } from './riverside';
+import { portFronts } from './port-fronts';
+import { PortStores } from './port-stores';
+import { Ibuki } from './ibuki';
+import { Akatsuki, hasBridgeGuides } from './akatsuki';
+import { Mikage, shippingHall } from './mikage';
+import { hallTreeGaps } from '../period-planting';
+import { pachinkoEntrance } from './hall-front';
+import { Kogarashi } from './kogarashi';
+import { sumireLot, Sumire } from './sumire';
+import { cinemaLot, Suisen } from './suisen';
+import { kannaiDirectory } from './kannai-directory';
+import { Harbour } from './harbour';
+import { NeonSigns } from './neon-signs';
+import { ShoppingStreet } from './mise';
+import type { WaysideVisit } from './wayside-visibility';
+import { Wayside } from './wayside';
+import { roadRegion } from './roads-plan';
 import { setAutumnFoliage } from '../autumn-foliage';
+import { placeFloraTrees } from '../real/nature-trees';
 import { floraMeshes, floraTreeMeshes } from './flora';
+import { clearRoadFlora, roadPlantingClear } from './planting';
 import { isRealPicture } from '../graphics';
+import { paintedRidges } from '../real/painted-ridges';
+import { streetGardens } from './gardens';
+import { hakoneForest } from './hakone-forest';
 import { realCity, realWallLamps } from '../real/city';
 import { countAttachments } from './attachments';
 export { periodCityAttachments } from './attachments';
@@ -34,6 +83,12 @@ export { ARCADE_DISTANT } from './skyline';
 export type { CityFixture } from './buildings';
 
 interface Chunk {
+  readonly trees: readonly THREE.InstancedMesh[];
+  readonly shared?: readonly THREE.InstancedMesh[];
+  readonly placeWayside?: WaysideVisit;
+  readonly placeShops?: (camera: THREE.Vector3, view?: THREE.Frustum) => number;
+  readonly placeGlass?: (camera: THREE.Vector3) => number;
+  readonly moveScenery?: (seconds: number, progress: number) => void;
   readonly group: THREE.Group; readonly fixtures: readonly CityFixture[]; readonly triangles: number; used: number;
   /** Round 26, the real picture: the chunk's small wall lamps (geometry.ts wallLamp, WALL_LAMP_STRIDE floats each). */
   readonly wallLamps?: readonly number[];
@@ -42,6 +97,7 @@ interface Chunk {
 }
 /** Chunks kept (hidden) after leaving the window, so a short reverse or a lap seam rebuilds nothing. */
 const RETAINED_CHUNKS = 14;
+type ChunkResource = THREE.BufferGeometry | THREE.InstancedMesh | THREE.BatchedMesh;
 /**
  * Round 26 (the real picture's streaming): a missing chunk nearer than this (its centre, metres ahead; behind counts
  * double) is built and shown whole in one frame, as before, however long it takes; farther ones stream in by slices.
@@ -50,13 +106,16 @@ const STREAM_URGENT = 240;
 
 /** Bytes of an object's geometry the GPU receives when three.js first draws it (its attributes and index). */
 function geometryBytes(object: THREE.Object3D): number {
+  // The shared joinery library was warmed at course start. Each subsequent
+  // chunk only uploads matrices, tints and one indirect ID per fitting.
+  if (object.userData.sharedGeometry && object instanceof THREE.BatchedMesh) return object.maxInstanceCount * 84;
   const geometry = (object as THREE.Mesh).geometry as THREE.BufferGeometry | undefined;
   if (!geometry?.attributes) return 0;
   let bytes = geometry.index?.array.byteLength ?? 0;
   for (const attribute of Object.values(geometry.attributes)) bytes += (attribute as THREE.BufferAttribute).array?.byteLength ?? 0;
   return bytes;
 }
-const SHADOWLESS: ReadonlySet<CityMaterialKey> = new Set(['glass', 'lamp', 'sign', 'water', 'neon', 'flag', 'leaf']);
+const SHADOWLESS: ReadonlySet<CityMaterialKey> = new Set(['glass', 'lamp', 'sign', 'water', 'neon', 'flag', 'leaf', 'flower', 'ajisai', 'steam']);
 /**
  * The painted shop fronts' level (shopArt) a failed download of their atlas set aside, null if none (review 3 #14). The
  * atlas is the pixel and clean pictures' alone: a real-picture city gets the level back, theirs set it aside again.
@@ -69,7 +128,12 @@ let shopArtSetAside: number | null = null;
  * player, one merged mesh per material, nearest chunk first.
  */
 export class PeriodCity {
+  /** WebGL multi-draw support of the renderer that owns this course. */
+  multiDraw = false;
+  readonly surfaces = new BlockSurfaces();
   readonly group = new THREE.Group();
+  private distantFinishes?: THREE.Group;
+  private downstreamSpray?: ReturnType<typeof kawazuSpray>;
   private materials: Record<CityMaterialKey, THREE.Material>;
   /** What the city's material sets are made from (periodCityMaterials' arguments). */
   private readonly materialUrls: Parameters<typeof periodCityMaterials>;
@@ -79,6 +143,30 @@ export class PeriodCity {
   private readonly wallLampScores: number[] = [];
   private readonly people: PeriodPeople;
   private skyline: PeriodSkyline | null = null;
+  private harbour: Harbour | null = null;
+  private stores: PortStores | null = null;
+  private station: Ibuki | null = null;
+  private bridgeGuides: Akatsuki | null = null;
+  private hall: Mikage | null = null;
+  private pachinko: Kogarashi | null = null;
+  private alley: Sumire | null = null;
+  private cinema: Suisen | null = null;
+  green: Komichi | null = null;
+  private shoppingStreet: ShoppingStreet | null = null;
+  private neonSigns: NeonSigns | null = null;
+  private loadingFronts = false;
+  private wayside: Wayside | null = null;
+  private instances?: StreetInstances;
+  private readonly treeLens = new TreeLens();
+  beginTrees(camera: THREE.Camera) {
+    if (!this.instances || !this.group.visible) return;
+    for (const chunk of this.chunks.values()) if (chunk.group.visible)
+      for (const mesh of chunk.trees) this.treeLens.select(mesh, camera);
+    this.instances.selectTrees(this.treeLens, camera);
+  }
+  endTrees() { this.treeLens.end(); }
+  shadowView(active: boolean) { this.instances?.shadowView(active); }
+  private hills: ReturnType<typeof paintedRidges> | null = null;
   private skylineFrom: { readonly origin: { readonly lat: number; readonly lon: number } | null; readonly distant?: readonly PeriodDistant[];
     readonly late: readonly [number, number] | null } | null = null;
   private sky: PeriodSky | null = null;
@@ -91,6 +179,11 @@ export class PeriodCity {
   private pending: { readonly key: number; readonly layout: PeriodCityLayout; readonly steps: Generator<void, Chunk> } | null = null;
   /** Round 26: a streamed chunk finished last frame, its warm-up (`chunkBuilt`) due this frame, on its own. */
   private warmNext: THREE.Group | null = null;
+  /** A change in the visible window and a new block finishing can retire
+   * two blocks only a few frames apart. Never queue shared templates. */
+  private retiring?: ChunkResource[];
+  private retiringBlocks = 0;
+  private readonly buffers = new CityBuffers();
   private buildWithWorldGi = true;
   /** Told of each chunk as it is built, so its shader programs can compile before it comes near. */
   chunkBuilt: ((chunk: THREE.Group) => void) | null = null;
@@ -104,13 +197,13 @@ export class PeriodCity {
    * standing inside the shops (round 25, shop-rooms.ts).
    */
   constructor(private readonly emblemUrl: string, spritesUrl?: string, interiorsUrl?: string, shopfrontsUrl?: string,
-    spriteLadderUrl?: string, shopfrontsDayUrl?: string, spriteLadder2Urls?: readonly string[], shopPeopleUrl?: string) {
+    spriteLadderUrl?: string, shopfrontsDayUrl?: string, spriteLadder2Urls?: readonly string[], shopPeopleUrl?: string, supporterFlag?: THREE.Texture) {
     this.group.name = 'SORA period city (Tokyo 1986)';
     // Round 26: every chunk attached or detached counts (attachments.ts; the car layer's hide plan compares it).
     countAttachments(this.group);
     this.materialUrls = [emblemUrl, interiorsUrl, shopfrontsUrl, shopfrontsDayUrl, shopPeopleUrl];
     this.materials = periodCityMaterials(...this.materialUrls);
-    this.people = new PeriodPeople(spritesUrl, spriteLadderUrl, spriteLadder2Urls);
+    this.people = new PeriodPeople(spritesUrl, spriteLadderUrl, spriteLadder2Urls, supporterFlag);
     if (!shopfrontsUrl) shopArt.value = 0;
   }
 
@@ -248,6 +341,8 @@ export class PeriodCity {
 
   /** Drop every built chunk and build the window around the player again at once (a build-time switch changed). */
   rebuild(): void {
+    this.releaseRetired();
+    this.instances?.dispose();
     for (const chunk of this.chunks.values()) this.dispose(chunk);
     this.chunks.clear(); this.pending = null; this.warmNext = null;
     this.pictureMaterials();
@@ -255,32 +350,189 @@ export class PeriodCity {
   }
 
   get active(): boolean { return this.layout !== null; }
+  speakerSites() { return this.layout ? paSites(this.layout) : new Set<number>(); }
+  /** A cinema, office or pachinko hall can first appear beyond the starting
+   * grid. Warm its shared geometry and print before the course opens. */
+  preparePrintedFronts(): boolean {
+    // The stock shopfronts are replaced when the course art arrives.
+    // Compiling before that swap uploads textures for the wrong buildings
+    // and leaves the first reflection capture to finish loading the street.
+    if (this.loadingFronts) return false;
+    if (this.layout && !this.distantFinishes) {
+      // The first granite, water and service-station blocks can be kilometres
+      // away. Let the course compiler see their plain RGB vertex layout and
+      // upload both office prints before GO. No distant block is built here.
+      const group = this.distantFinishes = new THREE.Group();
+      group.name = 'Course surface warm-up';
+      group.visible = false;
+      group.userData.soraWarm = true;
+      const keys: CityMaterialKey[] = [];
+      const { street, lots } = this.layout;
+      // The spray's first program query can otherwise block the browser
+      // while the Tokiwa chunk streams in. Prepare the actual point cloud
+      // in its chunk coordinates and transfer it when the block arrives.
+      if (street.hakone1986 && isRealPicture()) {
+        const key = Math.floor(TOKIWA / this.layout.chunkLength);
+        if (!this.chunks.has(key)) {
+          const origin = this.layout.chunks.get(key)?.[0] ?? { x: 0, z: 0 };
+          this.downstreamSpray = kawazuSpray(this.layout.course, origin, periodCityClock, cityNight);
+          group.add(this.downstreamSpray);
+        }
+      }
+      if (street.riverside || street.nikkoStations) keys.push('water','granite');
+      if (street.riverside === 'hakone') keys.push('ajisai');
+      if (lots.some(l => l.typology === 'station' && l.row === 1)) keys.push('forecourt');
+      if (keys.length) {
+        const geometry = new THREE.BufferGeometry();
+        for (const attr of ['position','normal','color','uv'])
+          geometry.setAttribute(attr, new THREE.Float32BufferAttribute(0,attr === 'uv' ? 2 : 3));
+        geometry.boundingSphere = new THREE.Sphere();
+        for (const key of keys) group.add(new THREE.Mesh(geometry,this.materials[key]));
+      }
+      if (group.children.length) this.group.add(group);
+    }
+    return (this.wayside?.prepare(this.group) ?? true) && (this.pachinko?.prepare(this.group) ?? true)
+      && (this.alley?.prepare(this.group) ?? true) && (this.cinema?.prepare(this.group) ?? true);
+  }
+  /** Use the unused part of the existing street cache before the first
+   * course compile. Build at most one block per loading frame and leave
+   * the normal visibility window alone. Once racing, regular eviction
+   * reclaims this space for the road behind the car. */
+  prepareOpening(renderer?: THREE.WebGLRenderer): boolean {
+    const layout = this.layout;
+    if (!layout || this.pending || this.warmNext || realCity.streamMs <= 0) return true;
+    const active = periodCityChunksNear(layout, this.progress);
+    if (this.chunks.size >= active.length + RETAINED_CHUNKS) return true;
+    const keys = periodCityChunksNear(layout, this.progress, 110, 560 + layout.chunkLength * 12);
+    for (const key of keys) {
+      if (this.chunks.has(key) || active.includes(key)) continue;
+      const chunk = this.build(key, layout);
+      chunk.group.visible = false;
+      this.chunks.set(key, chunk);
+      // The initial compiler below sees all their shaders. Keep packing
+      // the geometry of completed rows off the driving frames as well.
+      const rows: THREE.BufferGeometry[] = [];
+      if (this.multiDraw) this.surfaces.prepare(true, rows);
+      if (renderer) warmBlockVertices(renderer, chunk.group, rows);
+      return false;
+    }
+    return true;
+  }
+
+  mountainSurface() { return this.wayside?.mountainSurface(); }
+  private transport?: StreetTransport;
+  get courseArtReady() {
+    const scene = this.harbour?.ready ?? this.hills?.artReady;
+    const prints = this.layout?.lots.some(l => l.typology === 'station' && l.row === 1)
+      ? this.materials.forecourt.userData.ready : undefined;
+    if (!this.neonSigns && !this.wayside && !this.sky?.ready && !prints) return scene;
+    const verge = this.layout?.street.riverside === 'hakone' ? this.materials.ajisai.userData.ready : undefined;
+    return Promise.all([this.neonSigns?.ready, this.people.herd?.ready, this.green?.ready, this.shoppingStreet?.ready, this.wayside?.ready, this.stores?.ready, this.station?.ready,
+      this.hall?.ready, this.cinema?.ready, this.alley?.ready, this.pachinko?.ready, this.bridgeGuides?.ready, this.sky?.ready, scene, verge, prints, this.transport?.ready]);
+  }
   /** The street people's look (people.ts PeopleLook): read it, or change it live (resolves when its image has loaded). */
   peopleLook(): PeopleLook { return this.people.options(); }
+  setKerbBeds(beds: readonly KerbBed[]): void { this.people.setKerbBeds(beds); }
   configurePeople(look: Partial<PeopleLook>): Promise<void> { return this.people.configure(look); }
-  /** Settles when the painted shop fronts and the street people's images have loaded or failed. */
+  /** The sign atlases initially have blank emblems. Let their font and
+   * image callbacks finish before the first detailed race frame. */
   artReady(): Promise<void> {
-    return Promise.all([this.materials.shop.userData.ready as Promise<void> | undefined, this.people.ready()]).then(() => undefined);
+    const art = [this.materials.shop.userData.ready as Promise<void> | undefined, this.people.ready()];
+    if (isRealPicture()) {
+      if (this.layout?.lots.some(l => l.typology === 'station' && l.row === 1)) art.push(this.materials.forecourt.userData.ready);
+      art.push(signAtlas(this.emblemUrl).ready, neonAtlasTexture(this.emblemUrl).ready, this.materials.painted.userData.ready,
+        this.materials.lamp.userData.ready);
+    }
+    return Promise.all(art).then(() => undefined);
   }
   /** The renderer's MAX_TEXTURE_SIZE: a street-people ladder taller than it is not drawn (people.ts). */
   set maxTextureSize(texels: number) { this.people.maxTextureSize = texels; }
   /** Scene pixels to an art cell while the pixel-art pass draws (0 otherwise), for the sprites' cell-by-cell sampling. */
   setArtCell(pixels: number): void { this.people.setArtCell(pixels); }
+  /** Reuse the street plan and spring plantings for the road's shadow field. */
+  get avenueFronts() { return this.layout?.lots; }
+  avenueTrees() {
+    return this.layout && !this.layout.course.storySummer && (this.layout.street.nikkoStations || this.layout.street.riverside === 'nikko')
+      ? avenueTrees(this.layout, 0, this.layout.course.length + 16) : undefined;
+  }
   /** The zebra crossings' progress (m), for the real picture's road paint (real/road.ts). */
   zebraCrossings(): readonly number[] { return this.layout ? streetCrossings(this.layout) : []; }
+
+  hallTreeGaps() {
+    const layout = this.layout;
+    return hallTreeGaps(layout?.lots ?? [], layout?.course.circuit ? layout.course.length : 0);
+  }
+  /** Use the active scenery for kerbs, rails and road lights on both street and Arcade courses. */
+  get nikko1986() { return !!this.layout?.street.nikkoStations; }
+  get hakone1986() { return !!this.layout?.street.hakone1986; }
+  bridges() { return this.layout?.crossings ?? []; }
+  approaches() { return this.layout ? [...this.layout.landmarks.filter(l => l.approach), ...this.layout.railApproaches, ...(this.layout.street.approaches ?? [])] : []; }
   /** The moat water, so the race can give it the road's specular ceilings. */
   get water(): THREE.MeshStandardMaterial { this.pictureMaterials(); return this.materials.water as THREE.MeshStandardMaterial; }
 
   /** `origin` (the course's real latitude and longitude) adds the distant 1986 skyline; `distant` adds far mountains. */
   setCourse(course: PeriodCityCourse, options: PeriodCityOptions & { readonly origin?: { readonly lat: number; readonly lon: number };
-    readonly distant?: readonly PeriodDistant[]; readonly snow?: number; readonly signs?: SignPools | null }): void {
+    readonly valley?: boolean; readonly distant?: readonly PeriodDistant[]; readonly snow?: number; readonly signs?: SignPools | null }): void {
     this.clear();
     this.pictureMaterials();
     this.layout = createPeriodCityLayout(course, isRealPicture() ? { ...options, real: true } : options);
+    const atlas = isRealPicture() && typeof window !== 'undefined' ? streetAtlas(this.layout) : null;
+    if (atlas) this.transport = new StreetTransport(this.layout,atlas);
+    if (isRealPicture() && this.layout.street.namedWarehouse && typeof window !== 'undefined') {
+      const freight = this.harbour = new Harbour(this.layout);
+      this.group.add(freight.group);
+      // If decoding outlasts the first compile, warm both paint variants as
+      // soon as the meshes arrive, before the first loading gate is in sight.
+      void freight.ready.then(() => {
+        if (this.harbour === freight) this.chunkBuilt?.(freight.group);
+      });
+    }
+    if (isRealPicture() && typeof window !== 'undefined') {
+      const region = roadRegion(this.layout) ?? (this.layout.lots.some(l => l.typology === 'station' && l.row === 1) ? 'stations' : undefined);
+      if (region) {
+        this.wayside = new Wayside(this.layout, region, cityNight, undefined, undefined, this.multiDraw);
+        this.instances = new StreetInstances();
+        this.group.add(this.instances.group);
+      }
+      if (this.layout.street.seaPark && this.layout.districtAt(0, -1) === 'quay') this.stores = new PortStores();
+      if (this.layout.landmarks.some(site => site.kind === 'sakuragicho-station')) this.station = new Ibuki(cityNight);
+      if (hasBridgeGuides(this.layout)) this.bridgeGuides = new Akatsuki(cityNight);
+      if (this.layout.lots.some(shippingHall)) this.hall = new Mikage(cityNight);
+      if (this.layout.lots.some(pachinkoEntrance)) this.pachinko = new Kogarashi(cityNight, periodCityClock);
+      if (this.layout.lots.some(sumireLot)) this.alley = new Sumire(cityNight);
+      if (this.layout.lots.some(cinemaLot)) this.cinema = new Suisen(cityNight);
+      if (this.people.walkers && this.layout.localsAt(KASUGA_BEND)?.kind === 'deer') {
+        this.people.herd = new SikaHerd();
+        this.group.add(this.people.herd.group);
+      }
+      this.green = new Komichi();
+      this.group.add(this.green.group);
+      this.shoppingStreet = new ShoppingStreet(this.layout, cityNight);
+      const neon = this.neonSigns = new NeonSigns(this.layout, periodCityClock, cityNight);
+      this.loadingFronts = true;
+      void Promise.all([neon.ready, this.shoppingStreet.ready, this.wayside?.ready, this.stores?.ready, this.station?.ready,
+        this.hall?.ready, this.cinema?.ready, this.alley?.ready, this.pachinko?.ready, this.bridgeGuides?.ready]).then(() => {
+        if (this.neonSigns !== neon) return;
+        this.loadingFronts = false;
+        if (this.chunks.size || this.pending) this.rebuild();
+      }, () => {
+        // Let courseArtReady report a failed request to the normal error handler.
+        if (this.neonSigns === neon) this.loadingFronts = false;
+      });
+    }
     setAutumnFoliage(this.layout.street.autumn ? 1 : 0);
+    // The observation ridge is the first use of a canopy map on this route.
+    // Request it now so the last bend never reveals an untextured hillside.
+    if (isRealPicture() && this.layout.street.akechidairaSummit) realCanopyTile(!!this.layout.street.autumn);
     this.snow = options.snow ?? 0; this.signs = options.signs ?? null;
     this.group.add(this.people.mesh, this.people.shadows);
+    if (this.people.walkers) this.group.add(this.people.walkers.mesh);
+    if (this.people.spectators) this.group.add(this.people.spectators.mesh);
     this.sky = new PeriodSky(this.layout, this.emblemUrl); this.group.add(this.sky.group);
+    if (isRealPicture() && (options.valley || this.layout.street.arches?.some(arch => arch.kind === 'heian-torii'))) {
+      this.hills = paintedRidges(!!this.layout.street.autumn, options.valley ? course.poses : undefined, this.layout.street.nikkoStations ? 'nikko' : this.layout.street.riverside ?? 'hakone');
+      this.group.add(this.hills);
+    }
     if (options.origin || options.distant?.length) {
       // Round 27 (CITY): the real picture's far office towers round the circuit (the street plan's realTowers).
       const towers = isRealPicture() && this.layout.street.realTowers ? realCityTowers(course, this.layout.street.realTowers) : [];
@@ -292,7 +544,30 @@ export class PeriodCity {
   }
 
   clear(): void {
+    // A course change needs no spare pages, including those still in
+    // the GPU retirement queue or belonging to the current window.
+    this.buffers?.clear();
+    this.releaseRetired();
     setAutumnFoliage(0);
+    this.transport?.dispose(); this.transport = undefined;
+    this.harbour?.dispose(); this.harbour = null;
+    this.stores?.dispose(); this.stores = null;
+    this.station?.dispose(); this.station = null;
+    this.bridgeGuides?.dispose(); this.bridgeGuides = null;
+    this.hall?.dispose(); this.hall = null;
+    this.pachinko?.dispose(); this.pachinko = null;
+    this.alley?.dispose(); this.alley = null;
+    this.cinema?.dispose(); this.cinema = null;
+    this.people.herd?.dispose(); this.people.herd = undefined;
+    this.green?.dispose(); this.green = null;
+    this.shoppingStreet?.dispose(); this.shoppingStreet = null;
+    this.neonSigns?.dispose(); this.neonSigns = null; this.loadingFronts = false;
+    this.wayside?.dispose(); this.wayside = null;
+    this.downstreamSpray?.geometry.dispose();
+    this.downstreamSpray = undefined;
+    this.distantFinishes = undefined;
+    this.instances?.dispose(); this.instances = undefined;
+    this.hills?.geometry.dispose(); this.hills?.material.dispose(); this.hills = null;
     this.skyline?.dispose(); this.skyline = null; this.skylineFrom = null;
     this.sky?.dispose(); this.sky = null;
     for (const chunk of this.chunks.values()) this.dispose(chunk);
@@ -303,10 +578,14 @@ export class PeriodCity {
    * Walk the crowds near `progress` and run the neon, chasing bulbs, banners and the sky at render time `time` (seconds);
    * `wetness` (0-1, the road's) opens umbrellas.
    */
-  animate(progress: number, time: number, wetness = 0): void {
+  animate(progress: number, time: number, wetness = 0, eye?: THREE.Vector3, traffic?: readonly PassingCar[]): void {
     this.progress = progress; this.time = time;
     setPeriodCityTime(time);
-    this.people.update(this.layout, progress, time, wetness);
+    this.harbour?.animate(time);
+    this.people.update(this.layout, progress, time, wetness, eye, traffic);
+    if (this.layout?.street.akechidairaSummit || this.layout?.street.riverside === 'hakone') {
+      for (const chunk of this.chunks.values()) chunk.moveScenery?.(time, progress);
+    }
   }
 
   /**
@@ -315,6 +594,7 @@ export class PeriodCity {
    */
   update(progress: number, immediate = false, budget = 1): void {
     const layout = this.layout; if (!layout) return;
+    this.harbour?.update(progress);
     // The painted shop-front atlas (the pixel and clean pictures') could not be loaded: build without it from here on,
     // and again what was built with it. Review 3 #14: the real picture's photographed fronts do not use it, so its city
     // builds at the level the failure set aside.
@@ -334,6 +614,7 @@ export class PeriodCity {
     // or one material's geometry at a time), its warm-up the next frame, then its objects shown `streamMB` a frame. A
     // course start, a seek and a chunk near the car are built whole at once, as in the other pictures.
     const stream = !immediate && real && realCity.streamMs > 0;
+    if (!stream) this.releaseRetired();
     if (!stream || this.pending?.layout !== layout) this.pending = null;
     const warm = this.warmNext;
     this.warmNext = null;
@@ -368,22 +649,59 @@ export class PeriodCity {
       evict?.push([key, chunk]);
     }
     if (evict) {
+      // Keep the first block on the time budget when a second one leaves
+      // during construction. Bound retention even under rapid seeks.
+      const leaving = this.chunks.size - limit;
+      const queued = this.retiring?.length ? this.retiringBlocks : 0;
+      if (queued + leaving > 2) this.releaseRetired();
+      const queue = stream && leaving <= 2 ? (this.retiring ??= []) : undefined;
+      this.retiringBlocks = queue ? (queue.length ? queued : 0) + leaving : 0;
       evict.sort((a, b) => a[1].used - b[1].used);
       for (const [key, chunk] of evict) {
         if (this.chunks.size <= limit) break;
-        this.dispose(chunk); this.chunks.delete(key);
+        this.dispose(chunk, queue);
+        this.chunks.delete(key);
       }
+    } else if (!sliced && !built && this.retiring?.length) {
+      this.releaseRetired(performance.now() + Math.min(.3, realCity.streamMs));
     }
     let triangles = 0, visible = 0;
     for (const chunk of this.chunks.values()) if (chunk.group.visible) { triangles += chunk.triangles; visible++; }
+    if (this.multiDraw) this.surfaces.prepare(immediate);
     this.group.userData.periodCityFrame = { visibleChunks: visible, builtThisFrame: built, triangles };
   }
 
   /** Keep the distant landmarks in their true directions around the camera; fly the airship, balloons and searchlights. */
-  placeSkyline(camera: THREE.Vector3, daylight: number): void {
+  placeSkyline(camera: THREE.Vector3, daylight: number, openRoad = 0, lens?: THREE.Camera, player?: THREE.Vector3, cockpit = false): void {
+    if (this.hills) {
+      this.hills.material.uniforms.daylight!.value = daylight;
+      this.hills.material.uniforms.openRoad!.value = openRoad;
+    }
     this.skyline?.update(camera, daylight);
-    this.sky?.update(camera, this.progress, this.time, cityNight.value);
+    this.sky?.update(camera, this.progress, this.time, cityNight.value, isRealPicture() ? openRoad : 0);
     // The slots light the real picture's walls alone (review 3 #13: the others leave them as they are).
+    if (this.neonSigns) {
+      let view: THREE.Frustum | undefined, zoom = 1;
+      if (lens && this.wayside) {
+        lens.updateMatrixWorld();
+        view = this.wayside.view.setFromProjectionMatrix(this.wayside.projection.multiplyMatrices(lens.projectionMatrix, lens.matrixWorldInverse));
+        zoom = Math.max(1, lens.projectionMatrix.elements[5]! * .52);
+      }
+      this.instances?.reset();
+      this.green?.begin(view);
+      this.neonSigns.beginFrame();
+      let triangles = 0;
+      for (const chunk of this.chunks.values()) if (chunk.group.visible) {
+        placeFloraTrees(chunk.trees, chunk.group.position, camera);
+        this.green?.visit(chunk.group, camera);
+        const omitted = chunk.placeWayside?.(camera, view, zoom, player, cockpit) ?? 0;
+        triangles += chunk.triangles - omitted + (chunk.placeGlass?.(camera) ?? 0) + (chunk.placeShops?.(camera, view) ?? 0);
+        if (view && chunk.shared) this.instances?.add(chunk.shared, view, camera);
+      }
+      this.instances?.finish();
+      const stats = this.group.userData.periodCityFrame;
+      if (stats) stats.triangles = triangles;
+    }
     if (isRealPicture()) this.placeWallLamps(camera);
   }
 
@@ -453,7 +771,7 @@ export class PeriodCity {
   }
 
   plantingClear(x: number, z: number, radius: number): boolean {
-    return !this.layout || periodCityPlantingClear(this.layout, x, z, radius);
+    return !this.layout || (roadPlantingClear(this.layout.course, x, z, radius) && periodCityPlantingClear(this.layout, x, z, radius));
   }
 
   /** The moat, park or shrine precinct at a progress and side, if any. */
@@ -513,18 +831,73 @@ export class PeriodCity {
     const lots = layout.chunks.get(key) ?? [];
     const origin = lots[0] ?? { x: 0, z: 0 };
     const builder = new CityMeshBuilder(origin.x, origin.z, this.buildWithWorldGi), fixtures: CityFixture[] = [];
+    builder.measureTimber = isRealPicture();
     builder.snow = this.snow; builder.signs = this.signs; builder.spillBelow = isRealPicture() && realCity.sillStreaks > 0;
     builder.lateRooms = isRealPicture() ? layout.street.lateRooms ?? null : null;
-    for (const lot of lots) { buildLot(builder, lot, fixtures, layout.course); yield; }
-    buildOpenGround(builder, layout, key * layout.chunkLength, (key + 1) * layout.chunkLength, this.snow);
+    const shops = this.shoppingStreet?.chunk(builder);
+    const glass = this.neonSigns?.chunk(builder);
+    const models = this.wayside?.chunk(builder);
+    const group = new CityBlock();
+    const theatre = this.cinema?.attach(builder, group, lots, fixtures);
+    for (const lot of lots) {
+      if (lot === theatre || !models?.front(lot, layout.course, fixtures))
+        buildLot(builder, lot, fixtures, layout.course, layout.groundHeightAt, lot === theatre);
+      yield;
+    }
+    this.station?.attach(builder, group);
+    this.hall?.attach(builder, group, lots);
+    this.pachinko?.attach(builder, group, lots, fixtures);
+    this.alley?.attach(builder, group, lots, fixtures);
+    this.bridgeGuides?.attach(builder, group);
+    yield;
+    if (isRealPicture() && realCity.signage > 0) for (const lot of lots) kannaiDirectory(builder, lot);
+    yield* buildOpenGroundSlices(builder, layout, key * layout.chunkLength, (key + 1) * layout.chunkLength, this.snow);
     yield;
     buildStreet(builder, layout, key * layout.chunkLength, (key + 1) * layout.chunkLength);
     yield;
-    const group = new THREE.Group();
+    if (isRealPicture()) streetGardens(builder, layout, key * layout.chunkLength, (key + 1) * layout.chunkLength);
+    if (isRealPicture()) hakoneForest(builder, layout, key * layout.chunkLength, (key + 1) * layout.chunkLength);
+    yield* riversideSlices(builder, layout, key * layout.chunkLength, (key + 1) * layout.chunkLength);
+    yield;
+    const stores = isRealPicture() ? portFronts(builder, layout, key, this.stores) : undefined;
+    if (isRealPicture() && layout.street.akechidairaSummit) irohaKiosk(builder, layout, key);
     group.name = `Period city chunk ${key}`; group.position.set(origin.x, 0, origin.z);
-    for (const [material, geometry] of builder.finishEach()) {
-      const mesh = new THREE.Mesh(geometry, this.materials[material]);
+    if (isRealPicture() && layout.street === TOKYO_1986_STREET && key === Math.floor(HIBIYA.fountain / layout.chunkLength))
+      group.add(fountainSpray(layout.course, origin, periodCityClock, cityNight));
+    if (isRealPicture() && layout.street.mountainWoods === 'irohazaka' && key === Math.floor(CASCADE / layout.chunkLength))
+      group.add(irohaSpray(layout.course, origin, periodCityClock, cityNight));
+    if (layout.street.hakone1986 && key === Math.floor(TOKIWA / layout.chunkLength)) {
+      group.add(this.downstreamSpray ?? kawazuSpray(layout.course, origin, periodCityClock, cityNight));
+      this.downstreamSpray = undefined;
+    }
+    const moveScenery = layout.street.akechidairaSummit && key === Math.floor(layout.course.poses.at(-1)!.p / layout.chunkLength)
+      ? buildRopeway(builder, layout, group, this.materials, layout.street.autumn
+        ? terrainGroundMaterial(1, 'autumn') : terrainGroundMaterial(), isRealPicture())
+      : isRealPicture() ? buildDeyama(builder, layout, key, group, this.materials) : undefined;
+    moveScenery?.(this.time, this.progress);
+    if (stores) group.add(stores);
+    const placeWayside = models?.finish(group, key, layout.chunkLength);
+    yield;
+    const placeGlass = glass?.finish(group, key, layout.chunkLength);
+    // Decode the opening shops during grid preparation and later trades
+    // while their blocks are still at the far end of the stream window.
+    shops?.prepareCounters();
+    const placeShops = shops?.finish(group, this.materials.shop);
+    clearRoadFlora(layout.course, builder);
+    yield;
+    const solids = new Map<CityMaterialKey,THREE.Mesh<THREE.BufferGeometry,THREE.Material>>();
+    for (const result of builder.finishSlices(isRealPicture() ? this.buffers : undefined)) {
+      if (!result) { yield; continue; }
+      const [material, geometry] = result;
+      if (material === 'flag' && isRealPicture()) prepareBannerCloth(geometry);
+      const mesh = this.multiDraw ? blockSurface(material, geometry, this.materials[material])
+        : new THREE.Mesh(geometry, this.materials[material]);
       mesh.name = `Period city ${key} ${material}`;
+      if (material === 'metal' && this.multiDraw) {
+        yield;
+        yield* prepareStreetMetal(mesh, layout.course, key * layout.chunkLength, group.position);
+      }
+      solids.set(material,mesh);
       // A painted shop front (round 21) is flat in its opening: it casts no shadow.
       mesh.castShadow = !SHADOWLESS.has(material) && material !== 'shop'; mesh.receiveShadow = material !== 'lamp';
       // Round 25's light pools (shop-light.ts) are light on the pavement, not a surface: no shadow either way.
@@ -539,11 +912,22 @@ export class PeriodCity {
     const wires = cityWires(builder.wires);
     if (wires) group.add(wires);
     // The modelled maples, cedars and grass of the autumn routes (flora.ts).
-    for (const mesh of floraMeshes(builder.flora)) group.add(mesh);
+    for (const mesh of floraMeshes(builder.flora, this.green?.plant.bind(this.green, group))) group.add(mesh);
     // Round 26: the real picture's maples and cedars as its photographed trees (none in the other pictures).
-    for (const mesh of floraTreeMeshes(builder.flora)) group.add(mesh);
+    const cherryAvenue = !layout.course.storySummer && (layout.street.nikkoStations || layout.street.riverside === 'nikko');
+    const trees = floraTreeMeshes(builder.flora, 0, cherryAvenue, builder);
+    for (const mesh of trees) {
+      this.green?.trees(group, mesh);
+      group.add(mesh);
+    }
+    if (isRealPicture() && !moveScenery) group.holdPlacements();
     group.updateMatrixWorld(true);
-    return { group, fixtures, triangles: builder.triangles, used: this.frame, wallLamps: builder.wallLamps };
+    if (this.multiDraw) {
+      this.surfaces.add(key, group, solids);
+      group.userData.solidIndex = key;
+    }
+    const shared = this.instances ? streetInstanceSources(group, trees) : undefined;
+    return { group, trees, shared, fixtures, placeGlass, placeShops, placeWayside, triangles: builder.triangles, used: this.frame, wallLamps: builder.wallLamps, moveScenery };
   }
 
   /**
@@ -554,12 +938,29 @@ export class PeriodCity {
    */
   private pictureMaterials(): void { if (this.materialUrls) this.materials = periodCityMaterials(...this.materialUrls); }
 
-  private dispose(chunk: Chunk): void {
+  private releaseResource(resource: ChunkResource) {
+    resource.dispose();
+    if (resource instanceof THREE.BufferGeometry) this.buffers?.retired(resource);
+  }
+
+  private releaseRetired(until = Infinity): void {
+    const queue = this.retiring;
+    if (!queue?.length) return;
+    do {
+      this.releaseResource(queue.pop()!);
+    } while (queue.length && (until === Infinity || performance.now() < until));
+  }
+
+  private dispose(chunk: Chunk, queue?: ChunkResource[]): void {
+    // Stop drawing immediately, including the combined street rows. Three
+    // may release dozens of VAOs and buffers for a single former shop.
+    const release = (object: ChunkResource) => { if (queue) queue.push(object); else this.releaseResource(object); };
+    if (chunk.group.userData.solidIndex !== undefined) this.surfaces.remove(chunk.group.userData.solidIndex, release);
     chunk.group.traverse(object => {
-      if (object instanceof THREE.BatchedMesh) object.dispose();
+      if (object instanceof THREE.BatchedMesh) release(object);
       // Round 26: the real picture's flora trees share their templates' geometry (real/nature-trees.ts).
-      else if (object.userData.sharedGeometry && object instanceof THREE.InstancedMesh) object.dispose();
-      else if (object instanceof THREE.Mesh || object instanceof THREE.Points) object.geometry.dispose();
+      else if (object.userData.sharedGeometry && object instanceof THREE.InstancedMesh) release(object);
+      else if (object instanceof THREE.Mesh || object instanceof THREE.Points) release(object.geometry);
     });
     this.group.remove(chunk.group);
   }

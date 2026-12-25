@@ -61,6 +61,9 @@ try {
   assert.equal(await page.locator('html').getAttribute('lang'), 'ja');
   assert.match(await page.locator('#race-canvas').getAttribute('aria-label'), /^アーケードレース画面 \/ /u);
   await page.screenshot({ path: `${out}/home.png` });
+  assert.match(await page.locator('.hero-actions .primary[data-action=lobby]').innerText(), /RACE FOR XOR/);
+  assert.match(await page.locator('.solo-play').innerText(), /STORY MODE[\s\S]*FREE PRACTICE/);
+  assert.equal(await page.locator('.solo-play #start-btn[data-action=practice]').count(), 1);
   // The wallet button pairs over Iroha Connect: it registers a session with the release's Taira Torii first.
   // With that request blocked, the dialog must end on its Japanese/English no-connection state, with no QR code.
   await page.locator('[data-action="wallet"]').click();
@@ -96,7 +99,10 @@ try {
   // Practice now runs the driving model on the real roads, with no auto-steer. Hakone's road bends within metres of
   // its grid, so throttle alone puts the car on the rail there; only Sakura Pass starts on a long straight (as
   // scripts/test-speed-feel.mjs notes). Pick it on the home screen so the controls act from straight-line running.
-  for (let step = 0; step < 2; step++) await page.locator('[data-action="track-next"]').click();
+  for (const [step, prize] of ['¥10,800', '¥9,000', '¥6,000'].entries()) {
+    if (step) await page.locator('[data-action="track-next"]').click();
+    assert.ok((await page.locator('.field-picker').innerText()).includes(`WIN ${prize}`), 'practice quotes the course’s first-place purse');
+  }
   assert.equal(await page.evaluate(() => JSON.parse(window.render_game_to_text()).track), TRACKS[2].name);
   await page.locator('#start-btn').click();
   await sceneReady(page);
@@ -141,6 +147,8 @@ try {
   await page.evaluate(() => window.soraCars.finishPractice());
   assert.equal(await page.locator('#app').getAttribute('data-view'), 'results');
   assert.equal(await page.locator('.result-row').count(), 8);
+  assert.match(await page.locator('.result-actions .primary[data-action=lobby]').innerText(), /RACE FOR XOR/);
+  assert.equal(await page.locator('.result-actions [data-action=rematch]').isVisible(), true);
   await page.screenshot({ path: `${out}/results.png` });
   const result = await page.evaluate(() => window.soraCars.state());
   await page.locator('[data-action="watch-last"]').click();
@@ -181,14 +189,16 @@ try {
   await tied.screenshot({ path: `${out}/tied-replay-results.png` });
   await tied.close();
 
-  // On a phone's home screen nothing may sit on the start button or keep it out of view, the circuit picker keeps clear of
-  // the hero, and the page itself does not scroll. Upright, the picker (pinned to the bottom) used to cover the button's
-  // right side; in landscape the page scrolled with the button below the fold and the vertical tagline over the picker.
+  // Both multiplayer actions stay above the fold, even with the asset retry panel visible.
+  // Only the menu can scroll and the host setup must stay clear of the title.
   const homeProblems = () => {
-    const start = document.querySelector('#start-btn'), r = start.getBoundingClientRect(), problems = [];
-    for (const fx of [0.05, 0.5, 0.95]) for (const fy of [0.15, 0.5, 0.85]) {
-      const hit = document.elementFromPoint(r.left + r.width * fx, r.top + r.height * fy);
-      if (!hit || !start.contains(hit)) problems.push(`start button at ${fx},${fy} is under ${hit?.className || hit?.tagName || 'nothing (off screen)'}`);
+    const problems = [];
+    for (const selector of ['.hero-actions [data-action=lobby]', '.hero-actions [data-action=race-wallet]']) {
+      const start = document.querySelector(selector), r = start.getBoundingClientRect();
+      for (const fx of [0.05, 0.5, 0.95]) for (const fy of [0.15, 0.5, 0.85]) {
+        const hit = document.elementFromPoint(r.left + r.width * fx, r.top + r.height * fy);
+        if (!hit || !start.contains(hit)) problems.push(`${selector} at ${fx},${fy} is under ${hit?.className || hit?.tagName || 'nothing (off screen)'}`);
+      }
     }
     const hero = document.querySelector('.hero-copy').getBoundingClientRect(), title = document.querySelector('.hero-copy h1'), picker = document.querySelector('.circuit-picker').getBoundingClientRect();
     const overlaps = (a, b) => a.bottom > b.top && b.bottom > a.top && a.right > b.left && b.right > a.left;
@@ -222,6 +232,16 @@ try {
   await mobile.mouse.up();
   assert.ok(await mobile.evaluate(() => window.soraCars.state().cars[6].speed) > 0);
   await mobile.screenshot({ path: `${out}/mobile-race.png` });
+  // Let the car coast to a stop. An unclassified drive must never earn a clean bonus, prize or unlock.
+  const garageBefore = await mobile.evaluate(() => JSON.parse(window.render_game_to_text()).garageTech);
+  await mobile.evaluate(ms => window.advanceTime(ms), replayTicks / RULES.hz * 1000 + 1000);
+  const timeout = await mobile.evaluate(() => JSON.parse(window.render_game_to_text()));
+  assert.equal(timeout.mode, 'results');
+  assert.equal(timeout.player.finishTick, null);
+  assert.equal(timeout.garageTech.award.total, 0);
+  assert.equal(timeout.garageTech.money, garageBefore.money);
+  assert.deepEqual(timeout.garageTech.fields, garageBefore.fields);
+  assert.match(await mobile.locator('.prize-box').innerText(), /DNF/);
   await mobile.close();
   // Refuse the car model locally so the game's actual failure message and retry action are present.
   const landscape = await openPage({ viewport: { width: 844, height: 390 }, isMobile: true, hasTouch: true, deviceScaleFactor: 1 });
@@ -239,7 +259,7 @@ try {
     assert.deepEqual(await landscape.evaluate(homeProblems), [], `failed download at ${width}×${height}`);
     await landscape.screenshot({ path: `${out}/home-download-failed-${width}x${height}.png` });
     // Below-the-fold controls live in #screen. A trial tap scrolls each into view and hit-tests it.
-    for (const selector of ['.hero-actions [data-action="lobby"]', '.story-home-link', '[data-action="scene-reload"]', '[data-action="track-prev"]', '.street-entry']) {
+    for (const selector of ['.hero-actions [data-action="lobby"]', '.story-home-link', '#start-btn', '.street-entry', '[data-action="scene-reload"]', '[data-action="track-prev"]', '[data-action="stock-open"]']) {
       await landscape.locator(selector).tap({ trial: true });
     }
   }

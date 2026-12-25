@@ -1,4 +1,7 @@
+import { dawnCapture } from './street-light';
 import * as THREE from 'three';
+import { valleyLight } from './valley-light';
+import { KEY_LOWEST } from './sunrise';
 import { realOptions } from './options';
 import { realLight } from './light-state';
 import { realLightFrame, realRoadWetness, whiteBalance, type RealLightFrame, type RealLightInput, type Rgb } from './light-moods';
@@ -13,6 +16,7 @@ import { installRealFog, RealFog, realFogInstalled, realFogUniforms, uninstallRe
 import { realFarLandOn } from './light-farland';
 import { isRealPicture } from '../graphics';
 import { giFade, worldGi } from '../world-gi';
+import { photoCourse } from './photo-course';
 import { snapShadowTarget } from '../sun-light';
 import { setSignGlow, setWindowLights } from '../scenery';
 import { setShopfrontGlow } from '../shopfronts';
@@ -32,8 +36,6 @@ const HEAD_LAMP_CD = 1500, HEAD_LAMP_DAY = 3e-4;
 const KEY_TURN = .002;
 /** White (the neutral white balance the mood's is mixed toward). */
 const UNIT = new THREE.Vector3(1, 1, 1);
-/** The lowest the real key is aimed (rad): 10 degrees (the shadow map's texels stretch six times along the light). */
-const KEY_LOWEST = 10 * Math.PI / 180;
 /**
  * The real picture's light rig (round 26, LIGHT). `RaceWorld.draw` runs the old mood machinery for every picture and,
  * while the real picture draws, calls `apply` once after it: this overrides the key, fill, environment, fog, sky, lamp
@@ -167,8 +169,9 @@ export const lightOptions = realOptions('light', {
  * (rain.ts coverage). Physical, not tuned: each drawn drop stands for one drop at its place.
  */
 const RAIN_GAIN = 2;
-/** A drop's share of the sky's light (the horizon radiance), so the nearest drops still read against the dark. */
-const RAIN_AMBIENT = 0.6;
+/** A drop's share of the sky's light (the horizon radiance), so the nearest drops still read against the dark. At .6 the
+ * rain was as bright over an unlit wall as beside a lamp. */
+const RAIN_AMBIENT = 0.34;
 /** Lights a drop can take: the nearest lamp lenses, then the shop fronts and the head lamps. */
 const RAIN_LAMPS = 9;
 /**
@@ -220,6 +223,8 @@ export interface RealLightTargets {
 }
 
 export interface RealLightApply extends RealLightInput {
+  /** Arcade course artwork index, absent on street routes. */
+  readonly courseStyle?: number;
   /** The key's unit direction (toward the light) world.ts placed this frame. */
   readonly keyDirection: THREE.Vector3;
   /** The road's wetness world.ts set (0..1). */
@@ -277,10 +282,14 @@ export function realSpotLevel(): 0 | 2 | null { return lightOptions.rig > 0 ? li
  * compiles the programs a fresh load does (review 2 #4).
  */
 let patchHolders = 0;
+/** The night fill of the photographed courses (real/photo-course.ts) over the mood's. */
+const PHOTO_NIGHT_FILL = 4;
+
 /** How many real worlds hold the patched chunks (tests). */
 export function realPatchHolders(): number { return patchHolders; }
 
 export class RealLighting {
+  private nightFill = 1;
   readonly sky: RealSky;
   readonly halos = new RealHalos();
   readonly cones = new RealLampCones();
@@ -353,6 +362,7 @@ export class RealLighting {
       shops: targets.shopLights.map(light => ({ light, colour: light.color.clone() })),
       heads: targets.headLights.map(light => ({ light, intensity: light.intensity })) };
     let frame = realLightFrame(input, { rain: o.rain >= 0 ? o.rain : undefined, cloud: o.cloud >= 0 ? o.cloud : undefined });
+    frame = valleyLight(frame, input.courseStyle);
     if (o.deck !== 1) {
       const k = Math.max(o.deck, 0), scale = (c: Rgb): Rgb => [c[0] * k, c[1] * k, c[2] * k];
       frame = { ...frame, overcast: scale(frame.overcast), cityGlow: scale(frame.cityGlow) };
@@ -376,7 +386,10 @@ export class RealLighting {
       o.holdTrees > 0);
     this.skyView.update(targets.city?.layout ?? null, targets.city?.progress ?? NaN, Math.max(o.skyView, 0), o.skyViewBounce, o.skyViewGlint);
     set(fill.color, frame.fillSky); set(fill.groundColor, frame.fillGround);
-    fill.intensity = frame.fillIntensity * o.fill;
+    // Fast film at a wide stop still holds an unlit front against the night sky. On the photographed courses the sky's
+    // and the street's scattered light keep the shape of what no lamp reaches (by day the sun's own fill stands).
+    this.nightFill = 1 + (PHOTO_NIGHT_FILL - 1) * photoCourse.value * frame.night;
+    fill.intensity = frame.fillIntensity * o.fill * this.nightFill;
 
     // The sky and the light it gives: our own radiance, not the painted sky or the dusk HDRI.
     if (o.sky > 0) {
@@ -385,6 +398,10 @@ export class RealLighting {
       this.skyDirection.set(Math.cos(azimuth) * Math.cos(e), Math.sin(e), Math.sin(azimuth) * Math.cos(e));
       const sunVisible = frame.moon ? 0 : THREE.MathUtils.smoothstep(e, -.01, .02);
       this.sky.sunCap = Math.max(o.sunDisc, 0); this.sky.broken = o.clouds > 0 ? 1 : 0;
+      this.sky.saddle = input.courseStyle === 2;
+      this.sky.spa = input.courseStyle === 0;
+      if (this.sky.saddle) this.sky.capture = dawnCapture(targets.city?.layout);
+      this.sky.route = input.route;
       this.sky.clock = input.time; this.sky.drift = Math.max(o.drift, 0); this.sky.hold = frame.skyHold * Math.max(o.skyHold, 0);
       this.sky.deck = frame.deckHold * Math.max(o.skyHold, 0);
       this.sky.fade = o.skyFade > 0;
@@ -416,6 +433,8 @@ export class RealLighting {
     // The air the scene draws with: the same haze, and the mist lying along the ground.
     this.useAir(scene);
     this.air.color.copy(fog.color); this.air.haze = fog.density; this.air.mist = frame.mist * Math.max(o.mist, 0) * o.fog;
+    this.air.lattice = this.sky.uniforms.skyVolume.value;
+    this.air.wind = o.wind;
     // The haze toward the light: brighter and warmer (its luminance at most hazeToward times the away colour's).
     const luminance = (c: Rgb) => .2126 * c[0] + .7152 * c[1] + .0722 * c[2];
     const toward = this.sky.horizon(frame, true), awayLum = luminance(horizon), towardLum = luminance(toward);
@@ -459,8 +478,9 @@ export class RealLighting {
     setWindowLights(frame.windowsUpper, frame.windowsGround, gain, frame.windowCool);
     setShopfrontGlow(frame.diffuser * o.windows, frame.signs);
     setSignGlow(frame.signs);
+    const resort = input.courseStyle === 0;
     setPeriodCityLighting(frame.windowsUpper, frame.windowsGround, gain, frame.windowCool, frame.signs * 2.4,
-      input.lampsOn, frame.flood * Math.max(o.flood, 0));
+      input.lampsOn, frame.flood * Math.max(o.flood, 0), resort ? .31 : .12);
     // The world bounce fill (world-gi.ts): a faint neutral sky bounce, not the pixel art's violet.
     // (Its level, `afterGi`, carries the `fill` switch: applied once.)
     worldGi.fill.value.set(frame.giFill[0], frame.giFill[1], frame.giFill[2]);
@@ -472,6 +492,7 @@ export class RealLighting {
     this.halos.mesh.visible = o.halos > 0 && frame.lampHalo > 0 && lens > 0;
     this.farLamps = targets.farLamps;
     targets.farLamps.visible = !(o.halos > 0);
+    this.halos.uniforms.haloCity.value = resort ? 1.35 * frame.night : input.route === 'tokyo-1986' ? frame.night : 0;
     if (targets.camera instanceof THREE.PerspectiveCamera) this.halos.setResolution(input.height, targets.camera.fov);
     if (this.halos.mesh.visible) this.halos.update(targets.lampHeads, set(this.scratch, frame.lampColour), lens,
       frame.lampHalo * o.halos, frame.fogDensity * o.fog, horizon, undefined, this.air.mist > 0 && scene.fog === this.air ? -this.air.far : 0);
@@ -489,6 +510,7 @@ export class RealLighting {
     let n = 0;
     const lamp = (i: number) => {
       // A batwing luminaire (lampFloor > 0) shines down and out, a little above the horizontal at most.
+      rl[n]!.headlamp = false;
       rl[n]!.position.copy(targets.lampHeads[i]!); set(rl[n]!.colour, frame.lampColour); rl[n]!.intensity = lampIntensity;
       // The cone the pool is lit by (a little past its edge, as a spot's), so the drizzle shows brightest in the light's
       // cone, and the skirt round it at its share (to the middle of its cut-off).
@@ -496,8 +518,9 @@ export class RealLighting {
       rl[n]!.skirt = cone > 0 ? -Math.min(streetLampProfile.value.x, 0) : 0;
       rl[n]!.outer = (streetLampProfile.value.z + streetLampProfile.value.w) / 2; n++;
     };
-    const spot = (light: THREE.SpotLight) => {
+    const spot = (light: THREE.SpotLight, headlamp = false) => {
       if (n >= rl.length || !(light.intensity > 0) || !light.visible) return;
+      rl[n]!.headlamp = headlamp;
       rl[n]!.position.copy(light.position); rl[n]!.colour.copy(light.color); rl[n]!.intensity = light.intensity;
       // A spot light's own beam (a head lamp lights nothing behind its housing), a little past its cone's edge.
       rl[n]!.direction.subVectors(light.target.position, light.position).normalize();
@@ -506,7 +529,7 @@ export class RealLighting {
     };
     const lamps = lampIntensity > 0 ? Math.min(targets.lampHeads.length, RAIN_LAMPS) : 0, first = Math.min(lamps, RAIN_BOX_LAMPS);
     for (let i = 0; i < first; i++) lamp(i);
-    for (const light of targets.headLights) spot(light);
+    for (const light of targets.headLights) spot(light, true);
     for (const light of targets.shopLights) spot(light);
     for (let i = first; i < lamps && n < rl.length; i++) lamp(i);
     this.rainLightCount = n;
@@ -520,13 +543,19 @@ export class RealLighting {
     realLight.exposure = frame.exposure * o.exposure;
     realLight.key.colour.copy(keyLight.color); realLight.key.intensity = keyLight.intensity;
     realLight.key.direction.subVectors(keyLight.position, keyLight.target.position).normalize();
+    // Keep the arcade valleys' broad return in the lighting pass so
+    // surfaces see it in the street probe and in the main view alike.
+    const valley = input.courseStyle === 0 || input.courseStyle === 2;
+    this.skyView.light(realLight.key.direction, keyLight.color, keyLight.intensity, frame.shopColour, gain,
+      frame.moon > 0, valley ? Math.max(0, o.skyViewBounce) / .35 : 0);
     realLight.fill.sky.copy(fill.color); realLight.fill.ground.copy(fill.groundColor); realLight.fill.intensity = fill.intensity;
     realLight.white.set(white[0], white[1], white[2]).lerp(UNIT, 1 - Math.min(Math.max(o.whiteBalance, 0), 1));
     realLight.bloom = Math.min(1, frame.bloom);
     realLight.ao = 1 + (frame.ao - 1) * THREE.MathUtils.clamp(o.aoWeight, 0, 1);
     // The photograph's road: world.ts's damp at the hour's share (a clear moonlit night's road is dry), wet by any rain.
     // world.ts hands it to ROAD's film and CARS' lamp tracks in the real picture.
-    realLight.rain = frame.rain; realLight.wet = o.dryRoad > 0 ? realRoadWetness(input.wet, input.weather, frame) : Math.max(input.wet, Math.min(1, 1.25 * frame.rain));
+    realLight.rain = frame.rain;
+    realLight.wet = o.dryRoad > 0 ? realRoadWetness(input.wet, input.weather, frame, input.route) : Math.max(input.wet, Math.min(1, 1.25 * frame.rain));
     realLight.night = frame.night; realLight.cloud = frame.cloud;
     realLight.fog.copy(fog.color); realLight.fogDensity = fog.density; realLight.mist = this.air.mist;
     set(realLight.lamps.colour, frame.lampColour); realLight.lamps.intensity = lampIntensity; realLight.lamps.halo = frame.lampHalo * o.halos;
@@ -583,7 +612,7 @@ export class RealLighting {
     if (!frame || !(o.rig > 0)) return;
     const level = worldGi.level.value;
     level.x *= Math.max(o.shops, 0);
-    level.y *= frame.giFillShare * Math.max(o.fill, 0);
+    level.y *= frame.giFillShare * Math.max(o.fill, 0) * this.nightFill;
     level.w *= frame.lampLevel * Math.max(o.lamps, 0) * LAMP_SPILL;
   }
 
@@ -596,10 +625,11 @@ export class RealLighting {
     const frame = this.frame, o = lightOptions;
     // The mist lies on the ground under the camera: the chase view's 2.5 m, the bumper's, the aerial view's 42.
     this.air.cameraHeight = camera.position.y - roadHeight;
+    if (this.cones.mesh.visible) this.cones.placeMist(this.air, still ? 0 : this.rainTime, frame?.night ?? 0);
     // The clouds stand over the land: they pass overhead as the car drives (drawn by the sky's drift redraws).
     this.sky.origin.set(camera.position.x, camera.position.z);
     const clear = frame && o.sky > 0 ? (1 - frame.cloud) * frame.night : 0;
-    this.stars.update(camera, clear * clear * STARS * o.stars, this.moonDirection, frame?.moon ? clear * MOON * o.stars : 0,
+    this.stars.update(camera, clear * clear * STARS * o.stars * (this.sky.spa ? .18 : 1), this.moonDirection, frame?.moon ? clear * MOON * o.stars : 0,
       (frame?.fogDensity ?? 0) * 60);
     const amount = frame && o.rig > 0 && o.rainDraw > 0 ? frame.rain : 0;
     this.rain.update(camera, width, height, this.rainTime, dt, amount, this.wind, this.rainLights,

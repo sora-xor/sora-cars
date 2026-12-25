@@ -49,12 +49,15 @@ test('only the real picture\'s streak program carries the fragmented column, and
   const real = await streakProgram('real', true);
   try {
     assert.match(real.shader.fragmentShader, /if \(tailFrag\.x > \.5\)/);
+    assert.match(real.shader.fragmentShader, /soraFilmContinuity\(soraRealBasin\(vStreakPos\.xz, foot\)\)/);
+    assert.match(real.shader.fragmentShader, /soraLightFacets\(vStreakPos\.xz, foot, sheet\)/);
     assert.equal((real.shader.uniforms.tailFrag!.value as THREE.Vector4).x, CARS_DEFAULTS.streakFragments > 0 ? 1 : 0);
     assert.ok((real.shader.uniforms.tailNear!.value as THREE.Vector4).z > 0);
   } finally { real.streaks.dispose(); }
   for (const picture of ['pixel', 'clean'] as const) {
     const old = await streakProgram(picture);
     assert.doesNotMatch(old.shader.fragmentShader, /tailFrag/, `${picture} keeps its program`);
+    assert.doesNotMatch(old.shader.fragmentShader, /soraFilmContinuity/);
     assert.equal(old.shader.uniforms.tailFrag, undefined);
     old.streaks.dispose();
   }
@@ -130,10 +133,14 @@ void main() { outHit = vec4(layerBeadHit(vec3(gl_FragCoord.xy * .002, .4), vec3(
         gl.uniform1f(gl.getUniformLocation(p, 'size'), size);
         gl.drawArrays(gl.TRIANGLES, 0, 3);
         const pixels = new Uint8Array(512 * 512 * 4); gl.readPixels(0, 0, 512, 512, gl.RGBA, gl.UNSIGNED_BYTE, pixels);
-        return Array.from(pixels.filter((_, i) => i % 4 === 0).map(v => v > 127 ? 1 : 0));
+        // Send a single binary string per sample. Serialising over a million individual
+        // numbers through Playwright can exceed the test timeout on a busy machine.
+        const bits = new Uint8Array(pixels.length / 4);
+        for (let i = 0; i < bits.length; i++) bits[i] = pixels[i * 4] > 127 ? 1 : 0;
+        return bits.join('');
       });
-    })(${JSON.stringify({ fragment, sizes, share })})`) as number[][];
-    return hits.map(h => Uint8Array.from(h));
+    })(${JSON.stringify({ fragment, sizes, share })})`) as string[];
+    return hits.map(h => Uint8Array.from(h, Number));
   } finally { await browser.close(); }
 }
 

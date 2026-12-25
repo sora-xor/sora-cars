@@ -1,9 +1,27 @@
 # The real picture: pipeline (rounds 26-27)
 
-The real picture (`?picture=real`) draws a photorealistic world with the cars kept as pixel art on purpose. This
+The real picture (`?picture=real`) composites the car layer and scenery in linear HDR before camera exposure. This
 section covers the frame the pipeline builds around every other area's work: `src/game/three/real/pass.ts` and its
 modules (`pipeline-glsl.ts` shaders, `fullscreen.ts` targets and triangle, `pass-math.ts` and `scale.ts` tested pure
 parts, `car-fallback.ts`, and the contracts other areas use).
+
+## Direct car rendering and street light
+
+The default `cars.linear` path uses the existing depth and part mask, preserves material highlights and
+runs the plate, lens and wheel computations at the output grid. Set `cars.linear` to zero to compare the
+older illustrated export. Pixel and Clean retain their existing settings.
+
+The world pass reads diffuse return from the last trace alongside ambient visibility. The same six
+directions test depth and sample the nearby surfaces facing the receiver. The two colour bands capture
+the warmth of a shop and the cooler light from the open street. The lookup rejects mismatched depth.
+`pipeline.bounce` controls this contribution from zero to one, with a default of 0.65. It follows the
+ambient occlusion quality setting. Sources outside the view still depend on the existing scene lights
+and probe.
+
+On wet surfaces the reflection march checks the smaller depth interval after bisection. Where the
+filter footprint crosses a foreground edge, the colour comes from the hit surface. The broad reflection
+uses a bounded share of the local return and stays weak close to a wheel or railing. Water over
+porous stone uses the local dirt and roughness maps, while standing water fills the grooves.
 
 ## Frame order
 
@@ -13,7 +31,7 @@ parts, `car-fallback.ts`, and the contracts other areas use).
 | 1 | World | RGBA16F + DEPTH24 texture at the largest world `maxWorldPixels` allows (a 4K canvas keeps a ~1080p target), drawn in a scaled viewport from its corner | The scene without the cars (`carLayer.hideForWorld()`), single sample, linear HDR, alpha = 1 - gloss (`gloss.ts`). `realSsrOn` is 1 only during this pass, and so is the ambient occlusion's strength (`real/ao.ts`, round 27: the last frame's estimate, reprojected, on the indirect light only; see below). |
 | 2 | Car layer | CARS' `real/car-layer.ts` (picked up by `import.meta.glob`), else `car-fallback.ts` | Unjittered camera, art grid of whole output pixels, premultiplied HDR + coverage, smooth radiance for the trace; GLSL `carLayerAt` / `carLayerDistanceAt` (/ `carLayerRadianceAt`). Preparation calls only the layer's own `prepare`. |
 | 3+4 | World anti-aliasing and car composite | output size, one pass | `aa` 1 (default): FXAA-class edge filter on display-referred luma, combined with the upscale from the world viewport, inside the car composite. `aa` 2: temporal upscaling first (Halton jitter, depth reprojection, YCoCg variance clip, Catmull-Rom history; the two output-size histories are allocated on the first temporal frame and stay 1 x 1 otherwise). Then the nearest art cells, depth-tested per output pixel against the world (a rail in front cuts a cell); depth is read where the (jittered) world shows each pixel. |
-| 5 | Reflections | output / a whole divisor, at most `ssrRows` (720) rows (½ at 1080p and 1440p, ¼ at 4K) | Trace buffer (two targets, ping-ponged: the second holds the ambient occlusion estimated in the same pass, round 27; the pass runs whenever the reflections or the occlusion are on) (radiance of world + the cars' smooth radiance, nearest car of each texel's output footprint, combined view distance); one ray per wet receiver (perspective-correct march, half the steps on rough films, bisection, a recheck at the refined point; car texels launch none); the ground's slope from ROAD's `soraRealGroundSlope(world, footprint, gloss)` bends the receiver's own depth normal (level within 3.6 degrees); Fresnel (F0 .02) applied once, mixed by the hit's confidence (edge, distance and toward-camera fades; open sky only where the ray leaves over sky) with the miss light: the local street probe (`reflections.ts`, sphere-parallax lookup about the followed car) or else `scene.environment`. The trace stores the car-or-world decision as the distance's sign (negative: a car shows there by CARS's `carLayerInFront`, tested per output pixel against that pixel's world depth); the march reads it (no ray from a car texel; a hit on one is a car hit) and never re-decides it. Car hits are flagged (negative alpha). Then a three-level vertical-only pyramid (H/4, H/16, H/64 of the trace; skipped when `stretch` is 0); the composite takes the receiver's own reflection as a receiver-weighted bilinear of its 2 x 2 trace texels and picks the level from the image-space footprint (film roughness, receiver-to-hit distance, eye distance), so lamps make long columns down a wet road. The composite writes HDR alpha = 1 - the share of the receiver's reflection that mirrors a lit car lens (see the lamp rule below). |
+| 5 | Reflections | output / a whole divisor, at most `ssrRows` (720) rows (½ at 1080p and 1440p, ¼ at 4K) | Trace buffer (alternating targets with three attachments for scene radiance, ambient occlusion and volumetric lighting. The pass runs whenever reflections, occlusion or volumetric lighting are on) (radiance of world + the cars' smooth radiance, nearest car of each texel's output footprint, combined view distance); one ray per wet receiver (perspective-correct march, half the steps on rough films, bisection, a recheck at the refined point; car texels launch none); the ground's slope from ROAD's `soraRealGroundSlope(world, footprint, gloss)` bends the receiver's own depth normal (level within 3.6 degrees); Fresnel (F0 .02) applied once, mixed by the hit's confidence (edge, distance and toward-camera fades; open sky only where the ray leaves over sky) with the miss light: the local street probe (`reflections.ts`, sphere-parallax lookup about the followed car) or else `scene.environment`. The trace stores the car-or-world decision as the distance's sign (negative: a car shows there by CARS's `carLayerInFront`, tested per output pixel against that pixel's world depth); the march reads it (no ray from a car texel; a hit on one is a car hit) and never re-decides it. Car hits are flagged (negative alpha). Then a three-level vertical-only pyramid (H/4, H/16, H/64 of the trace; skipped when `stretch` is 0); the composite takes the receiver's own reflection as a receiver-weighted bilinear of its 2 x 2 trace texels and picks the level from the image-space footprint (film roughness, receiver-to-hit distance, eye distance), so lamps make long columns down a wet road. The composite writes HDR alpha = 1 - the share of the receiver's reflection that mirrors a lit car lens (see the lamp rule below). |
 | 6 | Late layer | output size, depth rebuilt from world + cars | Objects on `REAL_LATE_LAYER` (4): rain, spray, sparks. After AA and reflections, so they never ghost or mirror twice. Drawn from a scene of their own (`lateScene`): the outermost objects on the layer (from the scene census, and a full census when the scene gains or loses a child), shown only while they and their ancestors are, held without re-parenting at the world pass's matrices; no lights (none is on that layer), the scene's fog and environment. Preparation still renders the whole scene. |
 | 7 | Bloom | six levels from the output / a whole divisor nearest `bloomRows` (540) rows | A down chain only: 13 taps (Karis average and the soft knee `bloomKnee` on the first level, whose taps spread when it skips octaves). No up chain: the output samples the levels bicubically (B-spline, four bilinear taps), a core lobe (levels 0-2) and a wide lobe (3-5, `bloomWide` x the core). Over the pixel cars (in front of the world) only level 0 (`carGlare` 0): a lamp's haze lies on the street around a car, never over its cells. |
 | 8 | Output | canvas | The lens's veiling glare (`veil` x the frame's mean light from the smallest bloom level, added evenly and without colour; not over the pixel cars), exposure x white balance (LIGHT's `useRealLight`) x `exposure`, the grade (`REAL_GRADE_GLSL`: `contrast` about mid grey on Rec. 709 luminance, colour ratios kept, and `saturation` about luminance; `realGradeInverse` undoes it exactly for the car layer's export), the chroma toe (below `chromaToe` the darks lose their colour toward black, the cars excepted), one tone map (ACES default; Neutral, AgX), sRGB, film grain (`grain`: a 256 x 256 tile of Gaussian noise blurred to clumps 2-3 px across, the channels 90% shared, fetched at a new offset each frame, strongest in the low mid-tones and nearly absent in black and the highlights; `grainClump` 0: the old per-pixel white noise), vignette. |
@@ -23,12 +41,82 @@ The race canvas follows the display up to 4K in the real picture (`real/canvas.t
 between displays) resizes the backing store (`main.ts`, a re-armed `matchMedia` resolution query); the DPR cap of 2
 stays.
 
+## Sky, street lighting and the chase camera
+
+The sky cube supplies both the visible sky and the light reflected in paint and glass. At sunrise the
+cloud shader samples the nearby wisp and a broader bank along the solar ray. Thin edges catch the sun
+while a bank behind them can still put the folds in shadow. The warm band narrows away from the sun.
+At night the cloud undersides pick up the lights below. The broadcast airship shares the rooftops'
+directional haze and its shading follows the key light as the hull banks.
+
+In the output pass the course palette contributes colour to midtones in proportion to their existing
+chroma. Neutral paper and concrete retain the colour of their illumination. As the peak channel falls,
+dark areas lose saturation at constant luminance. Looking at the peak keeps a bright red streak out of
+the shadow adjustment. On rainy nights a second adjustment to the existing bloom meter keeps brightly
+lit mist from washing out the road. The `nightLens` and `splitTone` switches control these responses.
+
+The road fixture uses [a Blender model of pressed glass](../../art/rosen/README.md). The housing and
+glass keep their two instanced draws. The lens samples a mirrored quarter of the model's emission map
+and returns to the mean as the prisms become smaller than a pixel. Kyoto's six-pane lanterns share the
+material and use their original UVs. The air halo falls away within seven metres of the camera.
+
+A passing car may obscure the player. `world.ts` shares the resulting opacity with the tyre shadows,
+the underside of the car and its wet-road occlusion. The car pass uses a 4 × 4 screen-door pattern so
+the player behind it remains visible. During a fade, `real/chase-fade.ts` checks the nearest surviving
+cell against the world depth and the vehicle ID. At the affected pixels the output pass integrates a
+full period in linear light before tone mapping. This takes nine filtered reads at native resolution,
+or sixteen when each art cell spans several output pixels. Fully visible cars keep their edge filter.
+
+## Volumetric lighting and HDR
+
+Real draws sunlight and moonlight through the local shadow map. The player's low beams pitch with the road
+and scatter more light toward a camera facing the bulbs. At night up to seven nearby rivals also light the mist.
+Their beams follow the measured left and right lenses, including raised pop-up lamps and yellow bulbs.
+The cars' lens glows and wet-road reflections use these same mounts. Scattering from rivals fades between
+24 and 46 metres from the camera. It has no separate shadow map per vehicle.
+
+The wind moves banks of low mist through the headlights and under the streetlights. Both read the same
+3D noise texture as the sky, in world coordinates on the replay clock. Reduced motion holds the mist still.
+On wet asphalt
+the slope and roughness of the surface shape the bright streaks under lamps and shop windows. Braking
+brightens the moving reflections and smoked lenses dim them. Set `road.nightGlints` to 0 to compare the
+street reflections with the original treatment.
+
+The trace integrates light up to the nearest visible surface. It takes 20 samples along the view ray for
+the sun or moon, out to 52 metres, and 10 along the stretch that crosses the player's headlights. Only
+rays crossing a rival's light cones take five more samples per pair of lamps. Seven samples capture the
+cool light in the low mist. Up to six street lamps illuminate the length of the view ray inside their
+pools, clipped at the nearest surface. The second RGBA16F attachment stores visibility, stationary
+depth and two bands of diffuse light. Those bands cost four additional bytes per trace texel on each
+of the two history targets. A third stores linear RGB light and combined vehicle and scenery depth in
+RGBA16F. A depth-aware 3 × 3 filter uses one
+texture read per tap to smooth the shafts before bloom. The light fades in over the nearest 6–14 metres
+on vehicles so the player's paint and lettering stay clear.
+
+At 80% and 70% on the automatic quality ladder, the trace keeps the sun or moon and the player's beams at
+10 and 6 samples respectively with a 2 × 2 filter and smooth height mist. Low banks of mist and rival beams
+fade out over a quarter second when entering these levels. Below 70% the trace fades the remaining light
+out over a quarter second, then skips the calculations.
+
+The finish rolls off bright highlights together across all three channels, keeping the colours of signs and wet
+reflections. The car layer stores lamp emission in its depth texture's alpha channel. Only lit lens cells use
+extra display range, so braking brightens the lamps without changing the car's paint or number plate.
+On an HDR display, Real can carry highlights up to four times reference white through an RGBA16F WebGL
+buffer and a float16 HUD canvas in extended sRGB. The game checks display support when it creates the HUD. If either
+canvas lacks support, it maps highlights to SDR. The 2D canvas format is fixed on first use, so moving from an SDR
+display to an HDR display may require a page reload.
+
+For a comparison, use `window.__soraReal.configure('pipeline', { volumetric: 0, hdr: 0 })`.
+Both options default to 1. `volumetric` scales the light scattered by the air. Setting `hdr` to 0 restores the
+previous highlight curve and SDR output. To measure the lighting cost, run `scripts/real-picture-perf.mjs` with
+`--toggles null,volumetric`.
+
 ## Which picture draws, switching, start-up (Codex review 1 #2, #3, #11, #12)
 
 - Support: `RaceWorld` probes every framebuffer attachment layout the three pictures draw with before it reads the
   picture (`picture-support.ts`: a 4 x 4 target each, `checkFramebufferStatus`). Clean needs RGBA16F colour + depth
   (and its multisampled form); pixel also RGBA32F and the three-attachment cell resolve; real also the RGBA16F depth
-  texture and the three-target HDR layout. `graphics.ts racePicture()` draws the chosen picture where it renders, else
+  texture and both three-attachment layouts for the cars and trace. `graphics.ts racePicture()` draws the chosen picture where it renders, else
   pixel, else clean; with none the race uses the 2D compatibility renderer. `getPixelFinish` and `isRealPicture`
   follow that effective picture (so do the real light rig and rain); `getPicture` keeps the player's choice. Half
   floats only: clean. No float targets: the 2D renderer. The race canvas's `data-drawable-pictures` lists the result.
@@ -88,13 +176,9 @@ stays.
 - Light inputs: `useRealLight({ exposure, white, bloom, haze })` (`real/frame.ts`).
 - Frame snapshot (read only): `realFrame` (`real/frame.ts`), published by `RaceWorld.draw` just before the pass.
 - Late layer: `REAL_LATE_LAYER` (`real/late.ts`).
-- Lamp reflections, ONE owner (agreed after m3b): CARS's analytic streak owns a lamp's light on the wet film (its shape,
-  its break-up, its clamp); the trace mirrors the body and the world with the lens at its finished colour
-  (`cars.lampReflect` 0), and a traced car cell eases off above `lensKnee` toward `lensCeiling` (hue kept). The HDR
-  frame's alpha after the reflections still holds 1 - the receiver's lit-lens share (a car cell with red above
-  `lampRadiance` and 4x its green and blue), for a streak blended `src x DST_ALPHA + dst` (`cars.streakAlpha` 1); it
-  must stay unused while `lampReflect` is 0, since the finished lens colour passes that test. Evidence:
-  `output/r26/pipeline/sheets/g2-band.png` (the m3b band is the streak: ssr 0 keeps it, streaks 0 removes it).
+- Lamp reflections: the image of the lens in the water (`cars.streakOptics` 1, `real/lamp-image.ts`) owns every lit
+  lens. `cars.lampReflect` is 0 and `pipeline.lampRadiance` is out of reach, so the trace hands no lens over and cuts no
+  hole in the red. The model, its switches and the older two-owner arrangement are in [wet-lamps.md](wet-lamps.md).
 - Grade inverse: `realGradeInverse` in `REAL_GRADE_GLSL`, for layers that must land on finished colours (the cars).
 - Local street probe: `useRealLocalProbe` / `realLocalProbe` (`real/frame.ts`), registered by `reflections.ts`.
 - Static against moving sun-shadow casters (`real/shadows.ts`), one light (LIGHT's key light, no new shadow-casting
@@ -115,7 +199,7 @@ stays.
 ## Options (`window.__soraReal.configure('pipeline', {...})`)
 
 See `pipelineOptions` in `real/pass.ts`: `scale` (0 = dynamic: the default for players; automated browsers get 1),
-`maxWorldPixels`, `aa`, `feedback`, `ssr`, `ssrRows`, `bloomRows`, `ssrSteps`, `ssrDistance`, `stretch`, `gatherRough`, `gatherSharp`, `bloom`, `carGlare`,
+`maxWorldPixels`, `aa`, `feedback`, `ssr`, `ssrRows`, `bloomRows`, `ssrSteps`, `ssrDistance`, `stretch`, `sideScatter`, `gatherRough`, `gatherSharp`, `bloom`, `carGlare`,
 `bloomWide`, `bloomKnee`, `cars`, `tone`, `exposure`, `contrast`, `saturation`, `veil`, `chromaToe`, `probe`, `carRadiance`, `grain`,
 `grainClump`, `vignette`, `halation`, `dither`, and `debug` (1 gloss, 2 reflections alone, 3 ray results: green hit, blue a lit car lens, red miss; 4 ownership: red lamp share, green gloss; 5 the ambient occlusion, white open), `lampRadiance`,
 the ambient occlusion's `ao` (strength, 0 off), `aoRadius` (m), `aoIntensity`, `aoBias` (m per m of distance), `aoBlend` (the new estimate's share
@@ -1006,3 +1090,16 @@ So they give no per-owner shares. Two things still show:
 game's 2D `drawImage` hand-off inside one timer query; see its header). Built-in toggles switch each stage off; a
 comparison with the pixel or clean picture is a fresh page of that picture (an in-page switch across real and not real
 builds a new world), and `--cpu` refuses pictures across the page's family. Wrap every run in the capture lock.
+
+
+For a moving Arcade replay, start Vite and run the following from the project root. Replace the URL
+with the actual development server address. Use the same viewport and route when comparing builds.
+
+```sh
+sh scripts/lib/capture-lock.sh node scripts/real-picture-perf.mjs \
+  --url http://127.0.0.1:5173 --size 1440x810 --scene arcade0@0.012 \
+  --toggles null --drive 0.04:135 --driveFrames 220 --cpu real --out output/arcade-profile
+```
+
+The replay measures renderer cost along a fixed path. To measure displayed gameplay separately, use
+the live race loop with automatic quality. A replay omits part of the game loop and its frame pacing.

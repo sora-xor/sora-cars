@@ -124,7 +124,7 @@ export class FinalizedProvingPanel {
     this.#active = true;
     this.#host.innerHTML = `<main class="workspace native-proof-room" lang="ja">
       <div class="native-proof-heading"><div><p class="eyebrow">SORA MOTOR CLUB · RECORD OFFICE / 記録室</p><h1>走りを、証明に。${subtitle('YOUR DRIVE. PUBLICLY CHECKABLE.')}</h1></div><img src="${import.meta.env.BASE_URL}assets/sora-flag.png" alt="SORA"></div>
-      <p class="native-proof-intro">確定した記録から証明を作り、誰でも同じ結果を確かめられるように。${subtitle('Create a proof from finalized native records, then verify it independently.')}</p>
+      <p class="native-proof-intro">確定記録の保管用証明を作成します。Stockの精算用リプレイは対戦画面で検証してください。${subtitle('Create an archival proof from finalized native records. Use the race room to build and verify Stock settlement files.')}</p>
       <div class="native-proof-layout"><form id="native-proof-form" novalidate>
       <fieldset id="native-proof-fields"><legend>01 / 公開ファイル${subtitle('PUBLIC FILES')}</legend>
         <p>ネイティブの検証リクエストと、公開記録の取得元を選んでください。${subtitle('Choose a native request and replay source. Local gameplay JSON is not finalized ledger evidence.')}</p>

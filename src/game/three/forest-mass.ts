@@ -1,7 +1,9 @@
 import * as THREE from 'three';
 import { cityGroundLights } from './period-city/materials';
 import { isRealPicture } from './graphics';
-import { realForestTemplates } from './real/nature-trees';
+import { cedarHabit, realForestTemplates } from './real/nature-trees';
+import { ForestView } from './real/forest-view';
+import { autumnCrown, type WoodlandStand } from './period-planting';
 
 /**
  * Graphics round 25 (forest): the wooded roads' forest, massed. The cutscene paintings of Hakone, Nikko and Irohazaka
@@ -60,12 +62,10 @@ export interface ForestSite {
   readonly verge?: boolean;
   /** The share of each band's trees planted (default 1; a hash keeps the same ones every time). */
   readonly density?: number;
-  /**
-   * The share of each band's sugi kept as sugi (default 1); the rest are broadleaf. Round 27: the real picture's
-   * Irohazaka plants half its bands' sugi, so the slopes past its roadside maples read red and orange with the cedars
-   * dark among them (the repaints), not as a cedar plantation.
-   */
+  /** Multiplier for each band's base conifer share, before local stand variation. */
   readonly sugi?: number;
+  /** Local forest composition in the photographed mountain woods. */
+  readonly stand?: (p: number, side: number) => WoodlandStand;
 }
 
 /** Round 25 forest: the build's default (false draws the scene before the round; the world can also switch it live). */
@@ -161,12 +161,19 @@ export function planForest(site: ForestSite): Float32Array {
         const ground = site.groundAt(x, z);
         if (ground === null || !Number.isFinite(ground) || !clearOfOwnLeg(site, x, z, p)
           || !site.clear(x, z, TRUNK_CLEAR, p, FOREST_MIN_BEYOND)) continue;
-        const sugi = r3 < band.sugi * (site.sugi ?? 1) ? 1 : 0, list = sugi ? tints.sugi : tints.broad;
+        // Keep the ridge a little darker than the lower bank. The two bands'
+        // base conifer shares bracket .25, before the local altitude adjustment.
+        const stand = site.stand?.(p, side);
+        const conifer = band.sugi * (site.sugi ?? 1) * (stand ? stand.conifer / .25 : 1);
+        const sugi = r3 < conifer, list = sugi ? tints.sugi : tints.broad;
+        const crown = stand && !sugi && site.season === 'autumn'
+          ? autumnCrown(stand, (r3 - conifer) / (1 - conifer)) : 'oak';
+        const species = sugi ? 1 : crown === 'maple' ? 2 : crown === 'beech' ? 3 : 0;
         tint.set(list[Math.floor(hash(i, side + 17, b * 16 + lane) * list.length)]!);
         const scale = band.scale[0] + (band.scale[1] - band.scale[0]) * hash(side + 19, b * 16 + lane, i);
         const tall = .88 + .24 * hash(i, side + 23, lane);
         const lamp = nearestLamp(site.lamps, x, ground + 7, z);
-        out.push(x, ground - .15, z, r1 * Math.PI * 2 + r2 * 3, scale, scale * tall, sugi, tint.r, tint.g, tint.b,
+        out.push(x, ground - .15, z, r1 * Math.PI * 2 + r2 * 3, scale, scale * tall, species, tint.r, tint.g, tint.b,
           lamp?.x ?? 0, lamp?.y ?? 0, lamp?.z ?? 0, lamp ? 1 : 0, p);
       }
     }
@@ -405,9 +412,10 @@ export class ForestMass {
   private plan: Float32Array = new Float32Array(0);
   private site: ForestSite | null = null;
   private readonly meshes: THREE.InstancedMesh[];
+  private readonly views: ForestView[] = [];
   /** Round 26, the real picture: each template's bark, drawn with its crown's instances (same matrices). */
   private readonly barks: (THREE.InstancedMesh | null)[] = [];
-  /** The real picture's broadleaf of the course's season (autumn: maples) takes the broadleaf slots. */
+  /** Autumn routes without a mixed stand turn all broadleaf crowns to maple. */
   private autumn = false;
   private readonly tints: THREE.InstancedBufferAttribute[] = [];
   private readonly lamps: THREE.InstancedBufferAttribute[] = [];
@@ -420,11 +428,9 @@ export class ForestMass {
 
   constructor() {
     this.group.name = 'Round 25 forest mass';
-    // Round 26: the real picture plants photographed trees (real/nature-trees.ts): mizunara oak, sugi and, in autumn,
-    // maples, each three levels of bark and leaf-cluster cards, the bark drawn with its crown's instance matrices.
+    // Three levels per species. Bark and foliage share the same instance matrices.
     const real = isRealPicture() ? realForestTemplates() : null;
     const material = real ? null : forestMaterial();
-    // Broadleaf near, broadleaf far, sugi near, sugi far.
     // Three levels of detail each: the close crowns' outlines stay round where a lump is a dozen art cells across.
     const geometries = real ? real.map(t => t.leaves) : [broadleaf(2), broadleaf(1), broadleaf(0), sugi(16, 9), sugi(11, 8), sugi(6, 5)];
     this.meshes = geometries.map((geometry, i) => {
@@ -433,7 +439,7 @@ export class ForestMass {
       geometry.setAttribute('forestTint', tint); geometry.setAttribute('forestLamp', lamp);
       this.tints.push(tint); this.lamps.push(lamp);
       const mesh = new THREE.InstancedMesh(geometry, real ? real[i]!.materials.foliage : material!, CAPACITY);
-      mesh.name = `Forest mass ${['broadleaf close', 'broadleaf near', 'broadleaf far', 'sugi close', 'sugi near', 'sugi far', 'maple close', 'maple near', 'maple far'][i]}`;
+      mesh.name = `Forest mass ${['broadleaf', 'sugi', 'maple', 'beech'][Math.floor(i / 3)]} ${['close', 'near', 'far'][i % 3]}`;
       mesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
       // Culled tree by tree along the road; no shadow of their own (the crowns' grey carries their shade).
       mesh.frustumCulled = false; mesh.castShadow = false; mesh.receiveShadow = true;
@@ -446,6 +452,7 @@ export class ForestMass {
         bark.instanceMatrix = mesh.instanceMatrix;
         bark.name = `${mesh.name} bark`; bark.frustumCulled = false; bark.castShadow = false; bark.receiveShadow = true; bark.count = 0;
         this.barks.push(bark); this.group.add(bark);
+        this.views.push(new ForestView(mesh, bark, tint, lamp));
       }
       return mesh;
     });
@@ -457,6 +464,17 @@ export class ForestMass {
   /** Instances drawn now, per template. */
   get counts(): number[] { return this.meshes.map(mesh => mesh.count); }
   get planned(): number { return this.plan.length / FOREST_STRIDE; }
+
+  /** Use the actual projection, including any jitter, immediately before
+   * submitting the scene. Shadow maps and preparation use the entire stand. */
+  beginView(scene: THREE.Scene, camera: THREE.Camera) {
+    if (!this.group.visible || this.group.parent !== scene || (camera as THREE.ArrayCamera).isArrayCamera) return;
+    for (const view of this.views) view.begin(camera);
+  }
+
+  endView() {
+    for (const view of this.views) view.end();
+  }
 
   /** Live switch (false: the frame before the round), applied at once. */
   get enabled(): boolean { return this.on; }
@@ -471,7 +489,7 @@ export class ForestMass {
   setCourse(site: ForestSite | null): void {
     this.site = site;
     this.plan = site && FOREST_MASS_R25 ? planForest(site) : new Float32Array(0);
-    this.autumn = site?.season === 'autumn' && this.meshes.length > 6;
+    this.autumn = site?.season === 'autumn' && !site.stand && this.meshes.length > 6;
     this.lastProgress = NaN;
     for (const mesh of this.meshes) mesh.count = 0;
     for (const bark of this.barks) if (bark) bark.count = 0;
@@ -509,14 +527,18 @@ export class ForestMass {
     for (const mesh of this.meshes) mesh.count = 0;
     for (const { i, d } of picked) {
       const o = i * FOREST_STRIDE, species = plan[o + 6]!, level = d < CLOSE ? 0 : d < NEAR ? 1 : 2;
-      const slot = (species === 0 && this.autumn ? 2 : species) * 3 + level;
+      // The painted forest has a single template for all broadleaves.
+      const kind = species === 0 && this.autumn ? 2 : species;
+      const slot = (kind * 3 < this.meshes.length ? kind : 0) * 3 + level;
       const mesh = this.meshes[slot]!;
       if (mesh.count >= CAPACITY) continue;
       const k = mesh.count++;
       this.position.set(plan[o]!, plan[o + 1]!, plan[o + 2]!);
       this.quaternion.setFromAxisAngle(this.up, plan[o + 3]!);
       this.scale.set(plan[o + 4]!, plan[o + 5]!, plan[o + 4]!);
-      mesh.setMatrixAt(k, this.matrix.compose(this.position, this.quaternion, this.scale));
+      this.matrix.compose(this.position, this.quaternion, this.scale);
+      if (this.barks.length && kind === 1) cedarHabit(this.matrix, i);
+      mesh.setMatrixAt(k, this.matrix);
       this.tints[slot]!.setXYZ(k, plan[o + 7]!, plan[o + 8]!, plan[o + 9]!);
       this.lamps[slot]!.setXYZW(k, plan[o + 10]!, plan[o + 11]!, plan[o + 12]!, plan[o + 13]!);
     }

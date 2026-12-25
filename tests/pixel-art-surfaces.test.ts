@@ -351,6 +351,11 @@ test('mover boxes come from opaque visible meshes and stay above the resting pla
   assert.equal(movers.min[0]!.w, 0, 'no previous transform on the first frame');
   assert.ok(Math.abs(movers.max[0]!.x - 0.93) < 1e-6 && Math.abs(movers.max[0]!.z - 2.13) < 1e-6, 'opaque body only');
   assert.ok(Math.abs(movers.min[0]!.y - 0.08) < 1e-6, 'the road under the car stays world anchored');
+  const isolated = createMovers(true);
+  isolated.set([car]);
+  isolated.update();
+  assert.ok(isolated.min[0]!.y < 0 && isolated.min[0]!.y >= -.03, 'the isolated car layer owns the full tyre down to the contact patch');
+  assert.deepEqual(isolated.max[0], movers.max[0]);
   // World to local really is the inverse of the car's transform.
   const local = new THREE.Vector3(10, 1, 20).applyMatrix4(movers.toLocal[0]!);
   assert.ok(Math.abs(local.y - 1) < 1e-6 && local.length() < 1.01);

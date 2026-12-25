@@ -1,5 +1,6 @@
+import { fixturePqKey, fixturePqSeed } from '../tests/helpers/peer-pq.ts';
 import { withOwnedResources } from './lib/harness-lifecycle.mjs';
-import { admissionCommitment, manifestCommitment } from '../src/chain/certificates.ts';
+import { admissionCommitment, disputeCommitment, manifestCommitment } from '../src/chain/certificates.ts';
 import { RULES } from '../src/game/rules.ts';
 import { currentGameFixtures } from './lib/current-game-fixtures.mjs';
 import { AccountAddress } from '@iroha/iroha-js';
@@ -13,12 +14,12 @@ import { encodeRaceValueV1 } from '@iroha/iroha-js/race';
 const evidence = process.env.SORA_CARS_TEST_OUTPUT ?? 'output/browser';
 const fixture = currentGameFixtures();
 const open = structuredClone(fixture.vectors.find(v => v.name === 'OpenGameSessionV1').value);
-const generated = JSON.parse(await readFile('src/game/generated/race-v1-kernels.json', 'utf8'));
+const generated = JSON.parse(await readFile('src/game/generated/stock-profile.json', 'utf8'));
 // The native corpus is generic transport material, not a SORA CARS session.
 // Build this explicitly synthetic browser scenario with the compiled race schema.
-open.manifest.profile_id = gameHashLiteralV1(Buffer.from(generated.profile_id, 'hex'));
+open.manifest.profile_id = gameHashLiteralV1(Buffer.from(generated.profileId, 'hex'));
 open.manifest.application_parameters = Array.from(encodeRaceValueV1('RaceTrackV1', { kind: 'neon_tokyo', value: null }));
-open.manifest.max_participant_data_bytes = 1;
+open.manifest.max_participant_data_bytes = 1953;
 open.manifest.max_ticks = RULES.maxTicks;
 open.manifest.access = { kind: 'public', public_key: null };
 const network = fixture.network_id, session = open.session_id;
@@ -26,7 +27,7 @@ const key = new Uint8Array(32).fill(27), publicKey = Buffer.from(ed25519.getPubl
 const hash = n => gameHashLiteralV1(new Uint8Array(32).fill(n | 1));
 const commitment = n => 'game384:' + n.toString(16).padStart(2, '0').toUpperCase().repeat(48);
 const baseRecord = fixture.vectors.find(v => v.name === 'GameSessionRecordV1' && v.case === 'active').value;
-const raw = { ...structuredClone(baseRecord), version: 1, network_id: network, session_id: session, manifest: open.manifest, profile_id: open.manifest.profile_id, manifest_commitment: hash(11), asset_definition: open.asset_definition, stake: '1', payout_scale: 28, verification_id: null, terminal_at_height: null, payout_claims: [], item_stakes: [], resources: [], participants: [27, 29].map((n, i) => ({ account: AccountAddress.fromAccount({ algorithm: 'ed25519', publicKey: ed25519.getPublicKey(new Uint8Array(32).fill(n)) }).toI105(), input_key: `ed0120${Buffer.from(ed25519.getPublicKey(new Uint8Array(32).fill(n))).toString('hex').toUpperCase()}`, application_data: [i], dnf_at_tick: null })), admission_commitment: hash(13), phase: { kind: 'playing', value: null }, revision: '1', epoch: '0', deadline_height: '150', checkpoint: null, pending_certificate: null, next_tick: 0, input_commitments: [null, null], input_reveals: [null, null], checkpoint_history: [], certified_batches: [], forced_batches: [], dispute_commitment: commitment(15), result: null };
+const raw = { ...structuredClone(baseRecord), version: 1, network_id: network, session_id: session, manifest: open.manifest, profile_id: open.manifest.profile_id, manifest_commitment: hash(11), asset_definition: open.asset_definition, stake: '1', payout_scale: 28, verification_id: null, terminal_at_height: null, payout_claims: [], item_stakes: [], resources: [], participants: [27, 29].map((n, i) => ({ account: AccountAddress.fromAccount({ algorithm: 'ed25519', publicKey: ed25519.getPublicKey(new Uint8Array(32).fill(n)) }).toI105(), input_key: `ed0120${Buffer.from(ed25519.getPublicKey(new Uint8Array(32).fill(n))).toString('hex').toUpperCase()}`, application_data: [i, ...Buffer.from(fixturePqKey(i), 'hex')], dnf_at_tick: null })), admission_commitment: hash(13), phase: { kind: 'playing', value: null }, revision: '1', epoch: '0', deadline_height: '150', checkpoint: null, pending_certificate: null, next_tick: 0, input_commitments: [null, null], input_reveals: [null, null], checkpoint_history: [], certified_batches: [], forced_batches: [], dispute_commitment: commitment(15), result: null };
 raw.manifest_commitment = manifestCommitment(network, session, raw.manifest);
 raw.admission_commitment = admissionCommitment(raw.network_id, raw.session_id, { version: 1, participants: raw.participants.map(({ account, input_key, application_data }) => ({ account, input_key, application_data })), wagers: [], resources: [] });
 // Reject stale or unknown fixture fields before starting any browser resources.
@@ -44,7 +45,7 @@ const browser = own('Chromium browser', await chromium.launch({ headless: true }
   await page.waitForFunction(() => typeof window.setupLiveHarness === 'function');
   await page.evaluate(raw => window.setupLiveHarness(raw), raw);
   await page.locator('summary').filter({ hasText: 'PEER CONNECTION' }).click();
-  const keyFile = { version: 1, kind: 'sora-cars-gameplay-key', network_id: network, session_id: session, public_key: publicKey, private_key: Buffer.from(key).toString('hex') };
+  const keyFile = { version: 1, kind: 'sora-cars-gameplay-key', network_id: network, session_id: session, public_key: publicKey, private_key: Buffer.from(key).toString('hex'), pq_seed: Buffer.from(fixturePqSeed(0)).toString('hex') };
   await page.locator('#live-key-file').setInputFiles({ name: 'gameplay.json', mimeType: 'application/json', buffer: Buffer.from(JSON.stringify(keyFile)) });
   await page.waitForFunction(() => window.liveHarness.messages.some(m => m.includes('key restored')));
   await page.locator('[data-live="challenge"]').click();
@@ -73,7 +74,11 @@ const browser = own('Chromium browser', await chromium.launch({ headless: true }
   await page.locator('summary').filter({ hasText: 'PEER CONNECTION' }).click();
   const forged = structuredClone(bundle); forged.checkpoint.checkpoint.state_root = commitment(21);
   await page.locator('#live-replay-file').setInputFiles({ name: 'forged.json', mimeType: 'application/json', buffer: Buffer.from(JSON.stringify(forged)) });
-  await page.waitForFunction(() => window.liveHarness.messages.some(m => m.includes('does not match')));
+  await page.waitForFunction(() => window.liveHarness.messages.some(m => m.includes('Snapshot certificate requires')));
+  const swapped = structuredClone(bundle); swapped.pq_signatures.reverse();
+  await page.locator('#live-replay-file').setInputFiles({ name: 'swapped.json', mimeType: 'application/json', buffer: Buffer.from(JSON.stringify(swapped)) });
+  await page.waitForFunction(() => window.liveHarness.messages.some(m => m.includes('ML-DSA-65 snapshot signature')));
+  assert.equal(await page.evaluate(() => window.liveHarness.messages.some(m => m.includes('tick 12 matches'))), false);
   await page.locator('#live-replay-file').setInputFiles({ name: 'signed-replay.json', mimeType: 'application/json', buffer: Buffer.from(JSON.stringify(bundle)) });
   await page.waitForFunction(() => window.liveHarness.messages.some(m => m.includes('tick 12 matches')));
   await page.evaluate(() => window.liveHarness.observer());
@@ -111,6 +116,7 @@ const browser = own('Chromium browser', await chromium.launch({ headless: true }
   await entry.waitForFunction(() => window.liveHarness.batches.length === 1);
   const batch = await entry.evaluate(() => window.liveHarness.batches[0]);
   assert.deepEqual(batch.join.JoinGameSessionV1.resources, []);
+  assert.equal(batch.join.JoinGameSessionV1.application_data.length, 1953);
   assert.equal(batch.join.JoinGameSessionV1.session_id, session);
   assert.equal(batch.join.JoinGameSessionV1.expected_stake, lobby.stake);
   assert.equal(batch.join.JoinGameSessionV1.expected_asset_definition, lobby.asset_definition);
@@ -146,25 +152,45 @@ const browser = own('Chromium browser', await chromium.launch({ headless: true }
   await entry.evaluate(async record => { window.liveHarness.replaceEndpointRecord(record); await window.liveHarness.panel.open(record.session_id); }, nextRoom);
   await entry.evaluate(async () => { window.liveHarness.releaseRead(); await window.heldRoomRefresh; });
   assert.equal(await entry.evaluate(() => window.liveHarness.panel.record.race_id), nextRoom.session_id);
-  const workerPage = await browser.newPage({ viewport: { width: 1100, height: 850 } });
-  workerPage.on('pageerror', error => errors.push(error.message));
-  await workerPage.goto('http://127.0.0.1:5176/tests/live-harness.html');
-  await workerPage.waitForFunction(() => typeof window.setupLiveHarness === 'function');
+  const proofPage = await browser.newPage({ viewport: { width: 1100, height: 850 } });
+  proofPage.on('pageerror', error => errors.push(error.message));
+  await proofPage.goto('http://127.0.0.1:5176/tests/live-harness.html');
+  await proofPage.waitForFunction(() => typeof window.setupLiveHarness === 'function');
   const proofRecord = { ...structuredClone(raw), manifest_commitment: manifestCommitment(network, session, raw.manifest) };
-  await workerPage.evaluate(record => window.setupLiveHarness(record), proofRecord);
-  const terminal = await workerPage.evaluate(ticks => window.liveHarness.certifiedSnapshot(ticks, 2), RULES.maxTicks);
+  await proofPage.evaluate(record => window.setupLiveHarness(record), proofRecord);
+  const terminal = await proofPage.evaluate(ticks => window.liveHarness.certifiedSnapshot(ticks, 2), RULES.maxTicks);
   assert.equal(terminal.checkpoint.checkpoint.terminal, true, `a braking race is terminal at the ${RULES.maxTicks}-tick limit`);
-  await workerPage.locator('summary').filter({ hasText: 'PEER CONNECTION' }).click();
-  await workerPage.locator('#live-replay-file').setInputFiles({ name: 'terminal-replay.json', mimeType: 'application/json', buffer: Buffer.from(JSON.stringify(terminal)) });
-  await workerPage.waitForFunction(ticks => window.liveHarness.messages.some(message => message.includes(`tick ${ticks} matches`)), RULES.maxTicks);
-  assert.equal(await workerPage.locator('a[href="#/prove"]').count(), 1);
-  assert.equal(await workerPage.locator('#live-worker, [data-live="worker"], [data-live="prove-request"]').count(), 0);
-  await workerPage.locator('a[href="#/prove"]').scrollIntoViewIfNeeded();
-  await workerPage.screenshot({ path: `${evidence}/native-proof-entry-japanese.png`, fullPage: true });
-  assert.equal(await workerPage.evaluate(() => window.liveHarness.sent.length), 0);
+  await proofPage.locator('summary').filter({ hasText: 'PEER CONNECTION' }).click();
+  await proofPage.locator('#live-replay-file').setInputFiles({ name: 'terminal-replay.json', mimeType: 'application/json', buffer: Buffer.from(JSON.stringify(terminal)) });
+  await proofPage.waitForFunction(ticks => window.liveHarness.messages.some(message => message.includes(`tick ${ticks} matches`)), RULES.maxTicks);
+  // Use the signed gameplay checkpoint as the selected endpoint certificate.
+  // The observer has no wallet and never receives either driver's signing keys.
+  await proofPage.evaluate(async ({ checkpoint, tick, dispute }) => {
+    const h = window.liveHarness;
+    h.observer();
+    h.replaceEndpointRecord({ ...h.snapshot(), checkpoint, next_tick: tick, dispute_commitment: dispute, phase: { kind: 'awaiting_proof', value: null }, revision: '2' });
+    await h.panel.refresh();
+  }, { checkpoint: terminal.checkpoint, tick: RULES.maxTicks, dispute: disputeCommitment({ ...proofRecord, checkpoint: terminal.checkpoint }) });
+  assert.equal(await proofPage.locator('#live-worker, [data-live="worker"], [data-live="prove-request"]').count(), 0);
+  const [download] = await Promise.all([
+    proofPage.waitForEvent('download', { timeout: 120_000 }),
+    proofPage.locator('[data-live="build-proof"]').click({ timeout: 120_000 }),
+  ]);
+  const proofPath = await download.path();
+  const settlement = JSON.parse(await readFile(proofPath, 'utf8'));
+  assert.deepEqual(Object.keys(settlement).sort(), ['outcome', 'proof']);
+  assert.equal(settlement.outcome.terminal_tick, RULES.maxTicks);
+  assert.equal(settlement.proof.profile_id, proofRecord.profile_id);
+  assert.ok(settlement.proof.proof_bytes.length <= 96 * 1024);
+  await proofPage.locator('#live-proof-file').setInputFiles(proofPath);
+  await proofPage.waitForFunction(() => window.liveHarness.messages.some(message => message.includes('Replay and signatures verified')), undefined, { timeout: 120_000 });
+  assert.equal(await proofPage.locator('[data-live="settle"]').isDisabled(), true);
+  await proofPage.locator('[data-live="build-proof"]').scrollIntoViewIfNeeded();
+  await proofPage.screenshot({ path: `${evidence}/stock-proof-entry-japanese.png`, fullPage: true });
+  assert.equal(await proofPage.evaluate(() => window.liveHarness.sent.length), 0);
   assert.deepEqual(errors, []);
   await mkdir('artifacts', { recursive: true });
-  return { passed: true, primaryLanguage: 'ja', subtitles: 'en', checks: ['scoped input-key restoration', 'phase-correct commitment and reveal', 'duplicate evidence suppression', 'forged replay rejected', 'public observer access', 'no default NFT stake', 'unreviewed inventory ignored', 'wallet change clears selected NFT', 'one atomic join plus NFT stake with signed exact asset/stake/manifest and separate fee', 'same-revision hidden price increase cannot replace displayed or signed terms', 'old in-flight room read cannot overwrite a newer room', 'full terminal signed replay remains recovery evidence', 'native finalized-proof room replaces the application JSON worker'], transport: 'explicit mocked wallet/ledger; real canonical instruction builders, replay simulation and Ed25519 verification', independentFinality: false, errors };
+  return { passed: true, primaryLanguage: 'ja', subtitles: 'en', checks: ['scoped input-key restoration', 'phase-correct commitment and reveal', 'duplicate evidence suppression', 'forged replay rejected', 'public observer access', 'no default NFT stake', 'unreviewed inventory ignored', 'wallet change clears selected NFT', 'one atomic join plus NFT stake with signed exact asset/stake/manifest and separate fee', 'same-revision hidden price increase cannot replace displayed or signed terms', 'old in-flight room read cannot overwrite a newer room', 'full terminal signed replay remains recovery evidence', 'observer exports and rechecks Stock settlement without a wallet or proving service'], transport: 'explicit mocked wallet/ledger; real canonical instruction builders, replay simulation, Ed25519 and ML-DSA-65 verification', independentFinality: false, errors };
 
 });
 await writeFile(reportPath, JSON.stringify(report, null, 2));

@@ -152,8 +152,10 @@ function verifyQualifiedSources(read = sourceText): void {
   assert.equal(qualification.schema, 'sora-cars-soundtrack-source-qualification-v1');
   assert.equal(qualification.historicalAudio.sha256, manifest.sourceHashes['src/game/audio.ts']);
   assert.equal(sha256(read(qualification.historicalAudio.file)), manifest.sourceHashes['src/game/audio.ts'], 'historical renderer fixture is the exact exported source');
+  assert.equal(qualification.historicalSynth.sha256, manifest.sourceHashes['src/game/music-synth.ts']);
+  assert.equal(sha256(read(qualification.historicalSynth.file)), manifest.sourceHashes['src/game/music-synth.ts'], 'historical synthesizer is the exact exported source');
   assert.equal(qualification.historicalCues.sha256, manifest.sourceHashes['src/game/music-cues.ts']);
-  assert.deepEqual(Object.keys(qualification.reviewedCurrentSources).sort(), ['src/game/audio.ts', 'src/game/music-cues.ts', 'src/game/story-place-themes.ts']);
+  assert.deepEqual(Object.keys(qualification.reviewedCurrentSources).sort(), ['src/game/audio.ts', 'src/game/music-cues.ts', 'src/game/music-synth.ts', 'src/game/story-place-themes.ts']);
   for (const [source, expected] of Object.entries(qualification.reviewedCurrentSources)) {
     assert.equal(sha256(read(source)), expected, `${source} changed: independently review renderer compatibility before changing this qualification`);
   }
@@ -167,7 +169,7 @@ test('historic export provenance and exact qualified current renderer sources ar
 });
 
 test('source qualification rejects renderer, synthesis, cue, import dependency and historical fixture drift', () => {
-  for (const source of [...exportSources, 'src/game/story-place-themes.ts', qualification.historicalAudio.file]) {
+  for (const source of [...exportSources, 'src/game/story-place-themes.ts', qualification.historicalAudio.file, qualification.historicalSynth.file]) {
     assert.throws(() => verifyQualifiedSources(file => sourceText(file) + (file === source ? '\n// unreviewed change\n' : '')),
       { name: 'AssertionError' }, source);
   }
@@ -175,7 +177,7 @@ test('source qualification rejects renderer, synthesis, cue, import dependency a
 
 test('current renderer preserves every complete released score and its synthesizer schedule', () => {
   verifyQualifiedSources();
-  const historical = compileAudioSource(sourceText(qualification.historicalAudio.file));
+  const historical = compileAudioSource(sourceText(qualification.historicalAudio.file), sourceText(qualification.historicalSynth.file));
   const current = compileAudioSource(sourceText('src/game/audio.ts'));
   MUSIC_LIBRARY.forEach((song, index) => {
     assert.deepEqual(traceSoundtrack(current, index), traceSoundtrack(historical, index), `${song.file}: complete Web Audio schedule matches the manifest-pinned renderer`);

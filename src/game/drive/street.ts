@@ -1,8 +1,10 @@
+import type { StreetDriveRevision } from '../street/period-road';
 import type { StreetObject } from '../street/objects';
 import type { StreetCarState, StreetRaceState } from '../street/session';
 import type { CompiledStreetTrack } from '../street/track';
 import { TAU, atan2, wrapAngle } from './dmath';
 import { RECOVERY_NOTICE } from './hud';
+import { copyBody, type CarBody } from './parts';
 import { DriveStatus, RECOVERY_TICKS, type DriveCar, type DriveRace } from './race';
 import { streetDriveRace } from './setup';
 
@@ -14,6 +16,8 @@ export interface DriveStreetCar extends StreetCarState {
   /** Damage points (DAMAGE_LIMIT wrecks) and the detached-part mask. */
   damage: number; damageFront: number; damageRear: number; damageLeft: number; damageRight: number;
   detached: number;
+  /** Crush, hanging panels, bent wheels and coolant (contact version 2). */
+  body?: CarBody;
   /** Front wheel angle (rad, right positive) and steering position for drawing. */
   wheel: number; steer: number;
   braking: number;
@@ -22,7 +26,7 @@ export interface DriveStreetCar extends StreetCarState {
   /** Seconds until the marshals recover a car that has stopped gaining ground, once the HUD shows the wait; otherwise −1. */
   recovery: number;
 }
-export interface DriveStreetState extends StreetRaceState { readonly cars: readonly DriveStreetCar[]; readonly physics: 'drive' }
+export interface DriveStreetState extends StreetRaceState { readonly cars: readonly DriveStreetCar[]; readonly physics: 'drive'; readonly periodWidths?: true; readonly streetRevision?: StreetDriveRevision }
 
 const status = (car: DriveCar) => car.status === DriveStatus.Racing ? 0 : car.status === DriveStatus.Finished ? 1 : car.status === DriveStatus.Wrecked ? 2 : 3;
 
@@ -34,8 +38,9 @@ export function driveStreetState(race: DriveRace, track: CompiledStreetTrack, sk
   for (const event of race.events) if (event.kind === 'prop') hits[event.slot]! += 2 ** event.other;
   return {
     tick: race.tick, done: race.done, worldBrokenMask: race.broken, rain: Number(weather.rain), windMmPerTick: Math.trunc(weather.wind / 100),
-    refundAllForfeit: false, technicalWin: false, physics: 'drive',
-    cars: race.cars.map((car, slot): DriveStreetCar => {
+    refundAllForfeit: false, technicalWin: false, physics: 'drive', periodWidths: race.course.periodWidths, streetRevision: race.course.streetRevision,
+    cars: race.cars.map((driver, slot): DriveStreetCar => {
+      const car = race.displayCar(driver);
       const lap = track.topology === 'circuit' ? Math.floor(car.s / race.course.lapLength) : 0;
       const within = car.s - lap * race.course.lapLength;
       const passed = gates.filter(progress => progress <= within).length;
@@ -52,7 +57,7 @@ export function driveStreetState(race: DriveRace, track: CompiledStreetTrack, sk
         wallContact: Number(car.wall), carContact: Number(car.contact), oil: Number(car.oil), oilCrossed: 0, propHitMask: hits[slot]!,
         skin: skins[slot] ?? slot % 6,
         damage: car.damage.total, damageFront: car.damage.front, damageRear: car.damage.rear, damageLeft: car.damage.left, damageRight: car.damage.right,
-        detached: car.detached, wheel: car.wheel, steer: car.steer, braking: Number(car.braking), solid: Number(race.solid(car)),
+        detached: car.detached, ...(car.body ? { body: copyBody(car.body) } : {}), wheel: car.wheel, steer: car.steer, braking: Number(car.braking), solid: Number(race.solid(car)),
         recovery: car.status === DriveStatus.Racing && car.idle >= RECOVERY_NOTICE ? (RECOVERY_TICKS - car.idle) / 30 : -1,
       };
     }),
@@ -68,6 +73,10 @@ export function driveOutcome(race: DriveRace): Readonly<Record<string, number>> 
     outcome[`c${slot}.progressMm`] = Math.round(car.s * 1000);
     outcome[`c${slot}.damage`] = Math.round(car.damage.total * 1000);
     outcome[`c${slot}.detached`] = car.detached;
+    if (car.body) {
+      outcome[`c${slot}.loose`] = car.body.loose;
+      outcome[`c${slot}.crushMm`] = Math.round(car.body.crush.reduce((sum, depth) => sum + depth, 0) * 1000);
+    }
   });
   return Object.freeze(outcome);
 }
@@ -78,7 +87,8 @@ export class DriveStreetSession {
   readonly roster: number;
   readonly #actions: number[][] = [];
   readonly #skins: readonly number[];
-  constructor(track: CompiledStreetTrack, objects: readonly StreetObject[], roster: number, skins: readonly number[], race = streetDriveRace(track, objects, roster)) {
+  constructor(track: CompiledStreetTrack, objects: readonly StreetObject[], roster: number, skins: readonly number[],
+    race = streetDriveRace(track, objects, roster, undefined, undefined, 0)) {
     this.track = track; this.roster = roster; this.#skins = skins;
     this.race = race;
   }

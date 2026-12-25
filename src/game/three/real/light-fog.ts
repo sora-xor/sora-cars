@@ -17,6 +17,22 @@ import * as THREE from 'three';
  * ground's times e^(-hc/H), set on the CPU per frame). Every other fog draws exactly as before. Cost: one varying and a few ALU per fogged fragment.
  */
 export const MIST_HEIGHT = 6;
+
+/** Move the same banks of mist through the headlights and the warm pools
+ * below the street lamps. Distances are in metres, time is the replay clock. */
+export function worldToMist(out: THREE.Matrix4, time: number, wind: number) {
+  const drift = time * wind * .55;
+  return out.makeScale(1 / 7, 1 / 2.2, 1 / 7).setPosition(-drift / 7, 0, -.35 * drift / 7);
+}
+
+export const MIST_LATTICE_GLSL = /* glsl */ `
+uniform highp sampler3D mistLattice;
+float mistDensity(vec3 p) {
+  vec3 f = fract(p);
+  vec3 uvw = (floor(p) + .5 + f * f * (3. - 2. * f)) / vec3(textureSize(mistLattice, 0));
+  return .38 + 1.24 * textureLod(mistLattice, uvw, 0.).r;
+}
+`;
 /** The chase camera's height over the road (m), until the frame's own is known: the mist's ground is under the camera. */
 export const CAMERA_HEIGHT = 2.5;
 /** Deepest hollow (in scale heights below the camera) the mist integral follows: valleys fill, never blow up. */
@@ -113,6 +129,9 @@ export function realFogInstalled(): boolean { return installed; }
  * over the ground under it (m); colour as any fog.
  */
 export class RealFog extends THREE.Fog {
+  /** The sky owns the density lattice. Direct light also sees it at the scale of ground mist. */
+  lattice: THREE.Data3DTexture | null = null;
+  wind = 0;
   private ground = 0;
   private height = CAMERA_HEIGHT;
   constructor() { super(0x000000, 0, -1e-9); this.name = 'Real picture air'; }
